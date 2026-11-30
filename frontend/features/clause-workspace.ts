@@ -158,7 +158,7 @@ export function renderClauseDetail({ selected, parent, carry, original, pathFor,
       ${!headingOnly && selected.legacy_codes?.length ? `<p class="clause-working-meta">Legacy references: ${selected.legacy_codes.map(esc).join(', ')}</p>` : ''}
       ${editAction ? `<div class="clause-heading-actions actions" role="group" aria-label="Clause actions">${editAction}</div>` : ''}
       ${headingOnly ? '<p class="clause-wording-note">Document heading. Expand this branch to read its source clauses.</p>' : `<div class="clause-wording-columns">
-        ${carry?`<div class="carry-provenance full">Carried forward from ${original?`<a class="text-link" href="#${esc(pathFor(original))}">${esc(original.code)} · v${esc(versionLabel(original.version_number))}</a>`:'an earlier source clause'}. ${esc(carry.basis)} New citations and independent review apply to this edition.</div>`:''}
+        ${carry?`<div class="carry-provenance full">Carried forward from ${original?`<a class="text-link" href="#${esc(pathFor(original))}">${esc(original.source_clause_reference || original.heading || 'Source clause')} · Edition ${esc(versionLabel(original.version_number))}</a>`:'an earlier source clause'}. ${esc(carry.basis)}</div>`:''}
         <section class="clause-wording-panel original"><h3>Original regulatory text</h3>${preservedText('clause-working-text original-wording', selected.clause_text)}<p class="clause-wording-note">Source wording is retained as supplied by the regulator.</p></section>
         <section class="clause-wording-panel bank-interpretation"><h3>Bank’s internal interpretation</h3>
           <p class="clause-wording-note">Interpretation ${badge(selected.interpretation_status || 'PENDING')}</p>

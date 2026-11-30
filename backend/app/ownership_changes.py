@@ -6,7 +6,7 @@ from .bank_time import today
 from . import models as m,repository as repo,obligations as obl
 from .access import actor_for
 from .events import audit,history,notify,new_id,now
-from .obligation_schemas import ObligationInput
+from .obligation_schemas import ObligationInput, PRIMARY_OWNER_ROLES
 
 ENTITY='obligation_ownership'
 PENDING=('IN_REVIEW','REVIEWED')
@@ -55,9 +55,9 @@ def validate(db,row,proposal,assignments):
     maker=actor_for(db,proposal['created_by'])
     lead=lead_unit(row,proposal)
     obl.validate(db,maker,proposal_input(db,row,proposal,assignments),retained=row,lead_transfer=True)
-    for role in ['REGULATORY','BUSINESS','CONTROL']:
-        if not any(item['owner_role']==role and (role=='CONTROL' or item['primary_owner_flag']) for item in assignments):
-            raise HTTPException(422,'The proposed assignments require primary Regulatory and Business owners and at least one Check owner.')
+    for role in PRIMARY_OWNER_ROLES:
+        if not any(item['owner_role']==role and item['primary_owner_flag'] for item in assignments):
+            raise HTTPException(422,'The proposed assignments require primary Regulatory and Business owners.')
     responders={item['user_id'] for item in validators(assignments,proposal['created_by'])}
     operational={item['user_id'] for item in assignments if item['owner_role']!='REGULATORY' or item['user_id']!=proposal['created_by']}
     if proposal['created_by'] in responders or proposal['compliance_reviewer_user_id'] in operational:

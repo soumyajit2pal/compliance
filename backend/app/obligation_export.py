@@ -18,8 +18,7 @@ REGISTER_FILTERS={'q','domain','department','status','criticality','owner','exce
 WORKSPACE_FILTERS={'q','department','assessment','legal_entity','assessment_approval','role','owner','assignment_approval','approval','response','mine','history','gap'}
 ROLE_LABELS={'REGULATORY':'Regulatory owner','BUSINESS':'Business owner','CONTROL':'Check owner','EVIDENCE':'Evidence owner','DATA':'Data owner','COMPLIANCE_REVIEWER':'Compliance reviewer','APPROVER':'Approver'}
 LABELS={'BUSINESS_VALIDATION':'Owner acceptance','COMPLIANCE_REVIEW':'Compliance review','FINAL_APPROVAL':'Final approval','REVIEWED':'Awaiting final approval','IN_REVIEW':'In review','NOT_APPLICABLE':'Does not apply','PARTIALLY_APPLICABLE':'Applies in part','APPLICABLE':'Applies','NOT_STARTED':'Not requested yet','PROPOSED_BY_MAKER':'Proposed by author','REVIEW_ACCEPTED':'Review complete','ACCEPT':'Accepted','OBJECT':'Changes requested','PENDING':'Awaiting response','PRIMARY':'Main clause',
-        'ACTIVE_WITHOUT_MAPPED_CONTROLS':'Active obligations without linked checks',
-        'MISSING_CONTROL_OWNER':'Missing check owner'}
+        'ACTIVE_WITHOUT_MAPPED_CONTROLS':'Active obligations without linked checks'}
 BASE=['Obligation reference','Revision','Obligation','Regulatory instrument','Source edition','Primary clause reference']
 APP_HEADERS=BASE+['Department','Legal entity','Decision','Assessment approval','Record type','Reason','Included activities & limitations','Process','Product','Channel','Customer segment','Geography','Assessed by','Assessment date','Next review','Effective from','Effective to (exclusive)']
 OWNER_HEADERS=BASE+['Department','Named owner','Owner role','Primary for role','Owner response','Assignment approval','Record type','Response comments','Effective from','Effective to (exclusive)']

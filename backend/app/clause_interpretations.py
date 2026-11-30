@@ -28,6 +28,8 @@ def approved():
 
 def apply_approved(db, clauses):
     """Expose approved interpretation separately from immutable source data."""
+    from .clause_wording import hydrate_wording
+    hydrate_wording(db, clauses)
     pending = {row['id']: row for row in clauses
                if not row.get('heading_only_flag') and row['approval_status'] == 'APPROVED' and row['interpretation_status'] != 'APPROVED'}
     ids = list(pending)

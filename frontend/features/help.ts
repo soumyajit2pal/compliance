@@ -13,6 +13,10 @@ function guideText(value: string) {
     index % 2 === 0 ? esc(part) : `<strong>${esc(part)}</strong>`).join('');
 }
 
+function helpExample(value: string) {
+  return `<div class="help-example"><h3>Example</h3><p>${guideText(value)}</p></div>`;
+}
+
 const shortcuts = [
   {label: 'My tasks', path: 'tasks', permissions: ['tasks'], icon: 'checkSquare', detail: 'See work and responses assigned to you'},
   {label: 'My decisions', path: 'approvals', permissions: ['approvals'], icon: 'shield', detail: 'Open your review and approval queue'},
@@ -61,7 +65,7 @@ function topicArticle(topic: HelpTopic, showLinks = true) {
     <ol class="help-instructions" role="list">${topic.steps.map(([label, description], index) =>
       `<li><span aria-hidden="true">${index + 1}</span><div><h3>${esc(label)}</h3><p>${guideText(description)}</p></div></li>`).join('')}</ol>
     <div class="help-outcome"><h3>What happens next</h3><p>${guideText(topic.outcome)}</p></div>
-    ${topic.example ? `<div class="help-example"><h3>Example</h3><p>${guideText(topic.example)}</p></div>` : ''}
+    ${topic.example ? helpExample(topic.example) : ''}
     ${destinations.length ? `<div class="help-article-links" aria-label="Related screens">${destinations.map(item => link(item.path, item.label, 'btn')).join('')}</div>` : ''}
   </article>`;
 }
@@ -71,6 +75,7 @@ function roleArticle(role: typeof roleHelp[number], showLink = true) {
     <header class="help-article-header"><span class="help-topic-icon">${icon('users')}</span><div>
       <h2>${esc(role.title)}</h2>${showLink && state.identity.roles.includes(role.code) ? '<p>Assigned to you</p>' : ''}</div></header>
     <div class="help-role-duty"><h3>What you do</h3><p>${guideText(role.duty)}</p><h3>When you can act</h3><p>${guideText(role.limit)}</p></div>
+    ${helpExample(role.example)}
     ${showLink ? `<div class="help-outcome"><h3>How access works</h3><p>Your approved roles define what you can do. Organisation scope defines which records you can reach. The workflow stage and named assignment determine who can act on a particular record.</p></div>
       <div class="help-article-links">${link(helpPath('guide', role.topic), 'Read workflow steps', 'btn')}</div>` : ''}
   </article>`;
@@ -88,7 +93,7 @@ function troubleshooting(selected?: string, print = false) {
 const searchEntries = [
   ...helpTopics.map(topic => ({tab: 'guide' as const, id: topic.id, title: topic.title, summary: topic.summary, icon: topic.icon,
     text: [topic.audience, topic.keywords, topic.outcome, topic.example, ...topic.steps.flat(), ...(topic.definitions?.entries.flat() ?? [])].join(' ')})),
-  ...roleHelp.map(role => ({tab: 'roles' as const, id: role.code, title: role.title, summary: role.duty, icon: 'users', text: `${role.code} ${role.limit}`})),
+  ...roleHelp.map(role => ({tab: 'roles' as const, id: role.code, title: role.title, summary: role.duty, icon: 'users', text: `${role.code} ${role.limit} ${role.example}`})),
   ...helpQuestions.map(item => ({tab: 'troubleshooting' as const, id: item.id, title: item.title, summary: item.answer, icon: 'info', text: item.keywords})),
 ];
 const searchLabels: Record<HelpTab, string> = {guide: 'Workflow', roles: 'Role', troubleshooting: 'Troubleshooting'};

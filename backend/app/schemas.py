@@ -52,6 +52,8 @@ class VersionInput(Input):
     change_summary:str=Field(min_length=5,max_length=10000)
     supersedes_version_id:str|None=None
     consolidated_flag:bool=False
+class VersionCreateInput(VersionInput):
+    carry_clause_ids:list[Annotated[str,StringConstraints(min_length=1,max_length=36)]]=Field(default_factory=list)
 class CancelDraftInput(Input):
     reason:str=Field(min_length=10,max_length=10000)
 class ClauseInput(Input):
@@ -105,6 +107,7 @@ class Decision(Input):
     task_id:str|None=None
 class VersionDecision(Decision):
     confirm_interpretation_exception:bool=False
+    confirm_clause_completeness:bool=False
 class ClauseInterpretationSubmit(Submit):
     interpretation:str=Field(min_length=1,max_length=50000)
 class MetadataCorrectionInput(Input):

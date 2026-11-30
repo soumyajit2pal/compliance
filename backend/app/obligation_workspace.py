@@ -1,5 +1,7 @@
 """Read-only assessment/assignment projections over already authorised obligation groups."""
 
+from .obligation_schemas import PRIMARY_OWNER_ROLES, REQUIRED_OWNER_ROLES
+
 
 def current(row):
     return not row.get('ended_by_change_id') and row.get('approval_status') not in {'WITHDRAWN', 'REJECTED'}
@@ -60,14 +62,16 @@ def workspace_rows(groups, perspective, filters, actor_id):
         else:
             for unit in departments:
                 for row in unit['owners']:
+                    if row['owner_role'] == 'CONTROL' and not row.get('user_id'):
+                        continue
                     candidates.append(({**row, **context, 'department_name': unit['name'], 'kind': 'ASSIGNMENT' if row.get('user_id') else 'MISSING_OWNER'}, unit))
-            for role in ['REGULATORY', 'BUSINESS', 'CONTROL', 'COMPLIANCE_REVIEWER']:
-                selected = [row for row in owners if current(row) and row['owner_role'] == role and (role not in {'REGULATORY', 'BUSINESS'} or row.get('primary_owner_flag'))]
+            for role in REQUIRED_OWNER_ROLES:
+                selected = [row for row in owners if current(row) and row['owner_role'] == role and (role not in PRIMARY_OWNER_ROLES or row.get('primary_owner_flag'))]
                 if selected:
                     continue
-                unit_id = obligation.get('business_owner_unit_id') if role == 'BUSINESS' else obligation.get('regulatory_owner_unit_id') if role in {'REGULATORY', 'COMPLIANCE_REVIEWER'} else None
+                unit_id = obligation.get('business_owner_unit_id' if role == 'BUSINESS' else 'regulatory_owner_unit_id')
                 unit = next((unit for unit in departments if unit['id'] == unit_id), {'id': unit_id, 'name': None, 'assessments': [], 'owners': []})
-                candidates.append(({'id': 'missing-owner:' + obligation['id'] + ':' + role, **context, 'kind': 'MISSING_OWNER', 'owner_role': role, 'primary_owner_flag': int(role in {'REGULATORY', 'BUSINESS'}), 'org_unit_id': unit_id, 'department_name': unit['name']}, unit))
+                candidates.append(({'id': 'missing-owner:' + obligation['id'] + ':' + role, **context, 'kind': 'MISSING_OWNER', 'owner_role': role, 'primary_owner_flag': int(role in PRIMARY_OWNER_ROLES), 'org_unit_id': unit_id, 'department_name': unit['name']}, unit))
         for row, unit in candidates:
             if filters.get('history') != '1' and not current(row):
                 continue

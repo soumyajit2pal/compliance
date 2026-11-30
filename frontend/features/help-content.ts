@@ -76,6 +76,7 @@ export const helpTopics: HelpTopic[] = [
       ['Record the final decision', 'The Reviewer checks the source and records the review. The named Final Approver then opens the edition from My decisions. An approved effective edition can become current when eligible.'],
       ['Approve a pending interpretation', 'Open the approved clause in Clauses / Para and use Open bank interpretation review. The Author submits the interpretation for a separate Compliance review and final approval on that clause. An obligation citing it can be saved as a Draft and sent for review once its interpretation is approved.'],
       ['Handle a later change', 'Use New version for changed source wording or edition dates. Link a separately issued amendment through Notification families. Use Request metadata correction for eligible approved register fields, such as a title typo or missing keyword.'],
+      ['Carry clauses into the new edition', 'In New version, pick Supersedes version and review the selected clauses under Carry forward clauses. A carried clause keeps its permanent code. If you missed a clause from the same source, reuse the selected edition’s source document and add the missed clause once the Draft opens. Check the carried-forward and added counts in Workflow. The Compliance reviewer verifies the full applicable clause set before recording review.'],
     ],
     outcome: 'The library retains the approved edition, original clauses and decision history. Use Implementation progress to see the records behind each stage count.',
     example: 'If RBI issues a separate amendment, register it with its own official reference and link it to the original notification. Open the family to see the two sources and their implementation together.',
@@ -136,7 +137,7 @@ export const helpTopics: HelpTopic[] = [
     steps: [
       ['Capture the requirement', 'In **Obligations**, choose **Add obligation**. On **Rule**, select the **Approved document** and **Primary clause**. In **Requirement**, fill in **What needs to be done?** and **How will your bank carry this out?**. Under **Classification details**, confirm the **Regulatory domain**.'],
       ['Decide where the requirement applies', 'On **Departments**, choose **Add department** for each team you assess. Select **Applies**, **Applies to some activities**, or **Does not apply — exclusion proposed**. Record the reason and describe any limits on the activities covered. Open **Where it applies** after approval to see the confirmed decisions.'],
-      ['Name the people responsible', 'On **People**, choose the lead business department and its **Named primary Business owner**. Use **Add Check owner** to name at least one person who checks the activity is performed. Under **Regulatory owner and other responsibilities**, confirm the primary Regulatory owner. The Business Owner can choose who provides proof on each work item.'],
+      ['Name the people responsible', 'On **People**, choose the lead business department and its **Named primary Business owner**. Under **Regulatory owner and other responsibilities**, confirm the primary Regulatory owner. Use **Check owners (optional)** if someone has a separate oversight responsibility. For example, assign routine identity verification directly with proof. If you reuse a monthly sample review, name the person who maintains it in **Checks and procedures**. The Business Owner can choose who provides proof on each work item.'],
       ['Describe the proof and timing', 'On **Evidence & dates**, fill in **What records will prove the task was done?** and **When must the task be carried out?**. **Effective from** is when the duty begins. **Next obligation review** is when to reassess the obligation itself. Set the target for completing a particular period in **Assign work**.'],
       ['Send for review and follow the decision', 'In **Check & send**, choose the **Compliance reviewer** and **Independent final approver**. Select **Send for review** once the bank interpretation of each cited clause is approved. After Compliance review, the named owners confirm their responsibilities, then the Final Approver decides.'],
     ],
@@ -274,16 +275,66 @@ export const helpTopics: HelpTopic[] = [
 ];
 
 export const roleHelp = [
-  {code: 'AUTHOR', title: 'Regulatory Author', duty: 'Prepare source editions, clauses, interpretations and obligation Drafts. Propose metadata or ownership changes and nominate independent decision makers.', limit: 'Edit authorised Drafts. A separate Reviewer and Final Approver act on your submissions.', topic: 'regulatory-sources'},
-  {code: 'REVIEWER', title: 'Compliance Reviewer', duty: 'Use My decisions to inspect named submissions, including cited source, scope and evidence. Record Compliance review or return or reject when available.', limit: 'Review only eligible assignments. Another person gives final approval on the submission you reviewed.', topic: 'decisions'},
-  {code: 'APPROVER', title: 'Final Approver', duty: 'Use My decisions after the required review and responses. Approve, return or reject the assigned version or proposal.', limit: 'The Author, Reviewer and Final Approver are different people. Final source approval does not certify department implementation.', topic: 'decisions'},
-  {code: 'BUSINESS_OWNER', title: 'Business Owner', duty: 'Confirm the obligation responsibilities assigned to you. On your work items, record the outcome and add proof or use **Request proof**. You send the work for independent review.', limit: 'Your role scope determines the departments you can work in. Open **My tasks** to find your named assignments. Use **Request deadline extension** when you need a later internal target date.', topic: 'work-evidence'},
-  {code: 'CONTROL_OWNER', title: 'Check Owner', duty: 'Maintain the checks you own and their approved obligation links. Accept named ownership and provide the exact check results and proof for assigned work.', limit: 'Independent review applies to check changes and required results. Source decisions need a separate authorised role and assignment.', topic: 'work-evidence'},
-  {code: 'EVIDENCE_OWNER', title: 'Evidence Owner', duty: 'Open your proof request from **My tasks**, upload the requested proof and select **Send proof to work owner**.', limit: 'The named work owner checks what you uploaded and submits the outcome and proof for independent review.', topic: 'work-evidence'},
-  {code: 'CCO', title: 'CCO', duty: 'Use the CCO dashboard and governed decision history to monitor implementation, overdue work and escalation within scope.', limit: 'Decisions remain with the named Reviewer or Final Approver unless a separate eligible role and assignment apply.', topic: 'reports-history'},
-  {code: 'ZONE_VIEWER', title: 'Zone Viewer', duty: 'Read authorised sources and records for the assigned zone and its eligible descendants.', limit: 'Read-only scope covers the assigned area. Create, edit and workflow decisions require a separate eligible role.', topic: 'reports-history'},
-  {code: 'ADMIN', title: 'Admin', duty: 'Manage users and access, master data, organisation structure, domain setup and integrations. Review system activity in Audit Log.', limit: 'Source and business decisions require a separate eligible role and assignment. The portal protects your own access and the last active Admin.', topic: 'administration'},
-  {code: 'WORKFLOW_ADMIN', title: 'Workflow Administrator', duty: 'Inspect stuck work and route recovery in Administration → Workflow Administration. Use the accountable department for work recovery and the lead regulatory department for independent decision routing.', limit: 'The grant covers the selected organisation and its active descendants. Named reviewers and approvers make the independent decisions.', topic: 'administration'},
+  {
+    code: 'AUTHOR', title: 'Regulatory Author', topic: 'regulatory-sources',
+    duty: 'Prepare source editions, clauses, interpretations and obligation Drafts. Propose metadata or ownership changes and nominate independent decision makers.',
+    limit: 'Edit authorised Drafts. A separate Reviewer and Final Approver act on your submissions.',
+    example: 'Anjali opens **Obligations → Add obligation** to record a monthly review of customer identity checks. She selects the **Primary clause**, records Retail Banking as the accountable department and describes the proof needed. She selects **Send for review** to pass the Draft to Compliance.',
+  },
+  {
+    code: 'REVIEWER', title: 'Compliance Reviewer', topic: 'decisions',
+    duty: 'Use **My decisions** to inspect named submissions, including cited source, scope and evidence. Record Compliance review or return or reject when available.',
+    limit: 'Review only eligible assignments. Another person gives final approval on the source or obligation you reviewed.',
+    example: 'Farah opens Rahul’s monthly review in **My decisions**. She checks that the sample sheet covers the assigned reporting period and that the check result matches the proof. If the sheet leaves out exceptions, she returns the work with a reason so Rahul can correct it.',
+  },
+  {
+    code: 'APPROVER', title: 'Final Approver', topic: 'decisions',
+    duty: 'Use **My decisions** after the required review and responses. Approve, return or reject the assigned version or proposal.',
+    limit: 'The Author, Reviewer and Final Approver are different people. The departments demonstrate implementation through their assigned work and proof.',
+    example: 'Vivek opens the identity-check obligation in **My decisions** after Compliance review and Rahul’s owner acceptance. He checks which department is responsible, what it must do and what proof it must keep. He then selects **Approve obligation**.',
+  },
+  {
+    code: 'BUSINESS_OWNER', title: 'Business Owner', topic: 'work-evidence',
+    duty: 'Confirm the obligation responsibilities assigned to you. On your work items, record the outcome and add proof or use **Request proof**. You send the work for independent review.',
+    limit: 'Your role scope determines the departments you can work in. Open **My tasks** to find your named assignments. Use **Request deadline extension** when you need a later internal target date.',
+    example: 'Rahul accepts responsibility for Retail Banking’s monthly review. As this month’s **Named owner**, he selects **Start work**, records the result and uses **Request proof** to ask Priya for the completed sample sheet. Once the result and proof are ready, he selects **Submit for independent review**.',
+  },
+  {
+    code: 'CONTROL_OWNER', title: 'Check Owner', topic: 'work-evidence',
+    duty: 'Keep the reusable checks you own accurate and usable. In **Checks and procedures**, specify what to check, how often to check it, what counts as a pass and what proof to keep. Accept any separate obligation oversight assignment you are named on.',
+    limit: 'Independent review applies to check changes and required results. Source decisions need a separate authorised role and assignment.',
+    example: 'Meera owns the reusable check **“Review 10 completed customer identity verifications each month”** and keeps its instructions current. Rahul, the **Named owner** of this month’s work, follows those instructions and records the result. The **Independent Compliance reviewer** decides whether to accept the result and proof.',
+  },
+  {
+    code: 'EVIDENCE_OWNER', title: 'Evidence Owner', topic: 'work-evidence',
+    duty: 'Open your proof request from **My tasks**, upload the requested proof and select **Send proof to work owner**.',
+    limit: 'The named work owner checks what you uploaded and submits the outcome and proof for independent review.',
+    example: 'Priya opens **Provide proof** in **My tasks** after Rahul asks for the completed sample sheet. She uses **Add proof** to attach it, then selects **Send proof to work owner**. Rahul checks the sheet against the recorded outcome and submits the work for review.',
+  },
+  {
+    code: 'CCO', title: 'CCO', topic: 'reports-history',
+    duty: 'Use the **CCO dashboard** and decision history to monitor implementation, overdue work and escalations within scope.',
+    limit: 'Decisions remain with the named Reviewer or Final Approver unless a separate eligible role and assignment apply.',
+    example: 'Kavita opens the **CCO dashboard** and selects the overdue work count to find monthly identity-check reviews past their internal target dates. She opens the listed work items to see who needs to act and follows up with the accountable departments.',
+  },
+  {
+    code: 'ZONE_VIEWER', title: 'Zone Viewer', topic: 'reports-history',
+    duty: 'Read authorised sources and records for the assigned zone and its eligible descendants.',
+    limit: 'Read-only scope covers the assigned area. Create, edit and workflow decisions require a separate eligible role.',
+    example: 'Nikhil has Zone Viewer access for Pune Zone. Before a status meeting, he uses the **Compliance work tracker** to check the status and internal target dates of monthly reviews in Pune Zone and its authorised branches. He shares the work references with the people responsible for follow-up.',
+  },
+  {
+    code: 'ADMIN', title: 'Admin', topic: 'administration',
+    duty: 'Manage users and access, master data, organisation structure, domain setup and integrations. Review system activity in Audit Log.',
+    limit: 'Source and business decisions require a separate eligible role and assignment. The portal protects your own access and the last active Admin.',
+    example: 'Sana opens **Users & access** and adds the **Evidence Owner** role for Priya with Retail Banking as the **Organisation scope**. Once the access takes effect and Rahul names Priya on a proof request, Priya can open it in **My tasks**.',
+  },
+  {
+    code: 'WORKFLOW_ADMIN', title: 'Workflow Administrator', topic: 'administration',
+    duty: 'Inspect stuck work and route recovery in **Administration → Workflow Administration**. Use the accountable department for work recovery and the lead regulatory department for independent decision routing.',
+    limit: 'The grant covers the selected organisation and its active descendants. Named reviewers and approvers make the independent decisions.',
+    example: 'Rahul goes on leave while the monthly review is in progress. Arjun opens **Workflow Administration**, searches for the work reference and uses **Reassign work owner** to hand it to an eligible colleague. The colleague continues with the same reference, internal target, progress and proof, then sends it for independent review.',
+  },
 ];
 
 export const helpQuestions = [

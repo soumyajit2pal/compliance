@@ -162,7 +162,8 @@ instrument_domain_map = table("instrument_domain_map", fk("instrument_id", "regu
     unique("instrument_id", "domain_id", "effective_from"))
 regulatory_clause = table("regulatory_clause", fk("instrument_version_id", "instrument_version"),
     string("code", 200), fk("parent_clause_id", "regulatory_clause", True), col("clause_level", sa.Integer()),
-    col("sequence_number", sa.Numeric(12, 4)), string("heading", 500, True), text("clause_text"),
+    col("sequence_number", sa.Numeric(12, 4)), string("heading", 500, True), text("clause_text", True),
+    fk("wording_revision_id", "regulatory_clause", True),
     text("internal_interpretation", True), flag("mandatory_flag", "1"), flag("conditional_flag"),
     flag("reporting_flag"), flag("disclosure_flag"), flag("retention_flag"), *effective(),
     *enum("clause_status", "CURRENT", "AMENDED", "SUPERSEDED", "DELETED", default="CURRENT"),
@@ -170,7 +171,9 @@ regulatory_clause = table("regulatory_clause", fk("instrument_version_id", "inst
     *enum("interpretation_status", "PENDING", "REVIEWED", "APPROVED", default="PENDING"),
     *approval(), unique("instrument_version_id", "code"), unique("id", "instrument_version_id"),
     check("clause_level", "clause_level >= 0"), flag("heading_only_flag"),
-    check("clause_heading_only", "heading_only_flag IN (0, 1)"))
+    check("clause_heading_only", "heading_only_flag IN (0, 1)"),
+    check("clause_wording", "(wording_revision_id IS NULL AND clause_text IS NOT NULL) OR "
+          "(wording_revision_id <> id AND wording_revision_id IS NOT NULL AND clause_text IS NULL)"))
 metadata_correction = table("metadata_correction", fk("instrument_id", "regulatory_instrument"),
     text("before_values_json"), text("proposed_values_json"), text("reason"),
     fk("created_by", "user"), fk("reviewer_id", "user"), fk("approver_id", "user"),
@@ -183,6 +186,7 @@ metadata_correction = table("metadata_correction", fk("instrument_id", "regulato
         "AND reviewed_by <> approved_by)"))
 regulatory_clause.append_constraint(sa.ForeignKeyConstraint(
     ["parent_clause_id", "instrument_version_id"], [P+"regulatory_clause.id", P+"regulatory_clause.instrument_version_id"], name="fk_cbd_clause_parent_version"))
+sa.Index('ix_cbd_clause_wording_revision', regulatory_clause.c.wording_revision_id)
 clause_relationship = table("clause_relationship", fk("source_clause_id", "regulatory_clause"),
     fk("target_clause_id", "regulatory_clause"),
     *enum("relationship_type", "AMENDS", "SUPERSEDES", "REFERS_TO", "DEPENDS_ON", "REPEALS"),

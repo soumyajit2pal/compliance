@@ -19,10 +19,10 @@ export function selectClauseScope(instruments, editions, query: URLSearchParams,
   const invalidInstrument = requestedInstrument !== 'all' && !instrument;
   const instrumentId = instrument?.id || 'all';
   const scopedEditions = editions.filter((row) => instrumentId === 'all' || row.instrument_id === instrumentId);
-  const requestedEdition = query.get('edition') || legacyVersion || 'all';
+  const requestedEdition = query.get('edition') || legacyVersion || 'current';
   const specific = instrument && scopedEditions.find((row) => row.id === requestedEdition);
   const invalidEdition = !['all', 'current'].includes(requestedEdition) && !specific;
-  const editionFilter = invalidEdition ? 'all' : requestedEdition;
+  const editionFilter = invalidEdition ? 'current' : requestedEdition;
   const byInstrument = new Map<string, any[]>();
   for (const edition of editions) {
     if (!byInstrument.has(edition.instrument_id)) byInstrument.set(edition.instrument_id, []);

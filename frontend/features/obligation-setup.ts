@@ -9,6 +9,34 @@ import { splitBusinessAccountability } from '../core/obligation-accountability.t
 import { obligationGroupingGuide, setupSectionSteps,assessmentLabel,scopeProcessChoices } from '../core/obligation-setup.ts';
 import { processRelationshipLabel,ownerRoles } from '../core/obligation-detail.ts';
 import { selectedSupportingClauses } from './supporting-clauses.ts';
+import { dashboardInfo } from '../ui/dashboard-info.ts';
+
+const additionalRequirements = [
+  {
+    key: 'testing', label: 'Testing required',
+    when: 'The obligation calls for a formal test of whether a process is working.',
+    effect: 'Before new work can close, the independent reviewer must accept the proof and a separate passing result.',
+    example: 'Test a sample of 10 completed identity checks and record any exceptions.',
+  },
+  {
+    key: 'certification', label: 'Certification required',
+    when: 'The obligation calls for a formal sign-off by a person or role.',
+    effect: 'New work uses the same passing-result requirement as testing. If both apply, list the test results and signed certification under What records will prove the task was done? so the reviewer can check both.',
+    example: 'The department head signs a quarterly certification that the required checks were completed.',
+  },
+  {
+    key: 'reporting', label: 'Reporting required',
+    when: 'The obligation calls for sending a report to a regulator or another recipient.',
+    effect: 'The portal records this requirement on the obligation and in exports. The assignee sends the report through the required channel.',
+    example: 'File a quarterly return with RBI and attach the filing receipt as proof.',
+  },
+  {
+    key: 'retention', label: 'Record retention required',
+    when: 'The obligation calls for keeping records for a specified period.',
+    effect: 'The portal records this requirement on the obligation and in exports. Set the retention date when adding each evidence item.',
+    example: 'Keep the signed report for five years from its filing date.',
+  },
+];
 
 const more=(label,body,open=false)=>`<details class="obligation-extra-details" ${open?'open':''}><summary>${esc(label)}</summary><div>${body}</div></details>`;
 export function setupDepartmentCard(markup,scope,open=false){
@@ -24,13 +52,21 @@ export function syncTaskTiming(form: HTMLFormElement) {
 }
 
 export function renderSetupQuestions(value,c){
-  const {row,ownerCard,primaryPeople,clauses,instruments,chosen,reviewers,sourceMarkup,editing,showProcessOptions}=c;
+  const {row,ownerCard,primaryPeople,clauses,instruments,selectedInstrument,selectedEdition,reviewers,sourceMarkup,editing,showProcessOptions}=c;
   const accountability=splitBusinessAccountability(value.owners),additional=accountability.additional;
   const controls=additional.filter(owner=>owner.owner_role==='CONTROL'),others=additional.filter(owner=>owner.owner_role!=='CONTROL');
-  const sourceClauses=clauses.filter(clause=>clause.instrument_id===chosen?.instrument_id);
-  const approvedDocument=select('wizard_instrument_id',instruments,chosen?.instrument_id||'','name','required',instruments.length?'Select…':'No eligible documents');
+  const sourceClauses=clauses.filter(clause=>clause.instrument_id===selectedInstrument&&
+    (!selectedEdition||clause.instrument_version_id===selectedEdition));
+  const approvedDocument=select('wizard_instrument_id',instruments,selectedInstrument,'name','required',instruments.length?'Select…':'No eligible documents');
   const primaryClause=select('primary_clause_id',sourceClauses,value.primary_clause_id,'name','required',instruments.length?'Select…':'No eligible clauses');
   const supportingIds=(value.supporting_clause_ids || []).filter(id=>id!==value.primary_clause_id);
+  const requirementFlags=additionalRequirements.map(({key,label,when,effect,example})=>{
+    const name=key+'_required_flag';
+    return `<div class="obligation-flag">
+      <label class="check-row"><input type="checkbox" name="${name}" ${value[name]?'checked':''}>${esc(label)}</label>
+      ${dashboardInfo(label,[['When to tick it',when],['What the system does',effect],['Example',example]])}
+    </div>`;
+  }).join('');
   const rows=(kind,label,add,values,hint='')=>`<section class="obligation-editor-group"><div class="obligation-group-heading"><h3>${esc(label)}</h3>${button('obl-add-row',add,`data-kind="${kind}"`,'small')}</div>${hint?`<p class="obligation-additional-hint">${esc(hint)}</p>`:''}<div data-obl-list="${kind}">${values.map((value,index)=>kind==='applicability'?setupDepartmentCard(row(kind,value),value,index===0):row(kind,value)).join('')}</div><p class="obligation-empty muted">No ${esc(label.toLowerCase())} added.</p></section>`;
   return [
     `<div class="form-grid">${field('Approved document',approvedDocument)}${field('Primary clause',primaryClause)}</div>
@@ -53,12 +89,12 @@ export function renderSetupQuestions(value,c){
         more('Limit a department assessment to a linked process',`<p class="obligation-additional-hint">Choose a process only when the department assessment applies specifically to that process.</p><div data-setup-scope-processes></div>`),
         showProcessOptions),
     `<div class="obligation-business-accountability"><div class="form-grid">${field('Which department has lead business responsibility?',referenceSelect('business_owner_unit_id','organisational_unit',value.business_owner_unit_id,'required',undefined,{excludeSubDepartments: true, retainSelectedType: true}),'For work scoped to a sub-department, choose its parent department and name the primary Business owner below.','full')}</div>${primaryBusinessOwnerFields(value.business_owner_unit_id,accountability.primary,primaryPeople,false,true)}</div>
-      <div data-obl-list="owners"><section class="obligation-editor-group obligation-control-owners"><div class="obligation-group-heading"><h3>Who checks that the required activity is performed?</h3>${button('obl-add-row','Add Check owner','data-kind="owners" data-role="CONTROL"','small')}</div><p class="obligation-additional-hint">At least one named Check owner is required before sending for review.</p><div data-control-owner-list>${controls.map(owner=>row('owners',{...owner,setup_fixed_role:true})).join('')}</div><p class="obligation-empty muted" data-no-control ${controls.length?'hidden':''}>No Check owner assigned yet.</p></section>
+      <div data-obl-list="owners">${more('Check owners (optional)',`<section class="obligation-editor-group obligation-control-owners"><div class="obligation-group-heading"><p class="obligation-additional-hint">Add a Check owner here if someone has a separate oversight responsibility for this obligation. Name the person who maintains a reusable procedure in Checks and procedures.</p>${button('obl-add-row','Add Check owner','data-kind="owners" data-role="CONTROL"','small')}</div><div data-control-owner-list>${controls.map(owner=>row('owners',{...owner,setup_fixed_role:true})).join('')}</div><p class="obligation-empty muted" data-no-control ${controls.length?'hidden':''}>No Check owner assigned.</p></section>`,controls.length>0)}
       ${more('Regulatory owner and other responsibilities',`<section class="obligation-editor-group"><div class="obligation-group-heading"><h3>Additional owner assignments</h3>${button('obl-add-row','Add additional owner','data-kind="owners"','small')}</div><p class="obligation-additional-hint">Keep one primary Regulatory owner. An Evidence Owner is optional. The Business Owner chooses who provides proof for each work item.</p><div data-other-owner-list>${others.map(ownerCard).join('')}</div><p class="obligation-required-note" data-setup-missing-regulatory ${others.some(owner=>owner.owner_role==='REGULATORY'&&owner.primary_owner_flag)?'hidden':''}>A primary Regulatory owner must be added before sending for review.</p></section>`,!others.some(owner=>owner.owner_role==='REGULATORY'&&owner.primary_owner_flag))}</div>`,
     `<div class="form-grid">${field('What records will prove the task was done?',area('evidence_standard',value.evidence_standard,'required minlength="10" maxlength="10000"'),'','full')}${field('When must the task be carried out?',referenceSelect('frequency_id','frequency',value.frequency_id,'required'))}
       <div data-task-timing="EVENT" hidden>${field('What triggers the task?',input('task_trigger',value.task_trigger||'','text','maxlength="500" disabled'),'For example, before opening each new account.')}</div>
       <div data-task-timing="ONE_TIME" hidden>${field('Due date',input('task_due_date',value.task_due_date||'','date','disabled'),'Enter a deadline on or after the effective start if the task has one.')}</div>${field('Effective from',input('effective_from',value.effective_from,'date','required'))}${field('Next obligation review',input('next_review_date',value.next_review_date,'date','required'))}</div>
-      ${more('End date and additional requirements',`<div class="form-grid">${field('End date (first day it no longer applies)',input('effective_to',value.effective_to||'','date'),'Leave blank if there is no end date.','full')}</div><div class="obligation-flags">${['testing','certification','reporting','retention'].map(key=>`<label class="check-row"><input type="checkbox" name="${key}_required_flag" ${value[key+'_required_flag']?'checked':''}>${({testing:'Testing',certification:'Certification',reporting:'Reporting',retention:'Record retention'})[key]} required</label>`).join('')}</div>`)}`,
+      ${more('End date and additional requirements',`<div class="form-grid">${field('End date (first day it no longer applies)',input('effective_to',value.effective_to||'','date'),'Leave blank if there is no end date.','full')}</div><div class="obligation-flags">${requirementFlags}</div>`)}`,
     `<div data-obl-review></div><section class="obligation-editor-group"><h3>Independent review and approval</h3><div class="form-grid">${field('Compliance reviewer',select('compliance_reviewer_user_id',reviewers,value.compliance_reviewer_user_id,'full_name','required'),'Reviews the requirement and assessments before owners accept their responsibilities.')}${field('Independent final approver',select('wizard_final_approver',[],'','full_name','','Choose an independent Approver'),'Must be independent of the author, reviewer and named owners. Required when sending for review.')}${field('Message to reviewers',area('wizard_submission_comments','Please review this requirement, its owners and department assessments.','minlength="5" maxlength="10000"'),'','full')}</div><p data-setup-approver-status role="status"></p>${button('obl-setup-retry-approvers','Retry approver lookup','data-setup-approver-retry hidden','small')}</section><p class="obligation-review-handoff">After you send: Compliance review → named owner acceptance → independent final approval. Sending does not approve or activate this obligation.</p>`,
   ];
 }
@@ -74,7 +110,7 @@ export function renderSetupReview(value,clauses){
   const edit=(index)=>button('obl-wizard-go','Change',`data-step-target="${index}"`,'small');
   const row=(label,body,index)=>`<div class="obligation-guided-review-row"><h3>${esc(label)}</h3><div>${body}</div>${edit(index)}</div>`;
   const decisions=value.applicability.map(scope=>`<li><strong>${esc(ref('organisational_unit',scope.org_unit_id))}</strong> · ${esc(assessmentLabel(scope.applicability_status))}<small>${esc(ref('legal_entity',scope.legal_entity_id))}</small><p>${esc(scope.basis)}</p>${scope.conditions?`<p>${esc(scope.conditions)}</p>`:''}${scope.process_id?`<small>Limited to ${esc(ref('process',scope.process_id))}</small>`:''}<small>Assessment review: ${date(scope.next_review_date)}</small></li>`).join('');
-  const missing=[!value.owners.some(owner=>owner.owner_role==='REGULATORY'&&owner.primary_owner_flag)?'Add a primary Regulatory owner.':'',!primary?'Choose a primary Business owner.':'',!value.owners.some(owner=>owner.owner_role==='CONTROL')?'Add at least one Check owner.':'',!value.applicability.length?'Add at least one department assessment.':''].filter(Boolean);
+  const missing=[!value.owners.some(owner=>owner.owner_role==='REGULATORY'&&owner.primary_owner_flag)?'Add a primary Regulatory owner.':'',!primary?'Choose a primary Business owner.':'',!value.applicability.length?'Add at least one department assessment.':''].filter(Boolean);
   return `${interpretationNotice}<div class="obligation-guided-review">${row('Rule',esc(clause?.instrument_title||'Not selected')+`<small>${esc(clause?.heading||clause?.name||'')} · Edition ${esc(clause?.version_number||'')}</small>`,setupSectionSteps.source)}${row('Requirement',`<strong>${esc(value.title)}</strong><p>${esc(value.statement)}</p>${more('Bank’s approach, consequence and classification',detailFields([['Bank’s approach',esc(value.internal_interpretation)],['If missed',esc(value.breach_consequence)],['Category',esc(ref('obligation_category',value.category_id))],['Domain',esc(ref('regulatory_domain',value.primary_domain_id))],['Obligation criticality',badge(value.criticality)],['Change reason',esc(value.change_reason)]]))}`,setupSectionSteps.requirement)}${row('Departments',decisions?`<ul class="obligation-review-list">${decisions}</ul>`:'No department assessments added.',setupSectionSteps.applicability)}${value.processes.length?row('Linked processes',`<ul class="obligation-review-list">${value.processes.map(process=>`<li>${esc(ref('process',process.process_id))}<small>${esc(processRelationshipLabel(process.relevance_type))} · ${esc(process.criticality)} criticality</small></li>`).join('')}</ul>`,setupSectionSteps.processes):''}${row('People',`<p><strong>${esc(ref('organisational_unit',value.business_owner_unit_id))}</strong> · lead business department</p><p>${primary?esc(ref('user',primary.user_id)):'Not assigned'} · primary Business owner</p>${more('All named responsibilities',`<ul class="obligation-review-list">${value.owners.filter(owner=>owner!==primary).map(owner=>`<li>${esc(ref('user',owner.user_id))}<small>${esc(ownerRoles[owner.owner_role])}${owner.primary_owner_flag?' · Primary':''} · ${esc(ref('organisational_unit',owner.org_unit_id))}</small></li>`).join('')}</ul>`)}`,setupSectionSteps.owners)}${row('Evidence & dates',`<p>${esc(value.evidence_standard)}</p><small>${timingEntries(value).map(([,detail])=>detail).join(' · ')} · Effective from ${date(value.effective_from)}${value.effective_to?' · Ends before '+date(value.effective_to):''}</small><small>Next obligation review: ${date(value.next_review_date)}</small>${['testing','certification','reporting','retention'].some(key=>value[key+'_required_flag'])?'<small>Also required: '+esc(['testing','certification','reporting','retention'].filter(key=>value[key+'_required_flag']).join(', '))+'</small>':''}`,setupSectionSteps.evidence)}</div>${missing.length?`<div class="note warn obligation-send-readiness"><div><strong>Complete these before sending</strong><ul>${missing.map(text=>'<li>'+esc(text)+'</li>').join('')}</ul><p>A complete metadata Draft can still be saved before assigning every owner.</p></div></div>`:''}`;
 }
 

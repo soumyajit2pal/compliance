@@ -238,7 +238,7 @@ def batch_detail(db,actor,identifier):
         'permissions':{'can_validate':migration_work.can_review(actor,batch),
             'can_load':author and (uploader or not combined),'can_refresh':author and uploader and combined}}
     if combined:
-        result.update(combined_import.preview(batch,rows))
+        result.update(combined_import.preview(db,actor,batch,rows))
     return result
 
 

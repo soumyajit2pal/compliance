@@ -5,6 +5,7 @@ import { wizardActions, validateWizard } from './wizard.ts';
 import { state } from '../../core/state.ts';
 import { api } from '../../core/api.ts';
 import { isPendingEdition } from '../../core/source-editions.ts';
+import { orderSourceEdition } from '../../core/clause-order.ts';
 
 import { choosePeople } from '../../core/assignees.ts';
 import { uploadSource } from '../../core/documents.ts';
@@ -84,9 +85,12 @@ function openSourceVersionForm(edit = false) {
         ${field('Effective from', input('effective_from', version?.effective_from || localDate(), 'date', 'required'))}
         ${initial ? '<input type="hidden" name="supersedes_version_id" value="">' : field('Supersedes version', select('supersedes_version_id', approvedVersions, version?.supersedes_version_id || instrument.current_version_id, 'name', 'required'))}
         ${sourceName ? `<div class="field full"><label>Current source document</label><p>${esc(sourceName)}</p></div>` : ''}
+        ${edit ? '' : '<div class="field full"><label class="check-label"><input type="checkbox" name="reuse_source_document"> Use the source document from the selected edition</label><p class="hint" data-predecessor-source></p></div>'}
         ${field(edit ? 'Replacement source document (optional)' : 'New source document', input('source_file', '', 'file', `${edit ? '' : 'required'} ${documentAccept()}`), edit ? 'Leave empty to retain the source document. ' + documentHint() : documentHint(), 'full')}
         ${field('Change summary', area('change_summary', version?.change_summary || '', 'required minlength="5" maxlength="10000"'), 'Explain the source edition and any corrections.', 'full')}
-        <label class="check-label"><input type="checkbox" name="consolidated_flag" ${version?.consolidated_flag ? 'checked' : ''}> Consolidated edition</label>
+        ${edit ? '' : `<fieldset class="source-version-carry full"><legend>Carry forward clauses</legend>
+          <p class="small muted">Select clauses to bring into this Draft. Clearing a parent also clears its children. Check the wording and page references against the source before submitting. If you upload a replacement source, enter the bank’s interpretation in the new Draft.</p>
+          <div data-carry-choices></div><p class="small muted" data-carry-count aria-live="polite"></p></fieldset>`}
       </div>
       ${initial ? '<p class="small muted">For the initial Draft, source and dates also update the draft instrument details. Permanent identifiers remain unchanged.</p>' : ''}`,
     'version', edit ? 'Save draft version' : 'Create Draft version');
@@ -95,6 +99,68 @@ function openSourceVersionForm(edit = false) {
   form.dataset.instrumentId = instrument.id;
   form.dataset.sourceDocumentId = version?.source_document_id || '';
   form.dataset.returnTab = new URLSearchParams(location.hash.split('?')[1]).get('tab') || 'overview';
+  if (edit) return;
+
+  const predecessor = form.elements.namedItem('supersedes_version_id') as HTMLSelectElement;
+  const reuse = form.elements.namedItem('reuse_source_document') as HTMLInputElement;
+  const sourceFile = form.elements.namedItem('source_file') as HTMLInputElement;
+  const choices = form.querySelector<HTMLElement>('[data-carry-choices]');
+  const count = form.querySelector<HTMLElement>('[data-carry-count]');
+  const parents = new Map<string, string>(state.record.clauses.map((clause) => [clause.id, clause.parent_clause_id]));
+  const syncSource = () => {
+    const selected = approvedVersions.find((entry) => entry.id === predecessor.value);
+    const source = selected?.source_document_id || '';
+    reuse.disabled = !source;
+    sourceFile.required = !(reuse.checked && source);
+    sourceFile.disabled = !sourceFile.required;
+    form.dataset.sourceDocumentId = sourceFile.disabled ? source : '';
+    form.querySelector<HTMLElement>('[data-predecessor-source]').textContent = source
+      ? state.record.source_documents?.[source] || 'Use the retained source for a correction to the existing capture.' : '';
+  };
+  const syncCount = () => {
+    const selected = choices.querySelectorAll('input:checked').length;
+    count.textContent = selected ? `${selected} ${selected === 1 ? 'clause' : 'clauses'} selected. Parent paths are included.` : '';
+  };
+  const renderChoices = () => {
+    const readyClauses: { id: string; code: string; heading?: string; source_clause_reference?: string; sequence_number?: number }[] =
+      state.record.clauses.filter((clause) => clause.instrument_version_id === predecessor.value &&
+        clause.approval_status === 'APPROVED' && clause.clause_status !== 'DELETED' && !clause.heading_only_flag);
+    const clauses = orderSourceEdition(readyClauses);
+    choices.innerHTML = clauses.length ? clauses.map((clause) => `<label class="check-label">
+      <input type="checkbox" name="carry_clause_ids" value="${esc(clause.id)}" checked>
+      <span>${esc([clause.source_clause_reference, clause.heading || clause.code].filter(Boolean).join(' · '))}</span></label>`).join('')
+      : '<p class="small muted">No approved clauses are available in the selected edition.</p>';
+    syncCount();
+    syncSource();
+  };
+  predecessor.addEventListener('change', renderChoices);
+  reuse.addEventListener('change', syncSource);
+  choices.addEventListener('change', (event) => {
+    const changed = event.target as HTMLInputElement;
+    const controls = Array.from(choices.querySelectorAll<HTMLInputElement>('input'));
+    if (changed.checked) {
+      const byId = new Map(controls.map((control) => [control.value, control]));
+      const visited = new Set<string>();
+      for (let id = parents.get(changed.value); id && !visited.has(id); id = parents.get(id)) {
+        visited.add(id);
+        const parent = byId.get(id);
+        if (parent) parent.checked = true;
+      }
+    } else {
+      for (const control of controls) {
+        const visited = new Set<string>();
+        for (let id = parents.get(control.value); id && !visited.has(id); id = parents.get(id)) {
+          if (id === changed.value) {
+            control.checked = false;
+            break;
+          }
+          visited.add(id);
+        }
+      }
+    }
+    syncCount();
+  });
+  renderChoices();
 }
 
 export function repositoryHandlers({ render, loadIdentity, loginView }) {
@@ -200,6 +266,7 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
         const v = state.view.version;
         const isReview = decision === 'REVIEW';
         const isApproval = decision === 'APPROVE';
+        const confirmClauseSet = isReview && Boolean(v.supersedes_version_id);
         const actionLabel = isReview ? 'Record Compliance review' : isApproval ? 'Approve source edition' : title(decision) + ' version';
         let extra = '';
         const missing = missingInterpretations(state.record, v);
@@ -254,7 +321,7 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
             `<div class="divider"></div>${decision === 'WITHDRAW' ? '<div class="notice">Withdraw this submission to Draft for editing. Current review is closed; submitting again starts a fresh independent review.</div>' : ''}${extra}${field(
               'Decision and rationale',
               area('comments', '', 'required minlength="3"'),
-            )}${isReview || isApproval ? `<label class="check-label mt24"><input type="checkbox" required>I confirm I am independent of the draft contributors${isApproval ? ' and reviewer' : ''} and have reviewed the source and Clauses / Para.</label>` : ''}`,
+            )}${isReview || isApproval ? `<label class="check-label mt24"><input type="checkbox" ${confirmClauseSet ? 'name="confirm_clause_completeness"' : ''} required>I confirm I am independent of the draft contributors${isApproval ? ' and reviewer' : ''} and have ${confirmClauseSet ? 'checked the complete applicable clause set against the source, including additions, changes and removals.' : 'reviewed the source and Clauses / Para.'}</label>` : ''}`,
           'decision',
           workflowSubmit(isReview || isApproval ? actionLabel : decision === 'DELEGATE' ? 'Reassign decision' : 'Record ' + title(decision), decision),
           isReview ? 'Recording this review sends final approval to the named approver’s My decisions queue.' : '',
@@ -356,22 +423,26 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
         await render();
       },
       version: async (form) => {
-        const values: Record<string, any> = Object.fromEntries(new FormData(form));
+        const fields = new FormData(form);
+        const values: Record<string, any> = Object.fromEntries(fields);
         delete values.source_file;
-        values.consolidated_flag = form.elements.consolidated_flag.checked;
+        delete values.reuse_source_document;
+        const editId = form.dataset.editVersionId;
+        if (!editId) values.carry_clause_ids = fields.getAll('carry_clause_ids');
         values.supersedes_version_id = values.supersedes_version_id || null;
         values.source_document_id = form.dataset.sourceDocumentId;
-        if (form.elements.source_file.files.length) values.source_document_id = (await uploadSource(form)).id;
+        if (!form.elements.source_file.disabled && form.elements.source_file.files.length) values.source_document_id = (await uploadSource(form)).id;
         if (!values.source_document_id) throw new Error('Choose a source document for this edition.');
-        const editId = form.dataset.editVersionId;
         const result = await api(editId ? '/versions/' + editId : '/instruments/' + form.dataset.instrumentId + '/versions',
           editId ? 'PUT' : 'POST', values);
         const path = 'repository/' + form.dataset.instrumentId + '?' + new URLSearchParams({
-          version: result.id, tab: form.dataset.returnTab,
+          version: result.id, tab: result.carried_clause_count ? 'clauses' : form.dataset.returnTab,
         });
         close();
         location.hash = path;
-        message(result.message || 'New Draft source version created.');
+        message(result.message || (result.carried_clause_count
+          ? `Draft created. ${result.carried_clause_count} ${result.carried_clause_count === 1 ? 'clause' : 'clauses'} carried forward.`
+          : 'New Draft source version created.'));
         await render();
       },
       clause: async (form) => {
@@ -435,6 +506,7 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
         await api('/versions/' + form.dataset.versionId + '/decision', 'POST', {
           ...Object.fromEntries(data), decision,
           confirm_interpretation_exception: data.has('confirm_interpretation_exception'),
+          confirm_clause_completeness: data.has('confirm_clause_completeness'),
         });
         close();
         const feedback = {

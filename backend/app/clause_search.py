@@ -37,7 +37,10 @@ def _literal(column, query):
 def literal_match(query):
     interpretation_match = approved().where(request.c.clause_id == clause.c.id,
         _literal(request.c.interpretation, query)).exists()
-    return sa.or_(*(_literal(column, query) for column in wording), interpretation_match)
+    revision = clause.alias('literal_wording_revision')
+    shared_match = sa.select(revision.c.id).where(revision.c.id == clause.c.wording_revision_id,
+        _literal(revision.c.clause_text, query)).exists()
+    return sa.or_(*(_literal(column, query) for column in wording), interpretation_match, shared_match)
 
 
 def wording_branches(base, columns, query, *, phrase=False):
@@ -63,6 +66,10 @@ def candidate_ids(query, search_type, filters):
     branches = []
     if search_type in {'keyword', 'phrase'}:
         branches.extend(wording_branches(base, wording, query, phrase=search_type == 'phrase'))
+        shared = sa.select(clause.c.wording_revision_id).where(*filters, clause.c.wording_revision_id.is_not(None))
+        originals = sa.select(clause.c.id).where(clause.c.id.in_(shared))
+        for matches in wording_branches(originals, [clause.c.clause_text], query, phrase=search_type == 'phrase'):
+            branches.append(base.where(clause.c.wording_revision_id.in_(matches)))
         interpretations = approved().with_only_columns(request.c.clause_id)
         branches.extend(wording_branches(interpretations, [request.c.interpretation], query,
             phrase=search_type == 'phrase'))

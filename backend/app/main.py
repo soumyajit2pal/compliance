@@ -655,7 +655,7 @@ def create_app(settings=None,engine=None):
     def decide_metadata_correction(identifier:str,payload:s.Decision,db=Depends(get_db),actor=Depends(current)):
         return repo.decide_metadata_correction(db,actor,identifier,payload)
     @app.post('/api/instruments/{identifier}/versions')
-    def version(identifier:str,payload:s.VersionInput,db=Depends(get_db),actor=Depends(current)):return repo.add_version(db,actor,identifier,payload)
+    def version(identifier:str,payload:s.VersionCreateInput,db=Depends(get_db),actor=Depends(current)):return repo.add_version(db,actor,identifier,payload)
     @app.put('/api/versions/{identifier}')
     def edit_version(identifier:str,payload:s.VersionInput,db=Depends(get_db),actor=Depends(current)):
         return repo.edit_version(db,actor,identifier,payload)

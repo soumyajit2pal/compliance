@@ -13,7 +13,6 @@ const checkLabels = new Map([
   ['IMPORT_CONTENT_REVIEW_REQUIRED', 'Import content review required'],
   ['IMPORT_READY_TO_LOAD', 'Validated import ready to load'],
   ['CONTROL', 'Check'],
-  ['MISSING_CONTROL_OWNER', 'Missing Check Owner'],
   ['CONTROL_REVIEW', 'Check Review Requested'],
   ['CONTROL_RETURN', 'Check Returned for Revision'],
   ['CONTROL_REJECT', 'Check Rejected'],

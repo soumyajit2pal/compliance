@@ -56,6 +56,7 @@ def _query(full=False):
         child.c.parent_clause_id == clause.c.id, child.c.instrument_version_id == clause.c.instrument_version_id,
     ))
     return sa.select(*fields, edition.c.instrument_id, edition.c.version_number,
+        edition.c.consolidated_flag.label('version_consolidated_flag'),
         edition.c.approval_status.label('version_approval_status'),
         edition.c.effective_from.label('version_effective_from'), edition.c.effective_to.label('version_effective_to'),
         sa.case((cancelled, 1), else_=0).label('version_cancelled_draft'),
@@ -101,6 +102,24 @@ def annotate_search_rows(db, rows):
         row['parent_path'] = [
             item['source_clause_reference'] or item['heading'] or item['code'] for item in paths[row['id']]
         ]
+
+
+def annotate_register_lineage(db, rows):
+    targets = {row['id']: row for row in rows if not row['heading_only_flag']}
+    if not targets:
+        return
+    lineage = m.clause_carry_forward
+    source_clause = clause.alias('carried_source')
+    source_edition = edition.alias('carried_source_edition')
+    statement = sa.select(lineage.c.target_clause_id, source_clause.c.id,
+        source_edition.c.version_number, source_edition.c.instrument_id).select_from(lineage).join(
+        source_clause, source_clause.c.id == lineage.c.source_clause_id).join(
+        source_edition, source_edition.c.id == source_clause.c.instrument_version_id).where(
+        lineage.c.target_clause_id.in_(targets))
+    for source in db.execute(statement).mappings():
+        row = targets[source['target_clause_id']]
+        if source['instrument_id'] == row['instrument_id']:
+            row['carried_from'] = {'id': source['id'], 'version_number': source['version_number']}
 
 
 def edition_text(row):
@@ -160,16 +179,15 @@ def register_page(db, statement, order, page, size, columns):
         info = page_metadata(total, page, size)
         if total and info['page'] < page:
             items = list(tail)[-(info['end'] - info['start'] + 1):]
-        if 'parent_path' not in columns:
-            annotate_search_rows(db, items)
-        return {'items': items, 'pagination': info}
-
-    total = db.execute(sa.select(sa.func.count()).select_from(statement.subquery())).scalar_one()
-    info = page_metadata(total, page, size)
-    rows = [dict(row) for row in db.execute(statement.order_by(*order)
-            .offset((info['page'] - 1) * size).limit(size)).mappings()] if total else []
-    annotate_search_rows(db, rows)
-    return {'items': rows, 'pagination': info}
+    else:
+        total = db.execute(sa.select(sa.func.count()).select_from(statement.subquery())).scalar_one()
+        info = page_metadata(total, page, size)
+        items = [dict(row) for row in db.execute(statement.order_by(*order)
+                 .offset((info['page'] - 1) * size).limit(size)).mappings()] if total else []
+    if not includes or 'parent_path' not in columns:
+        annotate_search_rows(db, items)
+    annotate_register_lineage(db, items)
+    return {'items': items, 'pagination': info}
 
 
 def browse(db, actor, instrument_id, edition_filter, parent_id, mode, query, status, page, search_type,

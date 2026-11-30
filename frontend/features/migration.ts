@@ -22,7 +22,7 @@ import { templateUploadModal } from '../ui/template-upload.ts';
 import { heading } from '../ui/layout.ts';
 import { icon } from '../ui/icons.ts';
 import { panel, table, tablePanel, note, searchForm } from '../ui/widgets.ts';
-import { combinedImportPreview, draftLoadingInstructions, hasReadyFamilyLinks, importedClausePath } from './import-preview.ts';
+import { combinedImportPreview, draftLoadingInstructions, hasReadyFamilyLinks, importedClausePath, importFindings } from './import-preview.ts';
 import { instrumentWorkspacePath } from '../core/source-navigation.ts';
 
 const importGuidance = 'Fill Regulatory records and optionally Clauses. Use Chapter through Item (B–F) for automatic hierarchy. If Source page reference (H) is blank, the preview shows the location generated from those columns. Enter a PDF page or document location in H for explicit placement. Use Import reference to group clauses. Attach the matching source file or use an existing Source document ID.';
@@ -183,6 +183,7 @@ function renderBatch(query) {
         ['Source lineage', 'Source content', 'Validation result', 'Issue / target'],
         selected.map((r) => {
           const normalized = r.profile.normalised || {};
+          const issues = state.batch.combined ? importFindings(r) : r.profile.errors || [];
           const domainName = (id) =>
             state.masters.regulatory_domain.find((domain) => domain.id === id)?.name || id;
           const secondaryNames = (normalized.secondary_domain_ids || []).map(domainName);
@@ -203,9 +204,10 @@ function renderBatch(query) {
               domainSummary +
               (r.profile.generated_heading ? '' : `<details class="mt8"><summary>Original row</summary><pre>${esc(JSON.stringify(r.source, null, 2))}</pre></details>`),
             badge(r.validation_status),
-            (r.profile.errors?.map(esc).join('<br>') ||
+            (issues.map(esc).join('<br>') ||
               (r.validation_status === 'MIGRATION_READY' ? 'Validated and ready to load as a Draft.'
                 : r.validation_status === 'CONTENT_VALIDATION_PENDING' ? 'Independent content validation pending.'
+                : state.batch.combined && r.validation_status === 'CORRECTION_REQUIRED' ? 'Waiting for the correction shown in Validation preview.'
                 : 'No field errors.')) +
               (r.target_entity_type === 'instrument'
                 ? '<div class="mt8">' +

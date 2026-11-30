@@ -58,6 +58,8 @@
   overflow-wrap: anywhere;
 }
 .dashboard-info-popup[hidden] { display: none; }
+.dashboard-info-section, .dashboard-info-section strong { display: block; }
+.dashboard-info-section + .dashboard-info-section { margin-top: 8px; }
 .dashboard-tile {
   display: flex;
   min-width: 0;

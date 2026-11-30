@@ -47,6 +47,10 @@
 .import-clause-preview > li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .import-source-number { min-width: 46px; font-weight: 700; color: var(--primary); overflow-wrap: anywhere; }
 .import-findings { margin: 8px 0; padding-left: 20px; color: var(--danger, #a52c35); font-size: 13px; }
+.import-target-issue { margin: 8px 0 12px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); overflow-wrap: anywhere; }
+.import-target-issue p { margin: 0; }
+.import-target-issue ol { margin: 8px 0 0; padding-inline-start: 22px; }
+.import-target-issue li + li { margin-top: 4px; }
 .import-wording { margin-top: 8px; font-size: 13px; }
 .import-wording > div { padding: 10px; margin-top: 6px; background: var(--soft); border-radius: 6px; }
 .import-wording p { white-space: pre-wrap; margin: 6px 0 12px; }

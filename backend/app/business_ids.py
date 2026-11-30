@@ -53,6 +53,23 @@ def obligation(db,clause_code):return allocate(db,'obligation',clause_code+'-OBL
 def action(db,obligation_code):return allocate(db,'action',obligation_code+'-ACT-')
 
 
+def carried_clause_code(db, source):
+    """Keep the original public reference, including when carrying an older copy."""
+    carry = m.clause_carry_forward.c
+    clause = m.regulatory_clause.c
+    identifier, code = source['id'], source['code']
+    seen = {identifier}
+    while True:
+        prior = db.execute(sa.select(clause.id, clause.code).join_from(m.clause_carry_forward,
+            m.regulatory_clause, clause.id == carry.source_clause_id).where(carry.target_clause_id == identifier)).first()
+        if not prior:
+            return code
+        identifier, code = prior
+        if identifier in seen:
+            raise HTTPException(409, 'This clause has circular carry-forward history. Review its source links.')
+        seen.add(identifier)
+
+
 def aliases(db,kind,identifiers=None):
     field=m.business_code_alias.c[FIELDS[kind]]
     query=sa.select(field,m.business_code_alias.c.legacy_code).where(field.is_not(None))
@@ -65,14 +82,17 @@ def aliases(db,kind,identifiers=None):
     return {identifier:sorted(set(codes),key=str.casefold) for identifier,codes in result.items()}
 
 
-def resolve(db,kind,value,*,version_id=None):
+def resolve(db,kind,value,*,version_id=None,version_number=None):
     """Resolve UUID/current/legacy code; never choose among ambiguous source editions."""
     table=TABLES[kind];field=m.business_code_alias.c[FIELDS[kind]];text=str(value).strip()
     old_ids=sa.select(field).where(sa.func.upper(m.business_code_alias.c.legacy_code)==text.upper(),field.is_not(None))
     query=sa.select(table.c.id).where(sa.or_(table.c.id==text,sa.func.upper(table.c.code)==text.upper(),table.c.id.in_(old_ids)))
     if kind=='clause' and version_id:query=query.where(table.c.instrument_version_id==version_id)
+    if kind=='clause' and version_number:
+        editions=m.instrument_version.c
+        query=query.join(m.instrument_version, editions.id==table.c.instrument_version_id).where(editions.version_number==version_number)
     matches=list(dict.fromkeys(db.execute(query).scalars()))
-    if len(matches)>1:raise HTTPException(422,'This legacy reference identifies multiple editions. Use an exact record UUID or select its source edition.')
+    if len(matches)>1:raise HTTPException(422,'This reference identifies multiple records. Use an exact record UUID or select its source edition.')
     return matches[0] if matches else None
 
 

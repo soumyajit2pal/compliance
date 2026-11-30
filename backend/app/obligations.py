@@ -11,7 +11,7 @@ from .bank_time import today
 from . import models as m,repository as repo,business_ids,team_workflow
 from .access import actor_for,READ_ROLES,REGULATORY_ROLES
 from .events import audit,history,notify,new_id,now,record_audit
-from .obligation_schemas import ObligationInput
+from .obligation_schemas import ObligationInput, PRIMARY_OWNER_ROLES, REQUIRED_OWNER_ROLES
 
 ROLE={'REGULATORY':'AUTHOR','BUSINESS':'BUSINESS_OWNER','CONTROL':'CONTROL_OWNER',
       'EVIDENCE':'EVIDENCE_OWNER','DATA':'BUSINESS_OWNER','COMPLIANCE_REVIEWER':'REVIEWER'}
@@ -299,8 +299,8 @@ def input_for(db,row):
 
 def issues(db,actor,row,eligibility=None,stage=None,*,assigned_work=False):
     result=[];owners=rows(db,m.obligation_owner,row['id']);apps=rows(db,m.obligation_applicability,row['id'])
-    for role in ['REGULATORY','BUSINESS','CONTROL','COMPLIANCE_REVIEWER']:
-        selected=[o for o in owners if o['owner_role']==role and (role not in {'REGULATORY','BUSINESS'} or o['primary_owner_flag'])]
+    for role in REQUIRED_OWNER_ROLES:
+        selected=[o for o in owners if o['owner_role']==role and (role not in PRIMARY_OWNER_ROLES or o['primary_owner_flag'])]
         if not selected or any(not o['user_id'] for o in selected):result.append('MISSING_'+role+'_OWNER')
     for owner in owners:
         if not owner['user_id']:continue
@@ -337,7 +337,7 @@ def issues(db,actor,row,eligibility=None,stage=None,*,assigned_work=False):
 
 
 def needs_owner_validation(owner,preparers):
-    return owner['owner_role']!='COMPLIANCE_REVIEWER' and not(owner['owner_role']=='REGULATORY' and owner['user_id'] in preparers)
+    return bool(owner['user_id']) and owner['owner_role']!='COMPLIANCE_REVIEWER' and not(owner['owner_role']=='REGULATORY' and owner['user_id'] in preparers)
 
 
 def validation_owners(owners,preparers):
@@ -370,7 +370,7 @@ def submit(db,actor,identifier,payload):
         raise HTTPException(422,'Owner validation must be independent of draft preparation and Compliance review.')
     eligible(db,row['compliance_reviewer_user_id'],'REVIEWER',row['regulatory_owner_unit_id'],preparers)
     eligible(db,payload.approver_id,'APPROVER',row['regulatory_owner_unit_id'],preparers | operational | {row['compliance_reviewer_user_id']})
-    for participant in {row['compliance_reviewer_user_id'],payload.approver_id,*[o['user_id'] for o in owners]}:
+    for participant in {row['compliance_reviewer_user_id'],payload.approver_id,*[o['user_id'] for o in owners if o['user_id']]}:
         require_citations(db,actor_for(db,participant),identifier)
     workflow=new_id();at=now()
     db.execute(m.workflow_instance.insert().values(id=workflow,workflow_type='OBLIGATION',entity_type='obligation',entity_id=identifier,

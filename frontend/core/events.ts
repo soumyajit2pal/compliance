@@ -129,7 +129,7 @@ export function installEvents({ actions, forms }) {
         const next = form ? clauseFilterQuery(form) : new URLSearchParams();
         const instrumentChanged = target.name === 'clause_workspace_instrument';
         const instrument = instrumentChanged ? target.value : target.dataset.instrumentId || 'all';
-        const edition = instrumentChanged ? (instrument === 'all' ? 'all' : 'current') : target.value;
+        const edition = instrumentChanged ? (next.get('edition') === 'all' ? 'all' : 'current') : target.value;
         next.set('instrument', instrument);
         next.set('edition', edition);
         if (next.get('search_type') === 'literal' && ['all', 'current'].includes(edition)) next.delete('search_type');

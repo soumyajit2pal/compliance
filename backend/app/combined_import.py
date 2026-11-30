@@ -10,6 +10,7 @@ from collections import Counter, defaultdict, deque
 
 import sqlalchemy as sa
 from fastapi import HTTPException
+from openpyxl.utils import get_column_letter
 
 from . import models as m, repository as repo,business_ids, combined_family_links, import_hierarchy, notification_families
 from .access import actor_for
@@ -18,11 +19,13 @@ from .import_template import canonical_header, CLAUSES_SHEET, CLAUSE_FIELDS, FIE
 from .schemas import ClauseInput, InstrumentInput, FamilyLinkInput
 from .source_documents import inspect_source, preserve_bytes, save_document
 from .storage import stored_path
+from .clause_wording import hydrate_wording
 from .upload_policy import MAX_ATTACHMENTS, MAX_BUNDLE_MIB, MIB
 
 FORMAT = 'regulatory-clauses-v1'
 MAX_BUNDLE_BYTES = MAX_BUNDLE_MIB * MIB
 FLAGS = {key for key, *_ in CLAUSE_FIELDS if key.endswith('_flag')}
+LEGACY_TARGET_ERROR = 'Existing target must be a Draft edition created by the uploading Author'
 
 
 def digest(value):
@@ -31,6 +34,47 @@ def digest(value):
 
 def canonical(raw):
     return {canonical_header(k): str(v).strip() if v is not None else '' for k, v in raw.items()}
+
+
+def read_import_target(db, actor, code, edition):
+    target = business_ids.resolve(db, 'instrument', code)
+    if not target:
+        raise HTTPException(422, 'Existing instrument was not found in your authorised area')
+    instrument = repo.read_instrument(db, actor, target)
+    version = db.execute(sa.select(m.instrument_version).where(
+        m.instrument_version.c.instrument_id == target,
+        m.instrument_version.c.version_number == edition)).mappings().first()
+    return instrument, version
+
+
+def target_issue(raw, sheet, number, edition, version, uploader_id):
+    code = canonical(raw)['existing_instrument_code']
+    fields = {canonical_header(key): f'{get_column_letter(i)}{number}' for i, key in enumerate(raw, 1)}
+    source_cell = fields.get('source_edition') if sheet != 'CSV' else None
+    code_cell = fields.get('existing_instrument_code') if sheet != 'CSV' else None
+    source_field = f'Source edition ({source_cell})' if source_cell else 'Source edition'
+    code_field = f'Existing instrument code ({code_cell})' if code_cell else 'Existing instrument code'
+    update_workbook = f'In {sheet}, row {number}, enter the Draft’s exact edition number in {source_field} and keep {code_field} as {code}.'
+    if not version:
+        reason = f'Edition {edition} could not be found for {code}.'
+        steps = ['Open the record in Regulatory Library and find the Draft edition you created.',
+                 update_workbook, 'Upload the corrected workbook.']
+    elif version['approval_status'] == 'APPROVED':
+        reason = f'Edition {edition} of {code} is already approved.'
+        steps = ['Open the record in Regulatory Library. Use a Draft you created. If no edition is pending, choose New version and select the clauses to carry forward.',
+                 update_workbook,
+                 'Upload the clauses still missing from the Draft. Check that the Draft contains the full applicable clause set before submitting it.']
+    elif version['approval_status'] != 'DRAFT':
+        status = version['approval_status'].replace('_', ' ').lower()
+        reason = f'Edition {edition} of {code} is {status}. It must be a Draft to accept clauses.'
+        steps = ['Open this edition in Regulatory Library. If you can return it to Draft, do so and choose Refresh validation preview.',
+                 f'If you use a different Draft you created, update the workbook. {update_workbook} Upload the corrected workbook.']
+    elif version['created_by'] != uploader_id:
+        reason = f'Another Author created Draft edition {edition} of {code}.'
+        steps = ['Ask the Author who created the Draft to upload a new copy. They can update the optional Existing register reference before saving it.']
+    else:
+        return None
+    return {'reason': reason, 'steps': steps, 'replaces': reason}
 
 
 def manifest(batch):
@@ -168,19 +212,18 @@ def plan(db, uploader, rows, sources, *, batch_id=None, loaded_targets=None, sto
                     result['errors'].append('Existing instrument code or Source edition is too long')
                     continue
                 try:
-                    target = business_ids.resolve(db,'instrument',existing)
-                    if not target:
-                        raise HTTPException(422, 'Existing instrument was not found in your authorised area')
-                    instrument = repo.read_instrument(db, uploader, target)
-                    version = db.execute(sa.select(m.instrument_version).where(
-                        m.instrument_version.c.instrument_id == target, m.instrument_version.c.version_number == edition)).mappings().first()
-                    if not version or version['approval_status'] != 'DRAFT' or version['created_by'] != uploader.id:
-                        raise HTTPException(422, 'Existing target must be a Draft edition created by the uploading Author')
+                    instrument, version = read_import_target(db, uploader, existing, edition)
+                    issue = target_issue(raw, sheet, number, edition, version, uploader.id)
+                    if issue:
+                        result['target_issue'] = issue
+                        raise HTTPException(422, issue['reason'])
+                    target = instrument['id']
                     if any(data.get(k) for k in {f[0] for f in FIELDS} - {
                             'import_reference', 'source_edition', 'existing_instrument_code', 'source_record_id'}):
                         result['errors'].append('For an existing Draft, fill only Import reference, Source edition, Existing instrument code and optional Existing register reference')
                     existing_clauses = [dict(r) for r in db.execute(sa.select(m.regulatory_clause).where(
                         m.regulatory_clause.c.instrument_version_id == version['id']).order_by(m.regulatory_clause.c.id)).mappings()]
+                    hydrate_wording(db, existing_clauses)
                     result['normalised'] = {'version_id': version['id'], 'instrument_id': target,
                         'title': instrument['title'], 'source_document_id': version['source_document_id']}
                     result['target_snapshot'] = digest([dict(version), instrument, existing_clauses])
@@ -393,11 +436,42 @@ def stage(db, actor, filename, data, rows, source_system, storage, source_files)
     return {'id': identifier}
 
 
-def preview(batch, rows):
+def preview(db, actor, batch, rows):
     notes = manifest(batch)
     grouped = defaultdict(list)
+    checked_targets = {}
     for row in rows:
-        grouped[row['profile'].get('group_reference', '')].append(row)
+        profile = row['profile']
+        grouped[profile.get('group_reference', '')].append(row)
+        if profile['entity_type'] != 'instrument' or not profile.get('errors'):
+            continue
+        data = canonical(row['source'])
+        code, edition = data.get('existing_instrument_code'), data.get('source_edition') or '1.0'
+        if not code:
+            continue
+        previous_error = (profile.get('target_issue') or {}).get('replaces') or next((
+            error for error in profile['errors'] if error == LEGACY_TARGET_ERROR or error.startswith((
+                f'Edition {edition} was not found on this instrument.', f'Edition {edition} is '))), None)
+        if not previous_error:
+            continue
+        key = (code, edition)
+        if key not in checked_targets:
+            try:
+                _, checked_targets[key] = read_import_target(db, actor, code, edition)
+            except HTTPException:
+                checked_targets[key] = False
+        version = checked_targets[key]
+        issue = (
+            {'reason': 'This target edition is unavailable in your Regulatory Library view.',
+             'steps': ['Ask the uploading Author to open the batch and check the target edition.']}
+            if version is False else target_issue(row['source'], row['sheet_name'], row['row_number'],
+                                                  edition, version, batch['uploaded_by'])
+        )
+        if issue is None:
+            issue = {'reason': f'Edition {edition} of {code} is now an eligible Draft.',
+                     'steps': ['The uploading Author can choose Refresh validation preview to recheck the batch.']}
+        # Enrich the response only. The persisted validation result stays in place until reprofiling.
+        profile['target_issue'] = {**issue, 'replaces': previous_error}
     groups = []
     for reference, members in grouped.items():
         record = next((r for r in members if r['profile']['entity_type'] == 'instrument'), None)

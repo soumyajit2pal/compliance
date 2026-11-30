@@ -18,7 +18,7 @@ import {
 import { heading } from '../ui/layout.ts';
 import { close, modal } from '../ui/dialog.ts';
 import { icon } from '../ui/icons.ts';
-import { note, pagedCollection, recordCell, table, tablePanel } from '../ui/widgets.ts';
+import { note, pagedCollection, table, tablePanel } from '../ui/widgets.ts';
 import { clausePayload, openClauseDialog, type ClauseDraftTarget } from './clause-dialog.ts';
 import { childClauseEditor, previewChildCitation, saveChildClause } from './clause-child-editor.ts';
 import { clauseActions, clauseEditionBadges, renderClauseDetail } from './clause-workspace.ts';
@@ -49,9 +49,10 @@ function clauseRegister(batch: ClauseBatch, query: URLSearchParams, parameters: 
     ['Clause', 'Instrument', 'Source edition', 'Parent path', 'Source page reference', 'Clause approval'],
     batch.items.map(row => [
       row.heading_only_flag ? link(browsePath(row, query), row.heading || 'Document heading', 'text-link')
-        : recordCell(row.code, row.heading || 'Source clause / para', browsePath(row, query), row.source_clause_reference || ''),
+        : `<a href="#${esc(browsePath(row, query))}"><span class="record-title">${esc(row.source_clause_reference || row.heading || 'Unnumbered clause')}</span>${row.source_clause_reference && row.heading ? `<small>${esc(row.heading)}</small>` : ''}</a>`,
       `${link('repository/' + encodeURIComponent(row.instrument_id), row.instrument_code, 'text-link')}<small>${esc(row.instrument_short_title || row.instrument_title)}</small>`,
-      clauseEditionBadges(row),
+      clauseEditionBadges(row) + (row.carried_from ? `<small>${link(browsePath(row.carried_from, query),
+        `Carried forward from edition ${versionLabel(row.carried_from.version_number)}`, 'text-link')}</small>` : ''),
       esc(parentPath(row)),
       `<span class="clause-location-text">${esc(row.source_page_reference || '—')}</span>`,
       badge(row.approval_status),
@@ -117,8 +118,8 @@ function sourceControls(instruments: BrowserClause[], scope: ClauseScope, today:
     <div>
       <label for="clause-source-edition">Source edition</label>
       <select id="clause-source-edition" name="clause_workspace_edition" data-instrument-id="${esc(scope.instrumentId)}">
-        <option value="all" ${scope.editionFilter === 'all' ? 'selected' : ''}>All editions</option>
         <option value="current" ${scope.editionFilter === 'current' ? 'selected' : ''}>Current approved</option>
+        <option value="all" ${scope.editionFilter === 'all' ? 'selected' : ''}>All editions</option>
         ${editionOptions}
       </select>
     </div>
@@ -206,7 +207,6 @@ export async function clausesPage(_id, query = new URLSearchParams()) {
   const editionInstrument = instrument?.id || (!legacy ? selected?.instrument_id : '');
   const editions = editionInstrument || legacy
     ? await api('/source-editions' + (editionInstrument ? '?instrument=' + encodeURIComponent(editionInstrument) : '')) : [];
-  if (instrument && !filters.has('edition') && !legacy) filters.set('edition', 'current');
   const scope = selectClauseScope(instruments, editions, filters, today);
   const exactUnavailable = Boolean(search && searchType === 'literal' && !scope.specific);
   const context = new URLSearchParams({ instrument: scope.instrumentId, edition: scope.editionFilter });
@@ -278,7 +278,9 @@ export async function clausesPage(_id, query = new URLSearchParams()) {
     </details>`;
 
   if (!selected) {
-    const empty = filtering ? 'No clauses match this search.' : 'No source clauses are available in the selected scope.';
+    const empty = filtering ? 'No clauses match this search.' : scope.editionFilter === 'current' && !scope.instrument
+      ? 'No current approved clauses are available. Choose All editions to browse drafts and history.'
+      : 'No source clauses are available in the selected scope.';
     const results = exactUnavailable ? '' : registerView ? clauseRegister(batch, context, parameters, empty) :
       searchMode ? clauseList(batch, context, filtering, empty) : `<section class="panel">${hierarchy(context, [], true)}</section>`;
     return `<div class="clause-workspace-page">${pageHeading}

@@ -85,6 +85,8 @@
 .obligation-footer-forward { margin-left:auto; }
 .obligation-save-note { font-size:12px; color:var(--muted); text-align:right; margin:14px 0 0; }
 .obligation-flags { display:flex; flex-wrap:wrap; gap:16px; margin-top:24px; }
+.obligation-flag,.obligation-flag .check-row { display:inline-flex; align-items:center; gap:6px; }
+.obligation-flag .check-row { margin:0; }
 .obligation-review-section { margin:0 0 26px; }
 .obligation-review-section h3 { font-size:16px; }
 .obligation-wizard [hidden] { display:none!important; }

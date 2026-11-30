@@ -99,9 +99,10 @@ def map_payload(db,group):
         if key in LOOKUPS:
             table=LOOKUPS[key];value=str(value).strip()
             if table is m.regulatory_clause:
-                display=re.fullmatch(r'.+\[([^\[\]]+)\]',value)
+                version=re.fullmatch(r'.+ · edition ([^\[\]]+) \[([^\[\]]+)\]',value,re.DOTALL)
+                display=re.fullmatch(r'.+\[([^\[\]]+)\]',value,re.DOTALL)
                 if display:value=display.group(1)
-                result=business_ids.resolve(db,'clause',value)
+                result=business_ids.resolve(db,'clause',value,version_number=version.group(1) if version else None)
                 if not result:raise ValueError(excel.label(sheet,key)+': choose an approved clause from Choices or enter its exact current or legacy reference.')
                 return result
             alternatives=[table.c.id==value]

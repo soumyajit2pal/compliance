@@ -33,7 +33,7 @@ FIELDS={
  ],
  'Owners':[
   ('import_reference','Import reference',True,'Match one Obligations row. Add one row per named assignment.','OBL-001'),
-  ('owner_role','Owner role',True,'Choose Regulatory owner, Business owner, Check owner, Evidence owner or Data owner. Choose the Compliance reviewer on Obligations.','Business owner'),
+  ('owner_role','Owner role',True,'Choose Regulatory owner, Business owner, Check owner, Evidence owner or Data owner. A Check owner row is optional. Choose the Compliance reviewer on Obligations.','Business owner'),
   ('org_unit_id','Owner department',True,'Choose the department for this assignment. The person must hold the required role for this department.','Choose from Choices'),
   ('user_id','Named owner',True,'Choose a person from Choices. Business, Check, Evidence and Data owners must be independent of the maker and reviewer.','Choose from Choices'),
   ('primary_owner_flag','Primary owner',False,'Choose Yes for exactly one Regulatory owner and one Business owner per obligation. Other assignments can be No.','Yes'),

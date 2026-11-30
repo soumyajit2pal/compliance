@@ -9,6 +9,7 @@ from . import models as m,business_ids,import_hierarchy,team_workflow
 from .access import READ_ROLES,REGULATORY_ROLES,actor_for,can_read_instrument,workflow_admin_covers
 from .events import now,new_id,audit,history,notify,record_audit
 from .schemas import ClauseInput
+from .clause_wording import hydrate_wording
 
 PENDING_VERSION_STATUSES=('DRAFT','IN_REVIEW','REVIEWED')
 
@@ -29,6 +30,8 @@ def one(db,table,identifier,lock=False):
     row=db.execute(query).mappings().first()
     if not row: raise HTTPException(404,'Record not found.')
     result=dict(row)
+    if table is m.regulatory_clause:
+        hydrate_wording(db, [result])
     for kind,target in business_ids.TABLES.items():
         if table is target:result['legacy_codes']=business_ids.aliases(db,kind,[identifier]).get(identifier,[])
     return result
@@ -189,6 +192,7 @@ def add_version(db,actor,instrument_id,payload):
     require_no_pending_version(db,instrument_id)
     if instrument['approval_status']!='APPROVED': raise HTTPException(409,'Approve the initial instrument before adding a subsequent version.')
     values=payload.model_dump()
+    carry_ids=values.pop('carry_clause_ids',[])
     values['version_number']=normalize_source_version_number(values['version_number'])
     source_document(db,actor,values['source_document_id'],instrument['regulatory_owner_unit_id'],instrument['confidentiality_class_id'])
     if values['supersedes_version_id']:
@@ -202,6 +206,10 @@ def add_version(db,actor,instrument_id,payload):
             raise HTTPException(409,'This version number already exists.')
     identifier=new_id();db.execute(m.instrument_version.insert().values(id=identifier,instrument_id=instrument_id,created_by=actor.id,**values))
     audit(db,actor,'version',identifier,'VERSION_CREATED',new=values)
+    if carry_ids:
+        from .clause_carry import carry_into_new_version
+        count=carry_into_new_version(db,actor,identifier,old,values['source_document_id'],carry_ids)
+        return {'id':identifier,'carried_clause_count':count}
     return {'id':identifier}
 
 def cancel_draft(db,actor,identifier,payload):
@@ -362,7 +370,7 @@ def child_clause_reference(db, version_id, parent_id, label):
     return reference
 
 
-def add_clause(db,actor,version_id,payload,clause_id=None,*,imported=False,generated_heading=False):
+def add_clause(db,actor,version_id,payload,clause_id=None,*,imported=False,generated_heading=False,carried_from=None):
     version,instrument=read_version(db,actor,version_id,lock=True);actor.require({'AUTHOR'},instrument['regulatory_owner_unit_id'])
     if version['approval_status']!='DRAFT':
         raise HTTPException(409,'Clauses / Para can only be edited while the edition is Draft.')
@@ -374,6 +382,7 @@ def add_clause(db,actor,version_id,payload,clause_id=None,*,imported=False,gener
                 'mandatory_flag', 'conditional_flag', 'reporting_flag', 'disclosure_flag', 'retention_flag')):
             raise HTTPException(422,'A document heading needs a title and carries no interpretation or requirement flags.')
         values['clause_text'] = values['source_clause_reference'] or values['heading']
+    wording = values['clause_text']
     if not imported and not clause_id and values.get('code'):
         raise HTTPException(422,'Clause references are generated automatically. Enter the regulator’s numbering in Source clause / para number.')
     if not imported and values.get('sequence_number') is not None:
@@ -402,6 +411,11 @@ def add_clause(db,actor,version_id,payload,clause_id=None,*,imported=False,gener
                 m.regulatory_clause.c.instrument_version_id==version_id,
                 m.regulatory_clause.c.parent_clause_id==values['parent_clause_id'],m.regulatory_clause.c.id!=clause_id)
             values['sequence_number']=(db.execute(siblings).scalar_one() or 0)+1
+        if old['wording_revision_id']:
+            if wording == old['clause_text']:
+                values['clause_text'] = None
+            else:
+                values['wording_revision_id'] = None
         db.execute(m.regulatory_clause.update().where(m.regulatory_clause.c.id==clause_id).values(**values,clause_level=level))
         identifier=clause_id
     else:
@@ -413,11 +427,21 @@ def add_clause(db,actor,version_id,payload,clause_id=None,*,imported=False,gener
         legacy_code=values.get('code')
         identifier=new_id()
         # The storage column stays populated without allocating a clause code for a heading.
-        values['code']=identifier if values['heading_only_flag'] else business_ids.clause(db,instrument['code'])
+        if values['heading_only_flag']:
+            values['code'] = identifier
+        elif carried_from:
+            values['code'] = business_ids.carried_clause_code(db, carried_from)
+            if business_ids.resolve(db, 'clause', values['code'], version_id=version_id):
+                raise HTTPException(409, 'This clause is already present in this edition. Open the existing Draft clause to edit it.')
+        else:
+            values['code'] = business_ids.clause(db, instrument['code'])
+        if carried_from and wording == carried_from['clause_text']:
+            values['wording_revision_id'] = carried_from['wording_revision_id'] or carried_from['id']
+            values['clause_text'] = None
         db.execute(m.regulatory_clause.insert().values(id=identifier,instrument_version_id=version_id,clause_level=level,
             effective_from=version['effective_from'],created_by=actor.id,**values))
         if imported:business_ids.retain_alias(db,'clause',identifier,legacy_code,values['code'])
-    audit(db,actor,'version',version_id,'CLAUSE_SAVED',new={**values,'clause_id':identifier})
+    audit(db,actor,'version',version_id,'CLAUSE_SAVED',new={**values,'clause_text':wording,'clause_id':identifier})
     return {'id':identifier}
 
 def missing_interpretation_clauses(clauses):
@@ -539,7 +563,13 @@ def decide(db,actor,version_id,payload,*,administrative=False):
         else: raise HTTPException(409,'This decision does not match the current workflow stage.')
     at=now();values={'approval_status':target}
     if target=='DRAFT':values.update(reviewed_by=None,reviewed_at=None,approved_by=None,approved_at=None)
-    if target=='REVIEWED': values.update(reviewed_by=actor.id,reviewed_at=at)
+    if target=='REVIEWED':
+        if version['supersedes_version_id']:
+            if not getattr(payload, 'confirm_clause_completeness', False):
+                raise HTTPException(422, 'Confirm that this edition contains the full applicable clause set before recording Compliance review.')
+            audit(db, actor, 'version', version_id, 'CLAUSE_SET_CONFIRMED',
+                  new={'workflow_id':workflow['id']}, reason=payload.comments)
+        values.update(reviewed_by=actor.id,reviewed_at=at)
     if target=='APPROVED':
         if version['approval_status']!='REVIEWED': raise HTTPException(409,'Independent Compliance review must finish first.')
         values.update(approved_by=actor.id,approved_at=at)

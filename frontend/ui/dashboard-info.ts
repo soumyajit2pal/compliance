@@ -3,12 +3,14 @@ import { icon } from './icons.ts';
 
 let sequence = 0;
 
-export function dashboardInfo(label: string, explanation: string) {
+export function dashboardInfo(label: string, explanation: string | readonly (readonly [string, string])[]) {
   const id = 'dashboard-info-' + ++sequence;
+  const content = typeof explanation === 'string' ? esc(explanation) : explanation.map(([heading, text]) =>
+    `<span class="dashboard-info-section"><strong>${esc(heading)}</strong> ${esc(text)}</span>`).join(' ');
   return `<span class="dashboard-info" data-dashboard-info>
     <button type="button" class="dashboard-info-button" aria-label="${esc('About ' + label)}"
       aria-describedby="${id}" aria-controls="${id}" aria-expanded="false">${icon('info')}</button>
-    <span class="dashboard-info-popup" id="${id}" role="tooltip" hidden>${esc(explanation)}</span>
+    <span class="dashboard-info-popup" id="${id}" role="tooltip" hidden>${content}</span>
   </span>`;
 }
 

@@ -189,7 +189,7 @@ def build(db,actor,filters=None):
  result['upcoming']=[ar(a) for a in actions if a['record_status'] in d.OPEN and a['period_from'] and a['period_from']>day]
  result['work_review']=[ar(a) for a in openrows if a['record_status']=='PENDING_VALIDATION' and a['id'] not in held]
  result['reviews']=[orow(o) for o in effective if o['next_review_date']<=day+timedelta(days=7)]
- gapcodes={'MISSING_BUSINESS_OWNER','MISSING_CONTROL_OWNER','MISSING_EVIDENCE_STANDARD','MISSING_OR_UNAVAILABLE_CLAUSE','SOURCE_REASSESSMENT_REQUIRED','PROCESS_REASSESSMENT_REQUIRED','PRODUCT_REASSESSMENT_REQUIRED','UNAPPROVED_NON_APPLICABILITY'}
+ gapcodes={'MISSING_BUSINESS_OWNER','MISSING_EVIDENCE_STANDARD','MISSING_OR_UNAVAILABLE_CLAUSE','SOURCE_REASSESSMENT_REQUIRED','PROCESS_REASSESSMENT_REQUIRED','PRODUCT_REASSESSMENT_REQUIRED','UNAPPROVED_NON_APPLICABILITY'}
  result['gaps']=[orow(o) for o in obls if (set(o['issues'])&gapcodes or any(i.startswith('MISSING_') or i.endswith('_REASSESSMENT_REQUIRED') for i in o['issues'])) and o['record_status'] not in {'SUPERSEDED','RETIRED'}]+[ar(a) for a in actions if not a['reviewer_user_id'] or not a['period_from'] or not a['evidence_requirement']]
  seen=set()
  for a in actions:

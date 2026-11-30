@@ -4,7 +4,7 @@ import { renderInstrumentSummary } from './summary.ts';
 import { libraryReturnPath } from '../../core/library-navigation.ts';
 import { selectSourceEdition, sourceEditionStatus } from '../../core/source-editions.ts';
 import { instrumentWorkspacePath } from '../../core/source-navigation.ts';
-import { covered } from '../../core/access.ts';
+import { covered, has } from '../../core/access.ts';
 import { dateTime, esc,
   title,
   badge,
@@ -73,12 +73,15 @@ function sourceActivity(events, versions, pageKey = 'record-activity') {
       regulator_id: activityReference('Regulator', 'regulator'),
       issue_date: activityDate('Issue date'), effective_date: activityDate('Effective date'),
       heading: ['Heading'], source_clause_reference: ['Clause / Para reference'],
+      source_version_id: ['Carried from', value => edition(value) || 'Edition unavailable'],
+      clause_count: ['Clauses carried forward'],
     },
     label: event => ({
       REGISTERED: 'Instrument registered', CURRENT_VERSION_CHANGED: 'Current source edition changed',
       VERSION_CREATED: 'Source edition created', DRAFT_UPDATED: 'Instrument draft updated',
       DRAFT_VERSION_UPDATED: 'Source edition draft updated', DRAFT_CANCELLED: 'Draft cancelled',
-      CLAUSE_SAVED: 'Clause / Para saved', CORRECTION_SUBMITTED: 'Correction submitted',
+      CLAUSE_SAVED: 'Clause / Para saved', CLAUSES_CARRIED_FORWARD: 'Clauses carried forward',
+      CLAUSE_SET_CONFIRMED: 'Applicable clause set verified', CORRECTION_SUBMITTED: 'Correction submitted',
       METADATA_CORRECTION_APPLIED: 'Metadata correction applied',
     })[event.action] || (event.action === 'APPROVE' && event.entity_type === 'metadata_correction'
       ? 'Correction approved' : activityLabel(event)),
@@ -206,7 +209,11 @@ export function renderRecord(q) {
   const correctionTask = correction && tasks.find((t) => t.entity_id === correction.id &&
     t.workflow_status === 'OPEN' && t.stage === t.current_stage && !t.decision);
   const sourceClauses = clauses.filter(clause => !clause.heading_only_flag);
-  const selectedClauseCount = sourceClauses.filter(clause => clause.instrument_version_id === v.id).length;
+  const editionClauses = sourceClauses.filter(clause => clause.instrument_version_id === v.id);
+  const selectedClauseCount = editionClauses.length;
+  const carriedIds = new Set((state.record.clause_carry_forward || [])
+    .filter(link => link.target_version_id === v.id).map(link => link.target_clause_id));
+  const carriedCount = editionClauses.filter(clause => carriedIds.has(clause.id)).length;
   const tab = q.get('tab') || 'overview';
   const workflowPath = recordPath(i, v, 'workflow');
   const nextStep = editionNextStep(state.record, v, active, editable, recordPath(i, v, 'clauses'));
@@ -214,6 +221,11 @@ export function renderRecord(q) {
   const obligationRegisterPath = 'obligations?' + new URLSearchParams({ instrument: i.id });
   let actions = headerNextStep + (editable ? button('edit-version', 'Edit draft version', '', nextStep.shortcut ? '' : 'primary', 'pen') : '');
   actions += link(obligationRegisterPath, 'Linked obligations', 'btn quiet', 'link');
+  if (has('AUTHOR') && state.identity.menu.some(item => item.id === 'obligations') &&
+      v.approval_status === 'APPROVED' && editionClauses.some(clause => clause.approval_status === 'APPROVED')) {
+    const newObligationPath = 'obligations/new?' + new URLSearchParams({ instrument: i.id, edition: v.id });
+    actions += link(newObligationPath, 'Add obligation', 'btn', 'plus');
+  }
   if (editable && !active && v.created_by === state.identity.user.id) actions += button('cancel-draft', 'Cancel draft', '', 'danger', 'x');
   const otherPending = selection.pending.find(pending => pending.id !== v.id);
   if (otherPending)
@@ -291,6 +303,8 @@ export function renderRecord(q) {
       'Review & approval lifecycle',
       (['DRAFT', 'IN_REVIEW', 'REVIEWED', 'APPROVED'].includes(sourceEditionStatus(v)) ? stepFlow(v.approval_status) : '') +
         renderEditionNextStep(nextStep, v) +
+        (v.supersedes_version_id || carriedCount
+          ? `<div class="mt16"><h3>Clauses in this edition</h3><p><strong>${carriedCount} carried forward · ${selectedClauseCount - carriedCount} added</strong></p>${['DRAFT', 'IN_REVIEW'].includes(v.approval_status) ? '<p class="small muted">Check the full applicable clause set against the source, including any additions, changes and removals.</p>' : ''}${link(recordPath(i, v, 'clauses'), 'Review clauses', 'text-link')}</div>` : '') +
         '<div class="mt16">' +
         note(
           'The Compliance reviewer and final approver must be different people and independent of the draft contributors.',

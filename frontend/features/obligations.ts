@@ -12,7 +12,8 @@ import { renderSetupQuestions,renderSetupReview,refreshScopeProcessLimits,refres
 import { primaryBusinessOwnerFields,refreshPrimaryBusinessOwner,primaryBusinessSelectionChanged,syncAdditionalOwnerRole,validateBusinessAccountability } from './obligation-accountability.ts';
 import { copyText } from '../ui/clipboard.ts';
 import { apiPageQuery,withoutPaging } from '../core/pagination.ts';
-import { esc,title,ref,badge,button,field,input,select,fixedSelect,area,link,localDate,date,message,options,statusTag } from '../ui/components.ts';
+import { instrumentWorkspacePath } from '../core/source-navigation.ts';
+import { esc,title,ref,badge,button,field,input,select,fixedSelect,area,link,localDate,date,message,options,statusTag,versionLabel } from '../ui/components.ts';
 import { reportError } from '../ui/feedback.ts';
 import { heading, pageHelp } from '../ui/layout.ts';
 import { panel,table,tablePanel,detailFields,note,recordCell } from '../ui/widgets.ts';
@@ -34,7 +35,7 @@ import { clearUnavailableChoiceError, refreshSelectOptions } from '../ui/refresh
 const criticalities=['CRITICAL','HIGH','MEDIUM','LOW'];
 const roleCodes={REGULATORY:'AUTHOR',BUSINESS:'BUSINESS_OWNER',CONTROL:'CONTROL_OWNER',EVIDENCE:'EVIDENCE_OWNER',DATA:'BUSINESS_OWNER'};
 const roles=Object.keys(roleCodes);
-const issueNames={SOURCE_PERIOD_MISMATCH:'Source edition does not cover the obligation start',PENDING_BUSINESS_VALIDATION:'Owner confirmation pending',MISSING_REGULATORY_OWNER:'No primary regulatory owner',MISSING_BUSINESS_OWNER:'No primary business owner',MISSING_CONTROL_OWNER:'No check owner',MISSING_COMPLIANCE_REVIEWER_OWNER:'No Compliance reviewer',INVALID_OWNER_ACCESS:'Owner access requires review',MISSING_APPLICABILITY:'Applicability not assessed',CONTENT_VALIDATION_PENDING:'Content validation pending',MISSING_EVIDENCE_STANDARD:'No evidence requirement',UNAPPROVED_SOURCE:'Source approval required',SOURCE_REASSESSMENT_REQUIRED:'Source changed — reassessment required',PROCESS_REASSESSMENT_REQUIRED:'Process changed — reassessment required',PRODUCT_REASSESSMENT_REQUIRED:'Product changed — reassessment required',MISSING_OR_UNAVAILABLE_CLAUSE:'Source clause unavailable',PARTIAL_APPLICABILITY:'Partially applicable',UNAPPROVED_NON_APPLICABILITY:'Non-applicability awaiting approval',REVIEW_OVERDUE:'Review overdue',HIGH_CRITICAL:'High / critical'};
+const issueNames={SOURCE_PERIOD_MISMATCH:'Source edition does not cover the obligation start',PENDING_BUSINESS_VALIDATION:'Owner confirmation pending',MISSING_REGULATORY_OWNER:'No primary regulatory owner',MISSING_BUSINESS_OWNER:'No primary business owner',MISSING_COMPLIANCE_REVIEWER_OWNER:'No Compliance reviewer',INVALID_OWNER_ACCESS:'Owner access requires review',MISSING_APPLICABILITY:'Applicability not assessed',CONTENT_VALIDATION_PENDING:'Content validation pending',MISSING_EVIDENCE_STANDARD:'No evidence requirement',UNAPPROVED_SOURCE:'Source approval required',SOURCE_REASSESSMENT_REQUIRED:'Source changed — reassessment required',PROCESS_REASSESSMENT_REQUIRED:'Process changed — reassessment required',PRODUCT_REASSESSMENT_REQUIRED:'Product changed — reassessment required',MISSING_OR_UNAVAILABLE_CLAUSE:'Source clause unavailable',PARTIAL_APPLICABILITY:'Partially applicable',UNAPPROVED_NON_APPLICABILITY:'Non-applicability awaiting approval',REVIEW_OVERDUE:'Review overdue',HIGH_CRITICAL:'High / critical'};
 const coverageFinding='ACTIVE_WITHOUT_MAPPED_CONTROLS';
 const coverageLabel='Active obligations without linked checks';
 const exceptionCards = [
@@ -227,7 +228,7 @@ async function openOwnerAssignment(){
   modal('Assign / reassign owner',input('obligation_id',id,'hidden')+input('expected_revision',d.obligation.edit_revision,'hidden')+note(guidance)+
     `<div class="obligation-business-accountability"><div class="form-grid">${field('Accountable business department',referenceSelect('business_owner_unit_id','organisational_unit',value.business_owner_unit_id,'required',undefined,{excludeSubDepartments:true,retainSelectedType:true}),'The primary Business owner below is assigned to this department.','full')}</div>${primaryBusinessOwnerFields(value.business_owner_unit_id,accountability.primary,primaryPeople,!policy.canEdit)}</div>`+
     `<div class="form-grid">${field('Lead regulatory department',referenceSelect('regulatory_owner_unit_id','organisational_unit',value.regulatory_owner_unit_id,'required',undefined,{unitTypes:['DEPARTMENT'],authorScope:true,retainSelectedType:true}),policy.canEdit?'Choose the department responsible for the regulatory requirement.':'A change takes effect after independent review, owner acceptance and final approval.','full')}</div>`+
-    `<section class="obligation-editor-group"><div class="obligation-group-heading"><h3>Additional owner assignments (<span data-additional-owner-count>${accountability.additional.length}</span>)</h3>${button('obl-add-row','Add additional owner','data-kind="owners"','small')}</div><p class="obligation-additional-hint">Expand a person to change their role, department or assignment. Keep the primary Regulatory owner and at least one Check owner here.</p><div data-obl-list="owners">${additional}</div><p class="obligation-empty muted">No additional owner assignments added.</p></section>`+
+    `<section class="obligation-editor-group"><div class="obligation-group-heading"><h3>Additional owner assignments (<span data-additional-owner-count>${accountability.additional.length}</span>)</h3>${button('obl-add-row','Add additional owner','data-kind="owners"','small')}</div><p class="obligation-additional-hint">Keep a primary Regulatory owner. Add a Check owner only if someone has a separate oversight responsibility for this obligation.</p><div data-obl-list="owners">${additional}</div><p class="obligation-empty muted">No additional owner assignments added.</p></section>`+
     `<section class="obligation-editor-group"><h3>Compliance reviewer</h3><p class="obligation-additional-hint">Choose a reviewer scoped to the selected lead department.</p>${field('Named Compliance reviewer',select('compliance_reviewer_user_id',reviewers,value.compliance_reviewer_user_id,'full_name','required'))}</section>`+
     (policy.canEdit?'':field('Independent final Approver',select('approver_id',[],'','full_name','required'),'Must be independent of the request author, Compliance reviewer and current/proposed owners.'))+
     field('Reason for assignment / reassignment',area('reason','','required minlength="10" maxlength="2000"'),'Explain the change for the retained history.'),
@@ -272,6 +273,11 @@ async function editor(identifier,query){
     originalUnit=value.regulatory_owner_unit_id;
   }else value.primary_clause_id=query.get('clause')||'';
   const chosen=clauses.find(c=>c.id===value.primary_clause_id);
+  const instrumentId = query.get('instrument');
+  const editionId = query.get('edition');
+  const librarySource = !editing && !chosen && instrumentId && editionId
+    ? clauses.find(c => c.instrument_id === instrumentId && c.instrument_version_id === editionId)
+    : undefined;
   let source:any=null,reviewers=[];
   if(chosen){
     source=await api('/instruments/'+chosen.instrument_id);
@@ -287,13 +293,18 @@ async function editor(identifier,query){
   }
   const primaryPeople=value.business_owner_unit_id?await people('BUSINESS_OWNER',value.business_owner_unit_id):[];
   if(!isCurrent())return '';
-  const sourceMarkup=clauses.length?sourceContext(chosen,value.regulatory_owner_unit_id):note(
+  const sourceMarkup=librarySource
+    ? `<p class="muted" data-obl-regulatory-label>Choose a primary clause from approved edition ${esc(versionLabel(librarySource.version_number))}.</p>`
+    : clauses.length?sourceContext(chosen,value.regulatory_owner_unit_id):note(
     `<strong>No eligible source clauses</strong><p>No approved edition with approved clauses is available in your scope.</p>
       <p>Open the record’s workflow in the Regulatory Library to check its source approval status.</p>
       ${link('repository','Open Regulatory Library','text-link')}`, 'warn');
-  const fields=renderSetupQuestions(value,{row:rowControls,ownerCard:owner=>popupOwnerRow(owner),primaryPeople,clauses,instruments,chosen,reviewers,sourceMarkup,editing,showProcessOptions:editing&&query.get('section')==='processes'});
+  const fields=renderSetupQuestions(value,{row:rowControls,ownerCard:owner=>popupOwnerRow(owner),primaryPeople,clauses,instruments,
+    selectedInstrument:chosen?.instrument_id||librarySource?.instrument_id||'',selectedEdition:librarySource?.instrument_version_id,
+    reviewers,sourceMarkup,editing,showProcessOptions:editing&&query.get('section')==='processes'});
   fields[1]+=customFieldGroup('obligation', editing ? state.view.obligation.obligation.custom_answers : {});
-  const cancel=editing?'obligations/'+identifier:'obligations';
+  const cancel=editing?'obligations/'+identifier:librarySource
+    ? instrumentWorkspacePath(librarySource.instrument_id,librarySource.instrument_version_id) : 'obligations';
   return heading(editing?'Edit Draft obligation':'Create a new obligation','One question at a time. Prepare the requirement, then send it for independent review.')+
     '<ol class="obligation-lifecycle-strip" aria-label="Obligation lifecycle"><li aria-current="step">1. Prepare</li><li>2. Compliance review</li><li>3. Owner acceptance</li><li>4. Final approval</li></ol>'+
     `<div class="wizard obligation-wizard"><aside class="wizard-steps"><div class="eyebrow">OBLIGATION SETUP</div><nav aria-label="Obligation setup steps"><ol>${setupSteps.map((name,i)=>`<li><button type="button" class="wizard-step ${i===0?'active':''}" data-step-label="${i}" data-action="obl-wizard-go" data-step-target="${i}" ${i===0?'aria-current="step"':''}><span>${i+1}</span>${esc(name.label)}</button></li>`).join('')}</ol></nav><p class="obligation-progress-note">Your entries stay while you move between questions. Save draft after completing the required details; leaving without saving discards changes.</p></aside>
@@ -719,7 +730,7 @@ export function obligationHandlers(context){
             throw new Error('Approve the bank interpretation on every cited clause before sending this obligation for review. You can save a Draft now.');
           }
         }
-        const requirements=[!payload.owners.some(owner=>owner.owner_role==='REGULATORY'&&owner.primary_owner_flag)?['Add a primary Regulatory owner before sending.',sectionSteps.owners]:null,!payload.owners.some(owner=>owner.owner_role==='BUSINESS'&&owner.primary_owner_flag)?['Choose a primary Business owner before sending.',sectionSteps.owners]:null,!payload.owners.some(owner=>owner.owner_role==='CONTROL')?['Add at least one Check owner before sending.',sectionSteps.owners]:null,!payload.applicability.length?['Add a department assessment before sending.',sectionSteps.applicability]:null].filter(Boolean);
+        const requirements=[!payload.owners.some(owner=>owner.owner_role==='REGULATORY'&&owner.primary_owner_flag)?['Add a primary Regulatory owner before sending.',sectionSteps.owners]:null,!payload.owners.some(owner=>owner.owner_role==='BUSINESS'&&owner.primary_owner_flag)?['Choose a primary Business owner before sending.',sectionSteps.owners]:null,!payload.applicability.length?['Add a department assessment before sending.',sectionSteps.applicability]:null].filter(Boolean);
         if(requirements.length){showWizardStep(form,requirements[0][1] as number,true);throw new Error(requirements[0][0] as string);}
       }
       const actor=state.identity.user.id,route=state.routeNumber,id=form.dataset.id,chosenApprover=approver.value,comments=form.elements.wizard_submission_comments.value;

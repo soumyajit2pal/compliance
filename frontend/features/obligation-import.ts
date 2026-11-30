@@ -47,7 +47,7 @@ export async function obligationImportsPage(query){
   return link('obligations','← Obligation register','back-link')+
     heading('Import obligations','Use approved regulatory clauses; load owned, assessed requirements into Draft.',
       `<a class="btn" href="${excelTemplate}" download>Download Excel template</a>`+(has('AUTHOR')?button('obl-import-new','Upload obligations','','primary'):''))+
-    note('Use one import reference per obligation across Obligations, Owners and Applicability. Leave Processes blank or omit the sheet when no processes are linked. Fill Process limit on Applicability only if the assessment applies to a specific process. An independent Reviewer validates the import before the uploader loads ready Drafts.')+
+    note('Use one import reference per obligation across Obligations, Owners and Applicability. A Check owner row is optional. Leave Processes blank or omit the sheet when no processes are linked. Fill Process limit on Applicability only if the assessment applies to a specific process. An independent Reviewer validates the import before the uploader loads ready Drafts.')+
     tablePanel(table(['Source workbook','Date','Status','Source rows','Loaded','Not loaded'],result.items.map(b=>[
       link('obligations/imports?batch='+b.id,b.source_file),dateTime(b.uploaded_at),badge(b.record_status.replace(/^OBL_/,'')),esc(b.source_count),esc(b.loaded_count),esc(b.rejected_count),
     ]),{pageKey: 'obligation-imports', pagination: result.pagination, columnOptionsUrl}));

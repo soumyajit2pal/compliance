@@ -23,7 +23,6 @@ ISSUE_LABELS = {
     'PENDING_BUSINESS_VALIDATION': 'Owner confirmation pending',
     'MISSING_REGULATORY_OWNER': 'No primary regulatory owner',
     'MISSING_BUSINESS_OWNER': 'No primary business owner',
-    'MISSING_CONTROL_OWNER': 'No check owner',
     'MISSING_COMPLIANCE_REVIEWER_OWNER': 'No Compliance reviewer',
     'INVALID_OWNER_ACCESS': 'Owner access requires review',
     'MISSING_APPLICABILITY': 'Applicability not assessed',
