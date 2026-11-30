@@ -40,7 +40,7 @@ class InstrumentInput(Input):
     applicability_date:date|None=None
     materiality:Literal['CRITICAL','HIGH','MEDIUM','LOW']='MEDIUM'
     regulatory_owner_unit_id:str
-    interpretation_owner_user_id:str
+    interpretation_owner_user_id:str|None=None
     source_document_id:str
     confidentiality_class_id:str
     keywords:str|None=Field(default=None,max_length=4000)
@@ -102,6 +102,7 @@ class Decision(Input):
     decision:Literal['REVIEW','APPROVE','RETURN','REJECT','WITHDRAW','DELEGATE']
     comments:str=Field(min_length=3,max_length=10000)
     delegate_user_id:str|None=None
+    task_id:str|None=None
 class VersionDecision(Decision):
     confirm_interpretation_exception:bool=False
 class ClauseInterpretationSubmit(Submit):

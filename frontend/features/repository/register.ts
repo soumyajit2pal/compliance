@@ -104,7 +104,7 @@ export function renderRegister(rows, q, pagination = undefined, counts = undefin
             ${field('Regulator', referenceSelect('regulator_id','regulator',q.get('regulator_id')||'','',undefined,{historical:true}))}
             ${field('Instrument type', referenceSelect('instrument_type_id','instrument_type',q.get('instrument_type_id')||'','',undefined,{historical:true}))}
             ${field('Approval status', fixedSelect('approval_status', ['DRAFT', 'IN_REVIEW', 'REVIEWED', 'APPROVED', 'REJECTED', 'WITHDRAWN'], q.get('approval_status')))}
-            ${field('Interpretation owner', referenceSelect('interpretation_owner_user_id','user',q.get('interpretation_owner_user_id')||'','',undefined,{label:'full_name',historical:true}))}
+            ${field('Interpretation contact', referenceSelect('interpretation_owner_user_id','user',q.get('interpretation_owner_user_id')||'','',undefined,{label:'full_name',historical:true}))}
             ${field('Issued from', input('from_date', q.get('from_date') || '', 'date'))}
             ${field('Issued to', input('to_date', q.get('to_date') || '', 'date'))}
           </div>

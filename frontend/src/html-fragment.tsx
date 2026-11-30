@@ -86,7 +86,14 @@ function propsFor(element: Element): Record<string, unknown> {
   return props;
 }
 
-function nodeToReact(node: Node, key: string, replacement?: {target: Element; children: ReactNode[]; headings: Map<Element, ReactNode>}): ReactNode {
+interface CollectionLayout {
+  target: Element;
+  children: ReactNode[];
+  headings: Map<Element, ReactNode>;
+  widths?: number[];
+}
+
+function nodeToReact(node: Node, key: string, replacement?: CollectionLayout): ReactNode {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent;
   if (!(node instanceof Element)) return null;
   const tag = node.tagName.toLowerCase();
@@ -125,8 +132,8 @@ function nodeToReact(node: Node, key: string, replacement?: {target: Element; ch
       paginationTop: node.hasAttribute('data-page-top'),
       items: records.map((child, i) => nodeToReact(child, key + '.item' + i)),
       empty: empty.map((child, i) => nodeToReact(child, key + '.empty' + i)),
-      renderItems: (visible, headings = []) => {
-        const replacement = {target, children: visible, headings: new Map(headers.map((header, i) => [header, headings[i]]))};
+      renderItems: (visible, headings = [], widths) => {
+        const replacement = {target, children: visible, headings: new Map(headers.map((header, i) => [header, headings[i]])), widths};
         return Array.from(node.childNodes).filter(child => !(child instanceof HTMLTemplateElement))
           .map((child, i) => nodeToReact(child, key + '.body' + i, replacement));
       },
@@ -137,6 +144,16 @@ function nodeToReact(node: Node, key: string, replacement?: {target: Element; ch
     ? []
     : node === replacement?.target ? replacement.children
     : Array.from(node.childNodes).map((child, index) => nodeToReact(child, `${key}.${index}`, replacement));
+  if (tag === 'table' && node === replacement?.target.parentElement && replacement.widths) {
+    const widths = replacement.widths;
+    const head = Array.from(node.childNodes).findIndex(child => child instanceof Element && child.tagName === 'THEAD');
+    const cols = createElement('colgroup', {key: 'column-widths', className: 'shared-column-widths'},
+      widths.map((width, index) => createElement('col', {key: index, style: {width}})));
+    const props = propsFor(node);
+    return createElement(tag, {...props, key, 'data-resized-columns': '', style: {
+      ...props.style as CSSProperties, '--resized-table-width': widths.reduce((sum, width) => sum + width, 0) + 'px',
+    }}, ...children.slice(0, head), cols, ...children.slice(head));
+  }
   if (tag === 'select' && !node.hasAttribute('multiple') && Number(node.getAttribute('size') || 0) <= 1)
     return createElement(SearchableSelectField, { ...propsFor(node), key }, ...children);
   return createElement(tag, { ...propsFor(node), key }, ...children);

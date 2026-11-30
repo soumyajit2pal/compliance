@@ -105,7 +105,7 @@ export const options = (rows, value = '', label = 'name', blank = 'Select…') =
   (rows || [])
     .map(
       (r) =>
-        /* HTML */ `<option value="${esc(r.id)}" data-search="${esc([r.code, r.name, r.full_name, r.username].filter(Boolean).join(' '))}" ${r.id === value ? 'selected' : ''}>
+        /* HTML */ `<option value="${esc(r.id)}" data-search="${esc([r.code, r.name, r.full_name, r.username, r.team_name].filter(Boolean).join(' '))}" ${r.id === value ? 'selected' : ''}>
           ${esc(r[label] || r.full_name || r.code)}${r.option_status !== undefined
             ? r.option_status
               ? ' · ' + esc(r.option_status)

@@ -30,7 +30,7 @@ export function renderInstrumentSummary(record, edition) {
     row('issue-date','Issue date',esc(date(i.issue_date))) +
     row('effective-date','Effective date',esc(date(i.effective_date))) +
     row('department','Lead regulatory department',esc(ref('organisational_unit',i.regulatory_owner_unit_id))) +
-    row('owner','Interpretation owner',esc(ref('user',i.interpretation_owner_user_id))) +
+    row('owner','Interpretation contact',i.interpretation_owner_user_id ? esc(ref('user',i.interpretation_owner_user_id)) : 'None assigned') +
     row('source','Source document',source) +
     row('keywords','Keywords',esc(i.keywords || '—')) +
     row('family','Notification family',link('notification-families/'+i.id,'Open notification family','text-link')) +

@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from backend.app.clause_search import wording_branches
+from backend.app.clause_search import join_matches, wording_branches
 from backend.app.config import load_settings
 
 
@@ -24,10 +24,10 @@ def page(table, query, *, indexed, phrase=False):
     base = sa.select(table.c.id).where(*scope)
     if indexed:
         candidates = sa.union_all(*wording_branches(base, columns, query, phrase=phrase))
-        match = table.c.id.in_(candidates)
+        statement = join_matches(base, table.c.id, candidates)
     else:
-        match = sa.or_(*(sa.func.instr(sa.func.lower(column), query) > 0 for column in columns))
-    return base.where(match).order_by(table.c.instrument_version_id, table.c.sequence_number, table.c.id).limit(26)
+        statement = base.where(sa.or_(*(sa.func.instr(sa.func.lower(column), query) > 0 for column in columns)))
+    return statement.order_by(table.c.instrument_version_id, table.c.sequence_number, table.c.id).limit(26)
 
 
 def samples(db, statement, repeats):

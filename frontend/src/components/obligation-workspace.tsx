@@ -12,7 +12,10 @@ import { esc } from '../../ui/components.ts';
 
 type View = 'applicability' | 'accountability';
 interface Named {id: string; name?: string; full_name?: string; active_flag?: number;}
-interface Obligation {id: string; code: string; title: string; version_number: number;}
+interface Obligation {
+  id: string; code: string; title: string; version_number: number;
+  business_owner_unit_id?: string; regulatory_owner_unit_id?: string;
+}
 interface Row {
   id: string; kind: 'ASSESSMENT' | 'ASSIGNMENT' | 'MISSING_ASSESSMENT' | 'MISSING_OWNER';
   retained: boolean;
@@ -188,39 +191,103 @@ function Filters({view, query, masters}: Pick<Props, 'view' | 'masters'> & {quer
   </form>;
 }
 
-function Record({row, view, masters}: {row: Row; view: View; masters: Props['masters']}) {
-  const reference = (key: string, id?: string, fallback = 'Not recorded') => masters[key]?.find(value => value.id === id)?.name || masters[key]?.find(value => value.id === id)?.full_name || id || fallback;
-  const department = row.department_name || reference('organisational_unit', row.org_unit_id, 'Department not specified');
-  const gap = row.kind.startsWith('MISSING_');
-  const approval = view === 'applicability' ? assessmentApproval(row.approval_status) : assignmentApproval(row.approval_status);
-  const response = ownerResponse(row, row.validation_task);
+function reference(masters: Props['masters'], key: string, id?: string, fallback = 'Not recorded') {
+  const match = masters[key]?.find(value => value.id === id);
+  return match?.name || match?.full_name || id || fallback;
+}
+
+function AssessmentRow({row, masters}: {row: Row; masters: Props['masters']}) {
+  const department = row.department_name || reference(masters, 'organisational_unit', row.org_unit_id, 'Department not specified');
+  const gap = row.kind === 'MISSING_ASSESSMENT';
+  const approval = assessmentApproval(row.approval_status);
   const decision = row.applicability_status === 'NOT_APPLICABLE' ? row.approval_status === 'APPROVED' ? 'Exclusion approved' : row.approval_status === 'REJECTED' ? 'Exclusion rejected' : row.approval_status === 'WITHDRAWN' ? 'Exclusion withdrawn' : 'Exclusion proposed' : applicabilityChoices.find(value => value.id === row.applicability_status)?.name || 'Not assessed';
   const scope = [['process', 'process_id', 'Process'], ['product', 'product_id', 'Product'], ['channel', 'channel_id', 'Channel'], ['customer_segment', 'customer_segment_id', 'Customer segment'], ['geography', 'geography_id', 'Geography']] as const;
-  const work = scope.filter(([, key]) => row[key]).map(([master, key, label]) => label + ': ' + (row.scope?.[master] || reference(master, row[key])));
+  const work = scope.filter(([, key]) => row[key]).map(([master, key, label]) => label + ': ' + (row.scope?.[master] || reference(masters, master, row[key])));
   return <li className={'workspace-record' + (gap ? ' workspace-gap' : '') + (row.retained ? ' workspace-retained' : '')} data-workspace-row={row.id} data-kind={row.kind}>
-    <div className="workspace-department"><span className="workspace-mobile-label">Department</span><strong>{department}</strong>{view === 'applicability' && <small>{row.scope?.legal_entity || reference('legal_entity', row.legal_entity_id, gap ? 'Scope not assessed' : 'Legal entity not recorded')}</small>}{row.retained && <Badge label={row.ended_by_change_id ? 'Previous assignment · replaced' : 'Retained record'} />}</div>
-    {view === 'applicability' ? <>
+    <div className="workspace-department"><span className="workspace-mobile-label">Department</span><strong>{department}</strong><small>{row.scope?.legal_entity || reference(masters, 'legal_entity', row.legal_entity_id, gap ? 'Scope not assessed' : 'Legal entity not recorded')}</small>{row.retained && <Badge label="Retained record" />}</div>
       <div className="workspace-assessment"><span className="workspace-mobile-label">Assessment</span><Badge label={decision} tone={gap || row.applicability_status === 'NOT_APPLICABLE' && row.approval_status !== 'APPROVED' ? 'amber' : row.applicability_status === 'APPLICABLE' ? 'green' : 'neutral'} />
-        {gap ? <p>No assessment is recorded for this department. Owner assignment does not establish applicability.</p> : <>
+        {gap ? <p>This department needs a current applicability assessment.</p> : <>
           <p>{work.join(' · ') || 'No additional activity limits recorded.'}</p>
           {row.conditions && <p className="workspace-limit">{row.conditions}</p>}
           <details><summary>Reason & assessment details</summary><dl>
             <Fact label={row.applicability_status === 'NOT_APPLICABLE' ? 'Reason for exclusion' : 'Reason'}>{row.basis || 'Not recorded'}</Fact>
-            <Fact label="Assessed by">{row.assessor_name || reference('user', row.assessed_by)}</Fact>
+            <Fact label="Assessed by">{row.assessor_name || reference(masters, 'user', row.assessed_by)}</Fact>
             <Fact label="Assessment date">{date(row.assessed_date)}</Fact><Fact label="Effective period">{date(row.effective_from)} → {row.effective_to ? 'ends before ' + date(row.effective_to) : 'No end date'}</Fact>
             {!row.org_unit_id && <Fact label="Department scope">No department was recorded. This assessment does not automatically cover every department.</Fact>}
           </dl></details>
         </>}
       </div>
       <div className="workspace-state"><span className="workspace-mobile-label">Approval & review</span>{gap ? <span className="workspace-no-decision">Assessment needed</span> : <><Badge {...approval} /><small>Next review: {date(row.next_review_date)}</small></>}</div>
-    </> : <>
-      <div className="workspace-person"><span className="workspace-mobile-label">Named responsibility</span><strong>{gap ? 'Not assigned' : row.owner_name || reference('user', row.user_id)}</strong><span>{ownerRoles[row.owner_role] || row.owner_role}{row.primary_owner_flag ? ' · Primary' : ''}</span>
-        {gap && <p>A named {ownerRoles[row.owner_role]?.toLowerCase() || 'owner'} is required.</p>}
-        {!gap && <details><summary>Assignment details</summary><dl><Fact label="Effective period">{date(row.effective_from)} → {row.effective_to ? 'ends before ' + date(row.effective_to) : 'No end date'}</Fact>{row.validation_task?.comments && <Fact label="Response comments">{row.validation_task.comments}</Fact>}</dl></details>}
-      </div>
-      <div className="workspace-state"><span className="workspace-mobile-label">Response & approval</span>{gap ? <Badge label="Owner required" tone="amber" /> : <><Badge {...response} /><small>Assignment: <Badge {...approval} /></small></>}</div>
-    </>}
   </li>;
+}
+
+const responsibility = {
+  BUSINESS: 'Oversees the work and ensures proof is kept.',
+  REGULATORY: 'Maintains the obligation and coordinates regulatory changes.',
+  COMPLIANCE_REVIEWER: 'Independently reviews the obligation and proposed changes.',
+  CONTROL: 'Coordinates the checks used to meet the obligation.',
+  EVIDENCE: 'Collects and maintains supporting proof.',
+  DATA: 'Maintains the data used to meet the obligation.',
+};
+
+function AssignmentRow({row, masters}: {row: Row; masters: Props['masters']}) {
+  const gap = row.kind === 'MISSING_OWNER';
+  const role = ownerRoles[row.owner_role] || row.owner_role || 'Owner';
+  const response = ownerResponse(row, row.validation_task);
+  const approval = row.approval_status === 'IN_REVIEW' ? {label: 'In review', tone: 'amber'} : assignmentApproval(row.approval_status);
+  const needsResponse = ['IN_REVIEW', 'REVIEWED'].includes(row.approval_status) && response.tone === 'amber';
+  const status = gap ? {label: 'Owner required', tone: 'amber'} : needsResponse ? response : approval;
+  return <li className={'workspace-record workspace-assignment' + (gap ? ' workspace-gap' : '') + (row.retained ? ' workspace-retained' : '')} data-workspace-row={row.id} data-kind={row.kind}>
+    <div>
+      <strong>{row.primary_owner_flag ? 'Primary ' + role.toLowerCase() : role}</strong>
+      {responsibility[row.owner_role] && <p>{responsibility[row.owner_role]}</p>}
+    </div>
+    <div className="workspace-person">
+      <span className="workspace-mobile-label">Assigned to</span>
+      <strong>{gap ? 'Not assigned' : row.owner_name || reference(masters, 'user', row.user_id)}</strong>
+      {!gap && <details><summary>Assignment details</summary><dl>
+        <Fact label="Assignment approval">{approval.label}</Fact>
+        <Fact label={row.owner_role === 'COMPLIANCE_REVIEWER' ? 'Review outcome' : 'Owner response'}>{response.label}</Fact>
+        <Fact label="Effective period">{date(row.effective_from)} → {row.effective_to ? 'ends before ' + date(row.effective_to) : 'No end date'}</Fact>
+        {row.validation_task?.comments && <Fact label="Response comments">{row.validation_task.comments}</Fact>}
+      </dl></details>}
+    </div>
+    <div className="workspace-state">
+      <span className="workspace-mobile-label">Assignment status</span>
+      <Badge {...status} />
+      {row.retained && <small>{row.ended_by_change_id ? 'Previous assignment · replaced' : 'Retained record'}</small>}
+    </div>
+  </li>;
+}
+
+function DepartmentAssignments({obligation, records, masters}: {obligation: Obligation; records: Row[]; masters: Props['masters']}) {
+  const departments = new Map<string, Row[]>();
+  for (const row of records) {
+    const key = row.org_unit_id || '';
+    if (!departments.has(key)) departments.set(key, []);
+    departments.get(key).push(row);
+  }
+  const primaryRank = (row: Row) => Number(!row.retained && !!row.primary_owner_flag);
+  const groups = [...departments].map(([id, assignments]) => ({
+    id, assignments,
+    name: assignments.find(row => row.department_name)?.department_name || reference(masters, 'organisational_unit', id, 'Department not specified'),
+    business: id === obligation.business_owner_unit_id,
+    regulatory: id === obligation.regulatory_owner_unit_id,
+  })).sort((a, b) => Number(b.business) - Number(a.business) || Number(b.regulatory) - Number(a.regulatory) || a.name.localeCompare(b.name));
+  return <>
+    <div className="workspace-list-heading workspace-assignment" aria-hidden="true"><span>Role and responsibility</span><span>Assigned to</span><span>Assignment status</span></div>
+    {groups.map(({id, assignments, name, business, regulatory}) => <section className="workspace-owner-department" key={id}>
+      <header className="workspace-owner-department-heading">
+        <h4>{name}</h4>
+        {business && <span>Business owner department</span>}
+        {regulatory && <span>Lead regulatory department</span>}
+      </header>
+      <ul className="workspace-group-rows" aria-label={name + ' owner assignments'}>
+        {[...assignments].sort((a, b) => primaryRank(b) - primaryRank(a))
+          .map(row => <AssignmentRow key={row.id} row={row} masters={masters} />)}
+      </ul>
+    </section>)}
+  </>;
 }
 
 const plural = (count: number, label: string) => `${count} ${label}${count === 1 ? '' : 's'}`;
@@ -241,11 +308,12 @@ function ObligationGroup({group, view, returnPath, masters}: {group: Group; view
         <h3 id={headingId}><a href={path('overview')} data-obligation-preview={obligation.id} aria-haspopup="dialog" aria-expanded="false" aria-controls="obligation-quick-view">{obligation.title}</a></h3>
         <p className="workspace-group-count">{recordCounts(view, records)}</p>
       </div>
-      <a className="btn small workspace-open-section" href={path(view === 'applicability' ? 'applicability' : 'owners')}>{view === 'applicability' ? 'Open applicability' : 'Open owners'} <WorkspaceIcon name="arrow" /></a>
+      <a className="btn small workspace-open-section" href={path(view === 'applicability' ? 'applicability' : 'owners')}>{view === 'applicability' ? 'Open applicability' : 'View owner details'} <WorkspaceIcon name="arrow" /></a>
     </header>
-    <div className="workspace-group-body"><div className="workspace-list-heading" aria-hidden="true"><span>Department</span><span>{view === 'applicability' ? 'Assessment & covered work' : 'Named responsibility'}</span><span>{view === 'applicability' ? 'Approval & review' : 'Response & approval'}</span></div>
-      <ul className="workspace-group-rows" aria-label={view === 'applicability' ? 'Department assessments' : 'Owner assignments'}>{records.map(row => <Record key={row.id} row={row} view={view} masters={masters} />)}</ul>
-    </div>
+    <div className="workspace-group-body">{view === 'applicability' ? <>
+      <div className="workspace-list-heading" aria-hidden="true"><span>Department</span><span>Assessment & covered work</span><span>Approval & review</span></div>
+      <ul className="workspace-group-rows" aria-label="Department assessments">{records.map(row => <AssessmentRow key={row.id} row={row} masters={masters} />)}</ul>
+    </> : <DepartmentAssignments obligation={obligation} records={records} masters={masters} />}</div>
   </article>;
 }
 

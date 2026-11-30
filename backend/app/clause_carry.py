@@ -1,4 +1,4 @@
-"""Copy verified source clauses into a maker's Draft without crossing parent edges."""
+"""Copy verified source clauses into a Draft without crossing parent edges."""
 import sqlalchemy as sa
 from fastapi import HTTPException
 from . import models as m, repository as repo
@@ -7,8 +7,8 @@ from .events import new_id,audit
 def candidates(db,actor,version_id):
     version,instrument=repo.read_version(db,actor,version_id)
     actor.require({'AUTHOR'},instrument['regulatory_owner_unit_id'])
-    if version['approval_status']!='DRAFT' or version['created_by']!=actor.id:
-        raise HTTPException(409,'Only the maker can carry clauses into a Draft edition.')
+    if version['approval_status']!='DRAFT':
+        raise HTTPException(409,'Only Draft editions can receive carried clauses.')
     versions={row['id']:dict(row) for row in db.execute(sa.select(m.instrument_version).where(
         m.instrument_version.c.instrument_id==instrument['id'],m.instrument_version.c.approval_status=='APPROVED',
         m.instrument_version.c.effective_from<version['effective_from'])).mappings()}

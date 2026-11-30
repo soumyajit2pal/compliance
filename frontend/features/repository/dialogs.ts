@@ -93,14 +93,15 @@ export async function instrumentForm(edit = false) {
           (state.record.secondary_domains || []).map((domain) => domain.id),
           i.primary_domain_id,
         )}${field(
-          'Interpretation owner',
+          'Interpretation contact',
           select(
             'interpretation_owner_user_id',
             people,
-            i.interpretation_owner_user_id || state.identity.user.id,
+            i.interpretation_owner_user_id || '',
             'full_name',
-            'required ' + referenceAssignee('AUTHOR', 'regulatory_owner_unit_id'),
+            referenceAssignee('AUTHOR', 'regulatory_owner_unit_id'),
           ),
+          'Optional. Any Author scoped to the department can propose interpretations.',
         )}${field(
           'Issue date',
           input('issue_date', i.issue_date || localDate(), 'date', 'required'),

@@ -16,6 +16,7 @@ from . import controls, mail_settings, migration_work, models as m, repository a
 from .access import actor_for
 from .employee_identity import blocked
 from .events import new_id, now
+from .mail_diagnostics import SMTPFailure, error_code
 from .notification_context import resolve_notification
 from .task_queue import list_tasks
 
@@ -35,6 +36,10 @@ EVENT_LABELS = {
     'CONTROL_REJECT': 'Check or obligation link rejected',
     'ACTION_CCO_ESCALATION': 'Overdue work escalated', 'ACTION_UPCOMING': 'Work due soon',
     'ACTION_ASSIGNED': 'New compliance work assigned', 'ACTION_REVIEW_REQUIRED': 'Compliance work ready for review',
+    'ACTION_ASSIGNMENT_UPDATED': 'Compliance work assignment updated',
+    'ACTION_ASSIGNMENT_REMOVED': 'Your responsibility for compliance work ended',
+    'ACTION_CANCELLATION_REQUESTED': 'Work cancellation request assigned',
+    'ACTION_EARLY_REVIEW_REQUESTED': 'Early work review assigned',
     'ACTION_COMPLETE': 'Compliance work completed', 'ACTION_RETURN': 'Compliance work returned',
     'EVIDENCE_ACCEPT': 'Evidence accepted', 'EVIDENCE_REJECT': 'Evidence returned',
     'ACCESS_APPROVAL_REQUIRED': 'Employee access review required',
@@ -48,7 +53,8 @@ PENDING_EVENTS = {
     'REVIEW_ASSIGNED', 'APPROVAL_ASSIGNED', 'TASK_DELEGATED', 'OBLIGATION_REVIEW_ASSIGNED',
     'OBLIGATION_OWNER_VALIDATION', 'OBLIGATION_DECISION_ASSIGNED', 'OWNERSHIP_REVIEW_ASSIGNED',
     'OWNERSHIP_DECISION_ASSIGNED', 'LEAVE_COVER_REVIEW', 'LEAVE_COVER_REVIEWED',
-    'CONTROL_REVIEW', 'EXTENSION_REVIEW', 'EXTENSION_APPROVAL', 'ACTION_REVIEW_REQUIRED',
+    'CONTROL_REVIEW', 'EXTENSION_REVIEW', 'EXTENSION_APPROVAL', 'ACTION_REVIEW_REQUIRED', 'ACTION_CANCELLATION_REQUESTED',
+    'ACTION_EARLY_REVIEW_REQUESTED',
     migration_work.REVIEW_EVENT, migration_work.READY_EVENT,
 }
 ACTION_REMINDERS = {
@@ -153,8 +159,10 @@ def still_pending(db, actor, item):
     stage = {'REVIEW_ASSIGNED': 'COMPLIANCE_REVIEW', 'APPROVAL_ASSIGNED': 'FINAL_APPROVAL',
              'OBLIGATION_REVIEW_ASSIGNED': 'COMPLIANCE_REVIEW', 'OBLIGATION_OWNER_VALIDATION': 'BUSINESS_VALIDATION',
              'OWNERSHIP_REVIEW_ASSIGNED': 'COMPLIANCE_REVIEW', 'EXTENSION_REVIEW': 'COMPLIANCE_REVIEW',
-             'EXTENSION_APPROVAL': 'FINAL_APPROVAL', 'ACTION_REVIEW_REQUIRED': 'EVIDENCE_REVIEW'}.get(item['notification_type'])
-    workflow = item['trigger_key'].split(':', 1)[0] if entity in {'version', 'metadata_correction', 'obligation', 'clause_interpretation'} or entity.startswith('family_') else None
+             'EXTENSION_APPROVAL': 'FINAL_APPROVAL', 'ACTION_REVIEW_REQUIRED': 'EVIDENCE_REVIEW',
+             'ACTION_CANCELLATION_REQUESTED': 'FINAL_APPROVAL',
+             'ACTION_EARLY_REVIEW_REQUESTED': 'COMPLIANCE_REVIEW'}.get(item['notification_type'])
+    workflow = item['trigger_key'].split(':', 1)[0] if entity in {'version', 'metadata_correction', 'obligation', 'clause_interpretation'} or entity.startswith('family_') or item['notification_type'] in {'ACTION_CANCELLATION_REQUESTED','ACTION_EARLY_REVIEW_REQUESTED'} else None
     return any(task.get(key) == identifier and (not stage or task.get('stage') == stage)
                and (not workflow or task.get('instance_id') == workflow)
                for task in decisions(db, actor))
@@ -180,7 +188,7 @@ def reminder_applies(db, actor, item):
         sub = delivery.latest(db, action)
         return (action['record_status'] == 'PENDING_VALIDATION' and sub and review_overdue(sub)
                 and actor.id in {action['reviewer_user_id'], action['escalation_user_id']})
-    deadline = delivery.effective_deadline(db, actor, obligation)
+    deadline = delivery.effective_deadline(db, actor, obligation, action['period_from'], action=action)
     return (deadline and deadline['due_date'] < day
             and (cco or actor.id in {action['owner_user_id'], action['escalation_user_id']}))
 
@@ -269,38 +277,33 @@ def message_for(db, job, cfg, timestamp):
 def smtp_send(message, cfg):
     transport = cfg['transport']
     context = None
-    if transport != 'PLAIN':
-        context = ssl.create_default_context(cafile=cfg['ca_file'])
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-    args = (cfg['host'], cfg['port'])
-    extra = {'timeout': cfg['timeout_seconds']}
-    client = smtplib.SMTP_SSL(*args, context=context, **extra) if transport == 'TLS' else smtplib.SMTP(*args, **extra)
+    stage = 'TRUST'
+    client = None
     try:
+        if transport != 'PLAIN':
+            context = ssl.create_default_context(cafile=cfg['ca_file'])
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+        stage = 'CONNECT'
+        args = (cfg['host'], cfg['port'])
+        extra = {'timeout': cfg['timeout_seconds']}
+        client = smtplib.SMTP_SSL(*args, context=context, **extra) if transport == 'TLS' else smtplib.SMTP(*args, **extra)
         if transport == 'STARTTLS':
+            stage = 'TLS'
             client.starttls(context=context)
         if cfg['username']:
+            stage = 'AUTH'
             client.login(cfg['username'], cfg['password'])
+        stage = 'MESSAGE'
         client.send_message(message)
+    except OSError as exc:
+        raise SMTPFailure(*error_code(exc, stage)) from None
     finally:
         # DATA acceptance is the decision. A disconnect during teardown must not retry an accepted message.
-        try:
-            client.close()
-        except OSError:
-            pass
-
-
-def error_code(exc):
-    if isinstance(exc, (ssl.SSLError, smtplib.SMTPNotSupportedError)):
-        return 'TLS_OR_RELAY_CAPABILITY', False
-    if isinstance(exc, smtplib.SMTPAuthenticationError):
-        return 'SMTP_AUTHENTICATION', 400 <= exc.smtp_code < 500
-    if isinstance(exc, smtplib.SMTPRecipientsRefused):
-        return 'RECIPIENT_REJECTED', any(400 <= code < 500 for code, _ in exc.recipients.values())
-    if isinstance(exc, smtplib.SMTPResponseException):
-        return 'SMTP_' + str(exc.smtp_code), 400 <= exc.smtp_code < 500
-    if isinstance(exc, (smtplib.SMTPException, OSError)):
-        return 'RELAY_UNAVAILABLE', True
-    return 'PROCESSING_ERROR', True
+        if client is not None:
+            try:
+                client.close()
+            except OSError:
+                pass
 
 
 def eligible(timestamp):
@@ -313,7 +316,7 @@ def deliver_one(engine, runtime, identifier, timestamp):
     token = new_id()
     with engine.begin() as db:
         cfg = mail_settings.load(db, runtime)
-        if cfg['problem'] or mail_settings.validate(cfg | {'enabled': True}, runtime.environment):
+        if mail_settings.test_problem(cfg, runtime.environment):
             return False
         scope = sa.true() if cfg['enabled'] else JOBS.kind == 'TEST'
         claimed = db.execute(m.email_job.update().where(JOBS.id == identifier, scope, eligible(timestamp))
@@ -350,7 +353,7 @@ def deliver_pending(engine, runtime, *, limit=50, stopping=lambda: False):
     timestamp = now()
     with engine.begin() as db:
         cfg = mail_settings.load(db, runtime)
-        if cfg['problem'] or mail_settings.validate(cfg | {'enabled': True}, runtime.environment):
+        if mail_settings.test_problem(cfg, runtime.environment):
             return 0
         scope = sa.true() if cfg['enabled'] else JOBS.kind == 'TEST'
         # Retain the job receipt, including notifications that aged out during a pause.

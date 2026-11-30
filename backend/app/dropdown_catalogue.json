@@ -3,6 +3,7 @@
     "features/controls.ts"
   ],
   "action_type": [
+    "features/delivery-batch.ts",
     "features/delivery.ts"
   ],
   "applicability_status": [
@@ -20,7 +21,8 @@
     "features/notification-families.ts",
     "features/obligations.ts",
     "features/repository/interpretations.ts",
-    "features/repository/mutations.ts"
+    "features/repository/mutations.ts",
+    "features/workflow-administration.ts"
   ],
   "approver_user_id": [
     "features/controls.ts",
@@ -36,6 +38,9 @@
   "assessment_approval": [
     "features/regulation-registers.ts",
     "src/components/obligation-workspace.tsx"
+  ],
+  "assignee_user_id": [
+    "features/delivery.ts"
   ],
   "assignment_approval": [
     "features/regulation-registers.ts",
@@ -116,6 +121,7 @@
   "delegate_user_id": [
     "features/delegations.ts",
     "features/obligations.ts",
+    "features/repository/interpretations.ts",
     "features/repository/mutations.ts"
   ],
   "demo-user": [
@@ -157,6 +163,7 @@
     "features/migration.ts"
   ],
   "escalation_user_id": [
+    "features/delivery-batch.ts",
     "features/delivery.ts"
   ],
   "evidence_id": [
@@ -164,6 +171,7 @@
   ],
   "evidence_type_id": [
     "features/controls.ts",
+    "features/delivery-batch.ts",
     "features/delivery.ts"
   ],
   "exception": [
@@ -209,7 +217,8 @@
     "features/repository/wizard.ts"
   ],
   "kind": [
-    "features/email-settings.ts"
+    "features/email-settings.ts",
+    "features/workflow-administration.ts"
   ],
   "legal_entity": [
     "features/regulation-registers.ts",
@@ -262,7 +271,9 @@
   ],
   "owner_user_id": [
     "features/controls.ts",
-    "features/delivery.ts"
+    "features/delivery-assignment-fields.ts",
+    "features/delivery.ts",
+    "features/workflow-administration.ts"
   ],
   "page_size": [
     "src/components/paginated-collection.tsx"
@@ -291,6 +302,7 @@
     "features/repository/wizard.ts"
   ],
   "priority": [
+    "features/delivery-batch.ts",
     "features/delivery.ts"
   ],
   "process_id": [
@@ -299,6 +311,9 @@
   "product_id": [
     "features/obligations.ts"
   ],
+  "recipient_id": [
+    "features/workflow-administration.ts"
+  ],
   "regulator_id": [
     "features/repository/dialogs.ts",
     "features/repository/register.ts",
@@ -306,6 +321,7 @@
   ],
   "regulatory_owner_unit_id": [
     "features/migration.ts",
+    "features/obligations.ts",
     "features/repository/dialogs.ts",
     "features/repository/mutations.ts",
     "features/repository/register.ts",
@@ -336,7 +352,7 @@
   "reviewer_user_id": [
     "features/controls.ts",
     "features/delegations.ts",
-    "features/delivery.ts"
+    "features/delivery-assignment-fields.ts"
   ],
   "role": [
     "features/delegations.ts",

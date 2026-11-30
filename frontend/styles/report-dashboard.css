@@ -119,6 +119,11 @@
 }
 .dashboard-tile-foot .icon { flex: none; width: 14px; height: 14px; }
 .report-dashboard .dashboard-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.report-dashboard .dashboard-extensions .dashboard-tiles {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  margin-bottom: 0;
+}
+.dashboard-extensions .table-wrap { margin-top: var(--section-gap); }
 .dashboard-more-measures { margin-bottom: var(--section-gap); }
 .dashboard-more-measures summary { cursor: pointer; padding: 10px 0; font-weight: 650; color: var(--primary-dark); }
 .dashboard-more-measures summary span { margin-left: 5px; color: var(--muted); font-size: 12px; }

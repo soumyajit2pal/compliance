@@ -135,12 +135,21 @@ export function installEvents({ actions, forms }) {
         if (next.get('search_type') === 'literal' && ['all', 'current'].includes(edition)) next.delete('search_type');
         location.hash = 'clauses?' + next;
       }
-      if (target.name === 'global_scope_flag') {
+      if (target.name === 'global_scope_flag' || target.name === 'role_id') {
         const row = target.closest('.role-line');
         if (row) {
-          const checked = (target as HTMLInputElement).checked;
+          const role = row.querySelector<HTMLSelectElement>('[name=role_id]');
+          const global = row.querySelector<HTMLInputElement>('[name=global_scope_flag]');
+          const workflow = state.masters?.role?.find(item => item.id === role?.value)?.code === 'WORKFLOW_ADMIN';
+          if (global) {
+            global.disabled = workflow;
+            if (workflow) global.checked = false;
+          }
+          const checked = Boolean(global?.checked);
           const scope = row.querySelector<HTMLSelectElement>('[name=scope_org_unit_id]');
           const scopeField = row.querySelector<HTMLElement>('.scope-field');
+          const workflowHelp = row.querySelector<HTMLElement>('[data-workflow-scope-help]');
+          if (workflowHelp) workflowHelp.hidden = !workflow;
           if (scope) {
             scope.disabled = checked;
             scope.required = !checked;

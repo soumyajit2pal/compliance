@@ -48,6 +48,15 @@ def wording_branches(base, columns, query, *, phrase=False):
             for label, column in enumerate(columns, start=1)]
 
 
+def join_matches(statement, clause_id, candidates):
+    # Keep Oracle from evaluating the Text branches as a correlated filter on the catalogue.
+    candidates = candidates.subquery()
+    matches = (sa.select(candidates.c.id).distinct()
+               .prefix_with('/*+ NO_MERGE */', dialect='oracle').subquery('clause_search_matches'))
+    return (statement.join(matches, matches.c.id == clause_id)
+            .prefix_with('/*+ NO_PUSH_PRED(clause_search_matches) */', dialect='oracle'))
+
+
 def candidate_ids(query, search_type, filters):
     """Keep separate indexable SELECTs so an OR with a scan cannot hide CONTAINS."""
     base = sa.select(clause.c.id).where(*filters)

@@ -204,7 +204,9 @@ async function openUser(id) {
   dialog.querySelector<HTMLFormElement>('#user')!.dataset.existing = id || '';
 }
 function roleLine(r: Record<string, any> = {}) {
-  return `<div class="role-line role-assignment"><div class="role-field">${field('Role', referenceSelect('role_id', 'role', r.role_id, 'required'))}</div><label class="check-label"><input type="checkbox" name="global_scope_flag" ${r.global_scope_flag ? 'checked' : ''}> Global scope</label>${button('remove-role', 'Remove', '', 'small')}<div class="scope-field" ${r.global_scope_flag ? 'hidden' : ''}>${field('Organisation scope', referenceSelect('scope_org_unit_id', 'organisational_unit', r.scope_org_unit_id, r.global_scope_flag ? 'disabled' : 'required', undefined, {excludeSubDepartments: true}), 'This unit and its authorised descendants, including its Sub-departments.')}</div></div>`;
+  const workflow = state.masters.role.find(role => role.id === r.role_id)?.code === 'WORKFLOW_ADMIN';
+  const global = !workflow && r.global_scope_flag;
+  return `<div class="role-line role-assignment"><div class="role-field">${field('Role', referenceSelect('role_id', 'role', r.role_id, 'required'))}</div><label class="check-label"><input type="checkbox" name="global_scope_flag" ${global ? 'checked' : ''} ${workflow ? 'disabled' : ''}> Global scope</label>${button('remove-role', 'Remove', '', 'small')}<div class="scope-field" ${global ? 'hidden' : ''}>${field('Organisation scope', referenceSelect('scope_org_unit_id', 'organisational_unit', r.scope_org_unit_id, global ? 'disabled' : 'required', undefined, {excludeSubDepartments: true}), 'This unit and its authorised descendants, including its Sub-departments.')}<p class="small muted" data-workflow-scope-help ${workflow ? '' : 'hidden'}>Use the accountable department for work recovery or the lead regulatory department for independent decision routing. For a central recovery team, choose the approved parent organisation scope.</p></div></div>`;
 }
 async function departmentHistory(id, trigger: HTMLElement) {
   const route = state.routeNumber;

@@ -8,7 +8,7 @@ const path = '/admin/upload-settings';
 const limits = [
   ['source_mib', 'Source documents', 'Regulatory sources, import attachments and retained result files.'],
   ['evidence_mib', 'Evidence attachments', 'Files attached to work items as proof.'],
-  ['workbook_mib', 'Regulatory and obligation imports', 'Workbook or CSV files where supported by the import.'],
+  ['workbook_mib', 'Workbook and CSV imports', 'Regulatory records, obligations and supported master data uploads.'],
   ['organisation_mib', 'Organisation import', 'Excel workbooks used to add organisation units.'],
 ];
 

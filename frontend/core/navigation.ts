@@ -33,6 +33,7 @@ const groups=[
   item('notifications','Notifications','notifications','bell','tasks'),
  ]},
  {id:'administration',label:'Administration',icon:'settings',items:[
+  item('workflow-administration','Workflow Administration','workflow-administration','activity','workflow-administration',['WORKFLOW_ADMIN']),
   item('users','Users & access','users','users','users'),
   item('dropdowns','Dropdowns','dropdowns','settings','dropdowns'),
   item('masters','Master data','masters','settings','masters'),

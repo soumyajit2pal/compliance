@@ -216,7 +216,8 @@ def browse(db, actor, instrument_id, edition_filter, parent_id, mode, query, sta
             if search_type == 'literal':
                 statement = statement.where(clause_search.literal_match(query))
             else:
-                statement = statement.where(clause.c.id.in_(clause_search.candidate_ids(query, search_type, search_filters)))
+                candidates = clause_search.candidate_ids(query, search_type, search_filters)
+                statement = clause_search.join_matches(statement, clause.c.id, candidates)
         order = (instrument.c.title, instrument.c.id, edition.c.version_date.desc(),
                  clause.c.sequence_number, clause.c.code, clause.c.id)
     if paged_register:

@@ -144,7 +144,7 @@ regulatory_instrument = table("regulatory_instrument", string("code", 200),
     string("title", 500), string("short_title", 250, True), date("issue_date"), date("effective_date"),
     date("applicability_date", True), *enum("regulatory_status", "DRAFT", "CURRENT", "SUPERSEDED", "WITHDRAWN", default="DRAFT"),
     *enum("materiality", "CRITICAL", "HIGH", "MEDIUM", "LOW"),
-    fk("regulatory_owner_unit_id", "organisational_unit"), fk("interpretation_owner_user_id", "user"),
+    fk("regulatory_owner_unit_id", "organisational_unit"), fk("interpretation_owner_user_id", "user", True),
     fk("source_document_id", "document"), fk("confidentiality_class_id", "confidentiality_class"),
     fk("current_version_id", "instrument_version", True, use_alter=True), text("keywords", True), *approval(), unique("code"))
 instrument_version = table("instrument_version", fk("instrument_id", "regulatory_instrument"),
@@ -312,8 +312,8 @@ observation_obligation_map = table("observation_obligation_map", fk("observation
     fk("obligation_id", "compliance_obligation"), unique("observation_id", "obligation_id"))
 
 
-def delivery_fields():
-    return [string("code", 80), text("description"), fk("owner_unit_id", "organisational_unit"),
+def delivery_fields(code_length=80):
+    return [string("code", code_length), text("description"), fk("owner_unit_id", "organisational_unit"),
         fk("owner_user_id", "user"), date("original_due_date"), date("current_due_date"),
         *enum("record_status", "DRAFT", "OPEN", "IN_PROGRESS", "PENDING_VALIDATION", "COMPLETED", "CANCELLED", default="DRAFT"),
         time("completed_at", True), fk("completed_by", "user", True),
@@ -351,7 +351,7 @@ change_action = table("change_action", fk("impact_assessment_id", "change_impact
     fk("dependency_action_id", "change_action", True), fk("evidence_id", "evidence_item", True),
     fk("validated_by", "user", True), date("validated_date", True), text("validation_conclusion", True), *delivery_fields())
 action = table("action", fk("obligation_id", "compliance_obligation"),
-    fk("applicability_id", "obligation_applicability", True), fk("dependency_action_id", "action", True), *delivery_fields())
+    fk("applicability_id", "obligation_applicability", True), fk("dependency_action_id", "action", True), *delivery_fields(code_length=240))
 due_date_history = table("due_date_history", fk("action_id", "action", True),
     fk("remediation_action_id", "remediation_action", True), fk("change_action_id", "change_action", True),
     fk("observation_id", "observation", True), date("previous_due_date"), date("revised_due_date"),
@@ -382,6 +382,18 @@ certification = table("certification", string("code", 80), fk("obligation_id", "
     fk("org_unit_id", "organisational_unit"), date("period_from"), date("period_to"),
     fk("certified_by", "user"), date("certified_date"), text("statement"), *approval(), unique("code"))
 
+action_proof_request = table("action_proof_request", fk("action_id", "action"),
+    fk("requested_by", "user"), fk("assignee_user_id", "user"),
+    col("requested_revision", sa.Integer()), string("instructions", 1000, True),
+    string("record_status", 12), time("closed_at", True), fk("closed_by", "user", True),
+    unique("action_id", "requested_revision"),
+    check("proof_request_status", "record_status IN ('OPEN','READY','WITHDRAWN')"),
+    check("proof_request_closed", "(record_status='OPEN' AND closed_at IS NULL AND closed_by IS NULL) OR "
+          "(record_status<>'OPEN' AND closed_at IS NOT NULL AND closed_by IS NOT NULL)"))
+sa.Index("ix_cbd_proof_request_queue", action_proof_request.c.assignee_user_id, action_proof_request.c.record_status)
+sa.Index("ux_cbd_proof_request_open", sa.case((action_proof_request.c.record_status == sa.literal_column("'OPEN'"),
+    action_proof_request.c.action_id)), unique=True)
+
 # Typed evidence targets retain actual FKs instead of unvalidated entity IDs (§7.5).
 evidence_link = table("evidence_link", fk("evidence_id", "evidence_item"),
     *[fk(n + "_id", target, True) for n, target in [
@@ -390,8 +402,10 @@ evidence_link = table("evidence_link", fk("evidence_id", "evidence_item"),
         ("remediation_action", "remediation_action"), ("change_action", "change_action"),
         ("certification", "certification"), ("validation", "closure_validation")]],
     *enum("link_purpose", "IMPLEMENTATION", "DESIGN", "EXECUTION", "VALIDATION"),
-    flag("primary_evidence_flag"), fk("linked_by", "user"), time("linked_at"))
-target_cols = [c.name for c in evidence_link.c if c.name.endswith("_id") and c.name != "evidence_id"]
+    flag("primary_evidence_flag"), fk("linked_by", "user"), time("linked_at"),
+    fk("proof_request_id", "action_proof_request", True),
+    check("evidence_proof_target", "proof_request_id IS NULL OR action_id IS NOT NULL"))
+target_cols = [c.name for c in evidence_link.c if c.name.endswith("_id") and c.name not in {"evidence_id", "proof_request_id"}]
 evidence_link.append_constraint(check("evidence_one_target", " + ".join(
     f"CASE WHEN {c} IS NOT NULL THEN 1 ELSE 0 END" for c in target_cols) + " = 1"))
 
@@ -529,6 +543,7 @@ business_code_alias = table('business_code_alias',
 
 # Ownership requests are independently reviewed without revising the obligation.
 obligation_owner_change = table('obligation_owner_change',fk('obligation_id','compliance_obligation'),
+    fk('proposed_lead_unit_id','organisational_unit',True),
     col('baseline_revision',sa.Integer()),fk('business_owner_unit_id','organisational_unit'),
     fk('compliance_reviewer_user_id','user'),fk('approver_user_id','user'),text('reason'),
     date('effective_from',True),time('applied_at',True),*approval())

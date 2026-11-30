@@ -2,7 +2,7 @@ import { referenceSelect } from '../ui/reference-options.ts';
 import {workflowActionGroup, workflowButton, workflowSubmit} from '../ui/workflow-actions.ts';
 import {customFieldGroup, captureCustom, customDetails, classificationName} from '../ui/dropdown-fields.ts';
 import {workRelationshipIntro} from './work-context.ts';
-import { dateTime, auditActor} from '../ui/components.ts';
+import { dateTime } from '../ui/components.ts';
 /** Governed records use the real authenticated API; ordinary staff stay in My tasks. */
 import {api,throwApiError,apiHeaders} from '../core/api.ts';
 import {state} from '../core/state.ts';
@@ -13,6 +13,7 @@ import {panel,note,table,tabs,detailFields,pagedCollection} from '../ui/widgets.
 import {icon} from '../ui/icons.ts';
 import {modal,close} from '../ui/dialog.ts';
 import {activeObligationOptions} from './action-assignment-options.ts';
+import {activityDate, activityFlag, activityLabel, activityReference, activityStatus, recordActivity, type ActivityFields} from '../ui/record-activity.ts';
 
 const required='required';
 const why=()=>field('Reason / review notes',area('reason','','required minlength="10" maxlength="10000"'));
@@ -21,6 +22,21 @@ const mine=()=>has('AUTHOR','CONTROL_OWNER');
 const values=form=>Object.fromEntries(new FormData(form)) as Record<string,any>;
 const code=r=>r.code||r.control_code+' → '+r.obligation_code;
 const dates=r=>field('Effective from',input('effective_from',r.effective_from||'','date',required))+field('Effective until (exclusive)',input('effective_to',r.effective_to||'','date'));
+
+const checkActivityFields: ActivityFields = {
+  owner_user_id: activityReference('Check owner', 'user'), owner_unit_id: activityReference('Department', 'organisational_unit'),
+  governance_unit_id: activityReference('Compliance department', 'organisational_unit'), title: ['Title'],
+  objective: ['Objective'], description: ['Procedure'], frequency_id: activityReference('Frequency', 'frequency'),
+  evidence_type_id: activityReference('Required proof type', 'evidence_type'), system_id: activityReference('System', 'system'),
+  control_type: activityStatus('Check type'), execution_mode: activityStatus('How the check runs'),
+  key_control_flag: activityFlag('Key check'), control_status: activityStatus('Declared status'), review_date: activityDate('Review due'),
+};
+const linkActivityFields: ActivityFields = {
+  scope_unit_id: activityReference('Department', 'organisational_unit'), coverage_type: activityStatus('Coverage'),
+  coverage_percentage: ['Coverage estimate', value => typeof value === 'number' ? value + '%' : undefined],
+  primary_control_flag: activityFlag('Primary check'), mapping_rationale: ['Rationale'],
+  gap_description: ['Uncovered scope / limitations'], mapping_status: activityStatus('Mapping status'),
+};
 
 export const controlsPage=(id,q)=>governedPage('controls',id,q);
 export const controlMappingsPage=(id,q)=>governedPage('control-mappings',id,q);
@@ -41,7 +57,19 @@ async function governedPage(kind,id,q=new URLSearchParams()){
   const fields=kind==='controls'?[
    ['Check reference',esc(r.code)+' · Revision '+r.version_number],['Objective',esc(r.objective),true],['Procedure',esc(r.description),true],['Check owner',esc(ref('user',r.owner_user_id))],['Department',esc(ref('organisational_unit',r.owner_unit_id))],['Compliance department',esc(ref('organisational_unit',r.governance_unit_id))],['Type / operation',esc(classificationName('control_type',r.control_type))+' · '+esc(classificationName('execution_mode',r.execution_mode))],['Frequency',esc(ref('frequency',r.frequency_id))],['Required proof type',esc(ref('evidence_type',r.evidence_type_id))],['System',esc(ref('system',r.system_id))],['Key check',r.key_control_flag?'Yes':'No'],['Declared status',badge(r.control_status)],['Review due',date(r.review_date)]
   ]:[['Obligation',link('obligations/'+r.obligation_id,linkedObligation.obligation.code+' · '+linkedObligation.obligation.title)],['Check',link('controls/'+r.control_id,linkedCheck.record.code+' · '+linkedCheck.record.title)],['Department',esc(ref('organisational_unit',r.scope_unit_id))],['Coverage',badge(r.coverage_type)],['Coverage estimate',r.coverage_percentage==null?'Not recorded':esc(r.coverage_percentage)+'% · assessment, not assurance'],['Primary check',r.primary_control_flag?'Yes':'No'],['Rationale',esc(r.mapping_rationale),true],['Uncovered scope / limitations',esc(r.gap_description||'No limitations recorded.'),true],['Mapping status',badge(r.mapping_status)]];
-  const history=table(['When','Event','Person','Reason','Retained values'],d.audit.sort((a,b)=>b.event_at.localeCompare(a.event_at)).map(a=>[dateTime(a.event_at),esc(title(a.action)),auditActor(a),esc(a.reason),`<details><summary>View recorded change</summary><pre class="cm-audit">${esc(JSON.stringify({before:JSON.parse(a.old_value||'null'),after:JSON.parse(a.new_value||'null')},null,2))}</pre></details>`]));
+  const history=recordActivity(d.audit, {
+    pageKey:'check-record-activity',
+    fields: {
+      ...(kind==='controls'?checkActivityFields:linkActivityFields),
+      approval_status: activityStatus('Approval status'), effective_from: activityDate('Effective from'),
+      effective_to: activityDate('Effective until (exclusive)'),
+      reviewer_user_id: activityReference('Independent reviewer','user'),
+      approver_user_id: activityReference('Final approver','user'),
+    },
+    label: event => ({
+      CREATED:'Draft created', REVISION_CREATED:'Draft revision created', SUPERSEDED:'Replaced by a newer revision',
+    })[event.action] || activityLabel(event),
+  });
   return controlNavigation(kind)+heading(kind==='controls'?r.title:'How the check supports the obligation','Revision '+r.version_number+' · '+title(r.approval_status),link(kind,'Back to '+names[kind],'btn'))+
    (r.superseded_by_id?note('A later approved revision replaces this record. This exact version and its links are retained. '+link(kind+'/'+r.superseded_by_id,'Open replacement')):'')+
    panel('Your next step',`<div class="actions">${actions}${p.can_withdraw?workflowButton('cm-decision','Withdraw proposal','WITHDRAW','data-choice="WITHDRAW"'):''}</div>${decisions}<p>${r.approval_status==='APPROVED'?'Approved content is retained. Changes require a new independently reviewed revision.':'Prepare → independent Compliance review → separate final approval. Named assignments appear in My tasks and My decisions.'}</p>`)+

@@ -50,6 +50,12 @@ def resolve_notification(db, actor, item, *, strict=False):
         try:record=controls.read(db,actor,item['entity_type'],item['entity_id'])
         except HTTPException:return None
         item.update(source_title=record.get('title') or 'Obligation link review',action_path=item['entity_type']+'/'+record['id'],action_label='Open decision')
+    elif item['entity_type']=='action_proof_request':
+        from . import delivery_proof_requests as proof
+        try:request,action=proof.contributor_context(db,actor,item['entity_id'])
+        except HTTPException:return None
+        item.update(source_title=action['code'],action_path=proof.task_path(request),
+                    action_label='Provide proof' if request['record_status']=='OPEN' else 'View proof request')
     elif item['entity_type'] in {'action','action_extension'}:
         from . import delivery
         try:item.update(delivery.notification_context(db,actor,item))

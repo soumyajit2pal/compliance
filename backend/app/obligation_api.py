@@ -113,6 +113,11 @@ def install(app,get_db,current):
         audit(db,actor,'obligation_report',obligation_id or view,'EXPORTED',new={'view':view,'format':format,'count':result['count'],'rows':result['rows'],'filters':result['filters']})
         return Response(result['data'],media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' if format=='xlsx' else 'text/csv',headers={'Content-Disposition':f'attachment; filename="{result["filename"]}"','Cache-Control':'private, no-store','X-Export-Obligations':str(result['count'])})
 
+    @app.get('/api/obligations/default-lead')
+    def default_lead(domain_id:str,db=Depends(get_db),actor=Depends(current)):
+        actor.require({'AUTHOR'})
+        return service.default_lead(db,domain_id)
+
     @app.get('/api/obligations/assignees')
     def assignees(role:str,unit_id:str,db=Depends(get_db),actor=Depends(current)):
         actor.require({'AUTHOR','REVIEWER','APPROVER'})

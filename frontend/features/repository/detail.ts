@@ -6,7 +6,6 @@ import { selectSourceEdition, sourceEditionStatus } from '../../core/source-edit
 import { instrumentWorkspacePath } from '../../core/source-navigation.ts';
 import { covered } from '../../core/access.ts';
 import { dateTime, esc,
-  auditActor,
   title,
   badge,
   date,
@@ -27,9 +26,9 @@ import { editionNextStep, renderEditionHeaderNextStep, renderEditionNextStep } f
 import { interpretationPanel } from './interpretations.ts';
 import { renderImplementationProgress } from './implementation-progress.ts';
 import { workflowActionGroup, workflowButton } from '../../ui/workflow-actions.ts';
+import { activityChanges, activityDate, activityLabel, activityReference, activityReferenceList, activityStatus, recordActivity, type ActivityFields } from '../../ui/record-activity.ts';
 import {
   panel,
-  pagedCollection,
   table,
   tablePanel,
   tabs,
@@ -45,31 +44,49 @@ function recordPath(i, v, tab, extra = {}) {
 function correctionPath(i, v, correctionId, tab = 'workflow') {
   return recordPath(i, v, tab, { correction: correctionId });
 }
-function correctionValues(row, field) {
-  try { return JSON.parse(row[field] || '{}'); } catch { return {}; }
-}
-function correctionLabel(key) {
-  return ({ official_reference_number: 'Official reference', title: 'Title', short_title: 'Short title',
-    applicability_date: 'Applicability date', materiality: 'Materiality',
-    regulatory_owner_unit_id: 'Regulatory owner unit', interpretation_owner_user_id: 'Interpretation owner',
-    keywords: 'Keywords', secondary_domain_ids: 'Additional affected domains' })[key] || title(key);
-}
-function correctionValue(key, value) {
-  if (key === 'secondary_domain_ids') return (value || []).map((id) => ref('regulatory_domain', id)).join(', ') || 'None';
-  if (key === 'regulatory_owner_unit_id') return ref('organisational_unit', value);
-  if (key === 'interpretation_owner_user_id') return ref('user', value);
-  if (key === 'applicability_date') return date(value);
-  if (key === 'materiality') return title(value);
-  return value || '—';
-}
+const metadataFields: ActivityFields = {
+  regulatory_owner_unit_id: activityReference('Regulatory owner department', 'organisational_unit'),
+  interpretation_owner_user_id: activityReference('Interpretation contact', 'user'),
+  official_reference_number: ['Official reference number'], title: ['Title'], short_title: ['Short title'],
+  applicability_date: activityDate('Applicability date'), materiality: activityStatus('Materiality'),
+  secondary_domain_ids: activityReferenceList('Additional affected domains', 'regulatory_domain'), keywords: ['Keywords'],
+};
+
 function correctionSummary(row) {
-  const before = correctionValues(row, 'before_values_json');
-  const proposed = correctionValues(row, 'proposed_values_json');
-  return `<div class="metadata-correction-values">${Object.keys(proposed).map((key) =>
-    `<div><strong>${esc(correctionLabel(key))}</strong><span>${esc(correctionValue(key, before[key]))} <span aria-label="changes to">→</span> ${esc(correctionValue(key, proposed[key]))}</span></div>`).join('')}</div>`;
+  const changes = activityChanges({old_value: row.before_values_json, new_value: row.proposed_values_json}, metadataFields);
+  return `<div class="metadata-correction-values">${changes.map(({label, from, to}) =>
+    `<div><strong>${esc(label)}</strong><span>${esc(from)} <span aria-label="changes to">→</span> ${esc(to)}</span></div>`).join('')}</div>`;
 }
-function activity(events, pageKey = 'record-activity') {
-  return pagedCollection(events.map((r) => `<div class="runtime-audit-event">${icon('activity')}<div><strong>${esc(title(r.action || r.new_status || r.stage))}</strong><p>${esc(r.reason || r.comments || '')}</p><small>${dateTime(r.event_at || r.changed_at)}${r.actor_user_id ? ' · ' + auditActor(r) : ''}</small>${r.old_value || r.new_value ? `<details><summary>Retained change details</summary><pre>${esc(r.old_value || '')}\n${esc(r.new_value || '')}</pre></details>` : ''}</div></div>`), {pageKey, className:'runtime-audit-list', label:'events', summary:false, empty:'<p class="small muted">No activity recorded in this view.</p>'});
+
+function sourceActivity(events, versions, pageKey = 'record-activity') {
+  const edition = id => {
+    const match = versions.find(v => v.id === id);
+    return match ? 'Edition ' + versionLabel(match.version_number) : undefined;
+  };
+  return recordActivity(events, {
+    pageKey,
+    fields: {
+      ...metadataFields, version_id: ['Current source edition', value => edition(value) || 'Edition unavailable'],
+      status: activityStatus('Status'), approval_status: activityStatus('Approval status'),
+      primary_domain_id: activityReference('Primary regulatory domain', 'regulatory_domain'),
+      instrument_type_id: activityReference('Instrument type', 'instrument_type'),
+      regulator_id: activityReference('Regulator', 'regulator'),
+      issue_date: activityDate('Issue date'), effective_date: activityDate('Effective date'),
+      heading: ['Heading'], source_clause_reference: ['Clause / Para reference'],
+    },
+    label: event => ({
+      REGISTERED: 'Instrument registered', CURRENT_VERSION_CHANGED: 'Current source edition changed',
+      VERSION_CREATED: 'Source edition created', DRAFT_UPDATED: 'Instrument draft updated',
+      DRAFT_VERSION_UPDATED: 'Source edition draft updated', DRAFT_CANCELLED: 'Draft cancelled',
+      CLAUSE_SAVED: 'Clause / Para saved', CORRECTION_SUBMITTED: 'Correction submitted',
+      METADATA_CORRECTION_APPLIED: 'Metadata correction applied',
+    })[event.action] || (event.action === 'APPROVE' && event.entity_type === 'metadata_correction'
+      ? 'Correction approved' : activityLabel(event)),
+    context: event => event.entity_type === 'version' ? edition(event.entity_id) :
+      event.entity_type === 'metadata_correction' ? 'Metadata correction' : undefined,
+    requestKey: (event, after) => event.entity_type === 'metadata_correction' ? event.entity_id :
+      event.action === 'METADATA_CORRECTION_APPLIED' && typeof after.correction_id === 'string' ? after.correction_id : undefined,
+  });
 }
 function regulatoryPositionDescription(status) {
   return {
@@ -176,7 +193,6 @@ export function renderRecord(q) {
   state.view.version = v;
   const editable =
     v.approval_status === 'DRAFT' &&
-    v.created_by === state.identity.user.id &&
     covered(i.regulatory_owner_unit_id, ['AUTHOR']);
   const active = tasks.find(
     (t) =>
@@ -198,14 +214,13 @@ export function renderRecord(q) {
   const obligationRegisterPath = 'obligations?' + new URLSearchParams({ instrument: i.id });
   let actions = headerNextStep + (editable ? button('edit-version', 'Edit draft version', '', nextStep.shortcut ? '' : 'primary', 'pen') : '');
   actions += link(obligationRegisterPath, 'Linked obligations', 'btn quiet', 'link');
-  if (editable && !active) actions += button('cancel-draft', 'Cancel draft', '', 'danger', 'x');
+  if (editable && !active && v.created_by === state.identity.user.id) actions += button('cancel-draft', 'Cancel draft', '', 'danger', 'x');
   const otherPending = selection.pending.find(pending => pending.id !== v.id);
   if (otherPending)
     actions += link(recordPath(i, otherPending, 'overview'), 'Open pending edition', 'btn');
   const openCorrection = metadata_corrections.find((r) => ['IN_REVIEW', 'REVIEWED'].includes(r.correction_status));
   if (
     editable && i.approval_status === 'DRAFT' &&
-    i.created_by === state.identity.user.id &&
     covered(i.regulatory_owner_unit_id, ['AUTHOR'])
   )
     actions += button('edit-instrument', 'Edit draft instrument', '', '', 'pen');
@@ -240,7 +255,7 @@ export function renderRecord(q) {
       '<br>Cancelled by ' + esc(ref('user', v.cancelled_by)) + ' · ' + dateTime(v.cancelled_at) +
       '. This edition is retained read-only with its source, clauses and earlier workflow history.');
   if (['IN_REVIEW', 'REVIEWED'].includes(v.approval_status)) {
-    editionNotice += note('This edition is locked during review. The maker can withdraw it to Draft, or the assigned reviewer/approver can return it for correction. Editing then requires a fresh review.');
+    editionNotice += note('This edition is locked during review. The creator or submitter can withdraw it to Draft. The assigned reviewer or approver can return it for correction.');
   }
   let body = '';
   if (tab === 'versions')
@@ -278,7 +293,7 @@ export function renderRecord(q) {
         renderEditionNextStep(nextStep, v) +
         '<div class="mt16">' +
         note(
-          'The maker, Compliance reviewer and final approver must be different people. Decisions are available to the named recipients for their assigned stage.',
+          'The Compliance reviewer and final approver must be different people and independent of the draft contributors.',
         ) + '</div>' +
         `<div class="mt24">${table(
           ['Stage', 'Named decision maker', 'Decision', 'Comments'],
@@ -297,28 +312,30 @@ export function renderRecord(q) {
   if (tab === 'workflow' && correction) {
     const canWithdraw = correction.created_by === state.identity.user.id &&
       ['IN_REVIEW', 'REVIEWED'].includes(correction.correction_status) && covered(i.regulatory_owner_unit_id, ['AUTHOR']);
-    const canDecide = correctionTask?.assignee_user_id === state.identity.user.id && covered(i.regulatory_owner_unit_id,
-      [correctionTask.stage === 'COMPLIANCE_REVIEW' ? 'REVIEWER' : 'APPROVER']);
+    const eligible = correctionTask && ![correction.created_by,correction.reviewed_by].includes(state.identity.user.id) &&
+      covered(i.regulatory_owner_unit_id,[correctionTask.stage === 'COMPLIANCE_REVIEW' ? 'REVIEWER' : 'APPROVER']);
+    const canDecide = eligible && correctionTask.assignee_user_id === state.identity.user.id;
+    const canReassign = eligible && !state.identity.acting_for;
     const decide = (decision,label) => workflowButton('correction-decision',label,decision,`data-id="${esc(correction.id)}" data-decision="${decision}"`);
     const review = correctionTask?.stage === 'COMPLIANCE_REVIEW';
     const correctionActions = (canWithdraw ? decide('WITHDRAW','Withdraw request') : '') +
       (canDecide ? workflowActionGroup(decide(review?'REVIEW':'APPROVE',review?'Record review':'Approve correction')+
-        decide('RETURN','Return for correction')+decide('REJECT','Reject')+decide('DELEGATE','Delegate task')) : '');
+        decide('RETURN','Return for correction')+decide('REJECT','Reject')) : '') + (canReassign ? decide('DELEGATE','Reassign decision') : '');
     body += `<div class="mt24" id="metadata-correction-panel" tabindex="-1">${panel('Metadata correction · ' + title(correction.correction_status),
       `<p><strong>Requested by</strong> ${esc(ref('user', correction.created_by))} · ${dateTime(correction.created_at)}</p>${correctionSummary(correction)}<p><strong>Reason</strong><br>${esc(correction.reason)}</p>${correction.reviewer_id ? `<p class="small muted">Reviewer: ${esc(ref('user', correction.reviewer_id))}${correction.reviewed_by ? ' · Review recorded by ' + esc(ref('user', correction.reviewed_by)) : ''}${correction.approved_by ? ' · Approved by ' + esc(ref('user', correction.approved_by)) : ''}</p>` : ''}<div class="record-actions actions">${correctionActions || '<span class="small muted">This request is retained here with its review history.</span>'}</div>`,
       { action: metadata_corrections.length > 1 ? link(correctionPath(i, v, correction.id, 'history'), 'View request history', 'btn small') : '' })}</div>`;
   }
   if (tab === 'history')
     body =
-      panel('Version & activity history', activity(audit)) +
+      panel('Version & activity history', sourceActivity(audit, versions)) +
       (metadata_corrections.length ? `<div class="mt24">${tablePanel(table(
         ['Requested', 'Requested by', 'Changes', 'Reason', 'Status', 'Review'],
         metadata_corrections.map((r) => [dateTime(r.created_at), esc(ref('user', r.created_by)), correctionSummary(r), esc(r.reason), badge(r.correction_status), link(correctionPath(i, v, r.id), 'Open workflow', 'btn small')]),
         { summary: false },
       ), 'Metadata correction history')}</div>` : '') +
-      `<div class="mt24">${panel('Status history', activity(history, 'record-status-history'))}</div>`;
+      `<div class="mt24">${panel('Status history', sourceActivity(history, versions, 'record-status-history'))}</div>`;
   else if (!['versions', 'clauses', 'obligations', 'workflow'].includes(tab))
-    body = `<div class="detail-layout"><div class="stack">${panel('Source integrity', `<div class="stack-sm"><div class="row gap8">${icon('shield')}<span class="small">Source document preserved</span></div><p class="small muted">Regulatory wording and internal interpretation are maintained separately.</p><div class="divider"></div>${link(recordPath(i, v, 'clauses'), selectedClauseCount + ' source Clauses / Para', 'text-link')}${link(recordPath(i, v, 'versions'), versions.length + ' source editions', 'text-link')}${link(workflowPath, 'Review & approval lifecycle', 'text-link')}</div>`)}${panel('Latest activity', activity(audit.slice(0, 2)))}${customDetails(i.custom_answers)}</div></div>`;
+    body = `<div class="detail-layout"><div class="stack">${panel('Source integrity', `<div class="stack-sm"><div class="row gap8">${icon('shield')}<span class="small">Source document preserved</span></div><p class="small muted">Regulatory wording and internal interpretation are maintained separately.</p><div class="divider"></div>${link(recordPath(i, v, 'clauses'), selectedClauseCount + ' source Clauses / Para', 'text-link')}${link(recordPath(i, v, 'versions'), versions.length + ' source editions', 'text-link')}${link(workflowPath, 'Review & approval lifecycle', 'text-link')}</div>`)}${panel('Latest activity', sourceActivity(audit.slice(0, 2), versions))}${customDetails(i.custom_answers)}</div></div>`;
   const discussion = panel(
     'Discussion',
     comments

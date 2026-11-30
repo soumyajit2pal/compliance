@@ -193,7 +193,6 @@ def propose_clause_relation(db,actor,clause_id,payload):
     clause=repo.one(db,m.regulatory_clause,clause_id)
     version,instrument=repo.read_version(db,actor,clause['instrument_version_id'])
     actor.require({'AUTHOR'},instrument['regulatory_owner_unit_id'])
-    if version['approval_status']=='DRAFT' and version['created_by']!=actor.id:raise HTTPException(403,'Only the Draft maker can propose its clause relationships.')
     values={'source_clause_id':clause_id,**payload.model_dump(exclude={'reviewer_id','approver_id'}),'effective_to':None}
     validate_clause_relation(db,actor,values)
     return submit_proposal(db,actor,'clause',values,payload,instrument['regulatory_owner_unit_id'])

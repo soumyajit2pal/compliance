@@ -167,7 +167,6 @@ def relationship_sources(db,actor):
         version=versions.get(row['instrument_version_id']);instrument=instruments.get(row['instrument_id'])
         if not version or not instrument or not actor.covers(instrument['regulatory_owner_unit_id'],{'AUTHOR'}):continue
         if row['clause_status']=='DELETED' or version.get('cancelled_draft') or version['approval_status'] not in {'DRAFT','APPROVED'}:continue
-        if version['approval_status']=='DRAFT' and version['created_by']!=actor.id:continue
         repo.read_version(db,actor,version['id'])
         result.append({key:row.get(key) for key in ['id','instrument_id','instrument_title','source_clause_reference','code','heading','version_number']})
     return result

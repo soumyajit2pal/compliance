@@ -4,13 +4,14 @@ import { matchesCell, normalizedCell, readColumnFilters, writeColumnFilters, typ
 import { SearchableSelectField } from './searchable-select';
 import { ColumnFilterPopup, ColumnFilterTrigger } from './table-column-filter';
 import { AppliedColumnFilters, rememberColumnChoices } from './applied-column-filters';
+import { useTableColumnWidths } from './table-column-widths';
 
 interface Props {
   pageKey: string; initial: PageInfo; server: boolean; revision: string; label: string; summary: boolean;
   paginationTop?: boolean;
   columnOptionsUrl?: string;
   columns?: Array<{key: string; label: string}>; cells?: string[][]; cursors?: PageCursors;
-  items: ReactNode[]; empty: ReactNode[]; renderItems: (items: ReactNode[], headings?: ReactNode[]) => ReactNode;
+  items: ReactNode[]; empty: ReactNode[]; renderItems: (items: ReactNode[], headings?: ReactNode[], widths?: number[]) => ReactNode;
 }
 type PagerPosition = 'top' | 'bottom';
 const logCount = new Intl.NumberFormat('en-IN');
@@ -18,6 +19,7 @@ const hashQuery = () => new URLSearchParams(location.hash.split('?')[1] || '');
 
 export function PaginatedCollection({pageKey, initial, server, revision, label, summary, paginationTop, items, empty, renderItems, columns, cells, cursors, columnOptionsUrl}: Props) {
   const element = useRef<HTMLDivElement>(null), sizeId = useId();
+  const columnSizing = useTableColumnWidths(element, pageKey, columns);
   const focusRequested = useRef<PagerPosition | null>(null);
   const previousRevision = useRef(revision);
   const [choice, setChoice] = useState(initial), [pending, setPending] = useState(false);
@@ -132,10 +134,11 @@ export function PaginatedCollection({pageKey, initial, server, revision, label, 
       })} aria-label={aria}
         className={next ? 'pagination-next' : undefined} title={next ? 'Show older entries' : 'Show newer entries'}>{text}</a>;
   };
-  const headings = columns?.map(({key, label}) => <span className="column-filter-heading">
+  const headings = columns?.map(({key, label}, index) => <span className="column-filter-heading">
     <span>{label}</span>
     <ColumnFilterTrigger label={label} applied={Boolean(filters[key])} expanded={openFilter?.key === key}
       popupId={popupId} disabled={pending} open={anchor => setOpenFilter(current => current?.key === key ? null : {key, anchor})} />
+    {columnSizing.handle(label, index)}
   </span>);
 
   const showPagination = columns || summary || info.total > info.page_size;
@@ -152,6 +155,10 @@ export function PaginatedCollection({pageKey, initial, server, revision, label, 
           ? `Showing ${logCount.format(cursors.end)} of ${logCount.format(cursors.total)} ${cursors.total === 1 ? 'entry' : 'entries'}`
           : (items.length ? `Showing ${items.length} ${items.length === 1 ? 'entry' : 'entries'}` : '0 entries')
         : info.total ? `Showing ${info.start}–${info.end} of ${info.total} ${label}` : `0 ${label}`}</span>
+      {announce && columnSizing.widths && <button type="button" className="text-link column-resize-reset" onClick={event => {
+        event.currentTarget.parentElement?.querySelector<HTMLElement>('.pagination-range')?.focus({preventScroll: true});
+        columnSizing.reset();
+      }}>Reset column widths</button>}
       {(columns || info.total > 0) && <div className="pagination-size"><label htmlFor={fieldId}>Per page</label><SearchableSelectField data-choice-key="page_size" id={fieldId} aria-label={'Items per page for ' + label} value={info.page_size}
         disabled={pending} onChange={event => navigate(1, Number(event.target.value), position)}>{PAGE_SIZES.map(size => <option key={size} value={size}>{size}</option>)}</SearchableSelectField></div>}
       {cursors ? <nav className="pagination" aria-label={navigationLabel}>
@@ -183,7 +190,7 @@ export function PaginatedCollection({pageKey, initial, server, revision, label, 
         element.current?.querySelectorAll<HTMLButtonElement>('.column-filter-trigger')[index]?.focus({preventScroll: true});
       }} />}
     {showTop && renderPagination('top')}
-    {renderItems(visible, headings)}
+    {renderItems(visible, headings, columnSizing.widths)}
     {selectedColumn && <ColumnFilterPopup key={selectedColumn.key} id={popupId} label={selectedColumn.label}
       anchor={openFilter.anchor} filter={filters[selectedColumn.key]} options={options}
       requestUrl={columnOptionsUrl && columnOptionsUrl + '&options_for=' + encodeURIComponent(selectedColumn.key)}

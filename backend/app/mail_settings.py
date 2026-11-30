@@ -81,13 +81,21 @@ def validate(cfg, environment):
             _ = u.port
         except ValueError:
             return 'Enter the portal HTTPS URL without credentials, query parameters or a fragment.'
-    if cfg['enabled'] and not (cfg['host'] and cfg['from_address'] and cfg['portal_url']):
-        return 'Enter a relay, sender email and portal URL to enable delivery.'
+    if cfg['enabled']:
+        missing = [label for key, label in (
+            ('host', 'SMTP host'), ('from_address', 'Sender email'), ('portal_url', 'Portal URL')) if not cfg[key]]
+        if missing:
+            return 'Complete these fields in Email settings: ' + ', '.join(missing) + '.'
     if cfg['transport'] == 'PLAIN' and (cfg['username'] or cfg['password']):
         return 'SMTP authentication requires STARTTLS or TLS.'
     if cfg['enabled'] and bool(cfg['username']) != bool(cfg['password']):
         return 'Enter both the SMTP username and password for an authenticated relay.'
     return None
+
+
+def test_problem(cfg, environment):
+    # Tests use the saved relay even while workflow emails are paused.
+    return cfg['problem'] or validate(cfg | {'enabled': True}, environment)
 
 
 def load(db, runtime, *, lock=False):
@@ -96,6 +104,8 @@ def load(db, runtime, *, lock=False):
     row = db.execute(query.with_for_update() if lock else query).mappings().first()
     env = runtime.smtp
     source = 'Saved configuration' if row else 'Environment'
+    problem = None
+    cfg = None
     try:
         if row:
             cfg = Settings.model_validate_json(row['configuration']).model_dump()
@@ -104,8 +114,6 @@ def load(db, runtime, *, lock=False):
             mode = {'true', '1', 'yes', 'on'}
             tls = env.get('SMTP_SSL', 'false').strip().lower() in mode
             starttls = env.get('SMTP_STARTTLS', str(not tls)).strip().lower() in mode
-            if tls and starttls:
-                raise ValueError('Choose one SMTP TLS mode.')
             cfg = Settings.model_validate(dict(enabled=env.get('SMTP_ENABLED', 'false'), host=env.get('SMTP_HOST', ''),
                 port=env.get('SMTP_PORT', 587), transport='TLS' if tls else 'STARTTLS' if starttls else 'PLAIN',
                 username=env.get('SMTP_USERNAME', ''), from_address=env.get('SMTP_FROM_ADDRESS', ''),
@@ -113,21 +121,26 @@ def load(db, runtime, *, lock=False):
                 timeout_seconds=env.get('SMTP_TIMEOUT_SECONDS', 15), digest_enabled=env.get('APPROVAL_REMINDERS_ENABLED', 'true'),
                 digest_time=env.get('APPROVAL_REMINDER_TIME', '09:00'))).model_dump()
             secret = env.get('SMTP_PASSWORD', '')
+            if tls and starttls:
+                problem = 'Choose one Transport in Email settings, or ask the deployment administrator to enable only one SMTP TLS mode.'
         cfg['password'] = secret
-        cfg['problem'] = validate(cfg, runtime.environment)
-    except (ValidationError, ValueError, TypeError, InvalidToken):
+        cfg['problem'] = problem or validate(cfg, runtime.environment)
+    except InvalidToken:
+        cfg.update(password='', problem='The saved SMTP password could not be read. Re-enter SMTP password and save Email settings.')
+    except (ValidationError, ValueError, TypeError):
         # Keep revision available if the credential needs replacement after key rotation.
-        if 'cfg' not in locals():
+        if cfg is None:
             cfg = Settings(revision='unreadable' if row else 'environment').model_dump()
-        cfg.update(password='', problem='Repair the SMTP configuration or re-enter its credential.')
+        cfg.update(password='', problem='Email settings contain an invalid value. Check Port, Transport, Timeout (seconds) and Reminder time (IST), then save again.')
     return cfg | {'source': source, 'ca_file': env.get('SMTP_CA_CERTS_FILE') or None}
 
 
 def public(cfg, runtime):
+    blocked_test = test_problem(cfg, runtime.environment)
     return {key: cfg[key] for key in Settings.model_fields} | {
         'has_password': bool(cfg['password']), 'source': cfg['source'], 'problem': cfg['problem'],
         'ready': cfg['enabled'] and not cfg['problem'], 'worker_mode': runtime.notification_worker_mode,
-        'test_ready': not cfg['problem'] and not validate(cfg | {'enabled': True}, runtime.environment),
+        'test_ready': not blocked_test, 'test_problem': blocked_test,
         'custom_ca': bool(cfg['ca_file']),
     }
 

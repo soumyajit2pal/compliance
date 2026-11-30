@@ -45,7 +45,7 @@ def main():
             credentials={};ids={}
             password=secrets.token_urlsafe(24)
             password_hash=hash_password(password)
-            for name,role in [('author','AUTHOR'),('reviewer','REVIEWER'),('approver','APPROVER'),('admin','ADMIN'),('business','BUSINESS_OWNER'),('control','CONTROL_OWNER'),('evidence','EVIDENCE_OWNER'),('cco','CCO'),('zone','ZONE_VIEWER')]:
+            for name,role in [('author','AUTHOR'),('reviewer','REVIEWER'),('approver','APPROVER'),('admin','ADMIN'),('business','BUSINESS_OWNER'),('control','CONTROL_OWNER'),('data','BUSINESS_OWNER'),('cco','CCO'),('zone','ZONE_VIEWER')]:
                 username='browser.'+name+'.'+new_id()[:8]
                 identifier=insert(m.user,username=username,full_name='Browser QA '+name.title(),password_hash=password_hash,org_unit_id=unit,must_change_password_flag=0)
                 insert(m.user_role,user_id=identifier,role_id=lookup(m.role,role),global_scope_flag=int(name in {'author','reviewer','approver','admin','cco'}),scope_org_unit_id=None if name in {'author','reviewer','approver','admin','cco'} else unit,effective_from=date.today())
@@ -127,6 +127,7 @@ def main():
                     internal_interpretation='Maintain the independent internal interpretation separately.',category_id=conn.execute(sa.select(m.obligation_category.c.id)).scalars().first(),
                     frequency_id=lookup(m.frequency,'MONTHLY'),primary_domain_id=domain,criticality='HIGH',breach_consequence='TEST ONLY material regulatory exposure.',
                     evidence_standard='Retain a dated review log and independent checker sign-off.',regulatory_owner_unit_id=unit,business_owner_unit_id=unit,
+                    testing_required_flag=os.getenv('CBD_DELIVERY_TESTING_QA')=='1',
                     compliance_reviewer_user_id=ids['reviewer'],effective_from=date.today(),next_review_date=date.today()+timedelta(days=100),
                     owners=[dict(owner_role=role,user_id=ids[name],org_unit_id=unit,primary_owner_flag=primary) for role,name,primary in [('REGULATORY','author',True),('BUSINESS','business',True),('CONTROL','control',False)]],
                     applicability=[dict(legal_entity_id=legal,org_unit_id=unit,applicability_status='APPLICABLE',basis='TEST ONLY source-based applicability assessment.',next_review_date=date.today()+timedelta(days=100))],
@@ -142,7 +143,7 @@ def main():
                             unit_type='DEPARTMENT',level_number=2,effective_from=date.today(),parent_org_unit_id=unit)
                     payload.update(regulatory_owner_unit_id=coverage_units['compliance'],business_owner_unit_id=coverage_units['retail'],
                         owners=[dict(owner_role=role,user_id=ids[name],org_unit_id=coverage_units[department],primary_owner_flag=primary)
-                            for role,name,department,primary in [('REGULATORY','author','compliance',True),('BUSINESS','business','retail',True),('CONTROL','control','retail',False),('EVIDENCE','evidence','operations',False)]],
+                            for role,name,department,primary in [('REGULATORY','author','compliance',True),('BUSINESS','business','retail',True),('CONTROL','control','retail',False),('DATA','data','operations',False)]],
                         applicability=[dict(legal_entity_id=legal,org_unit_id=coverage_units[department],applicability_status='APPLICABLE',
                             basis='TEST ONLY this department performs the stated onboarding activity.',next_review_date=date.today()+timedelta(days=100)) for department in ['retail','operations']])
                 draft=obligations.create(conn,author,ObligationInput(**payload))
@@ -151,7 +152,8 @@ def main():
                     obligations.submit(conn,author,draft['id'],Submission(approver_id=ids['approver'],comments='TEST ONLY real browser delivery fixture.',expected_revision=1))
                     for name,choice in [('reviewer','REVIEW'),('business','ACCEPT'),('control','ACCEPT'),('approver','APPROVE')]:
                         obligations.decide(conn,actor_for(conn,ids[name]),draft['id'],ObligationDecision(decision=choice,comments='TEST ONLY independent fixture decision.'))
-                    delivery_fixture={'obligation_id':draft['id'],'unit':unit,'users':ids}
+                    delivery_fixture={'obligation_id':draft['id'],'unit':unit,'users':ids,
+                        'validation_required':payload['testing_required_flag']}
                 legacy_scope=None
                 if coverage_units:
                     legacy_scope=obligations.create(conn,author,ObligationInput(**{**payload,'title':'TEST ONLY — Retained entity scope without a department','applicability':payload['applicability'][:1]}))

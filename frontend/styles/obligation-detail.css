@@ -74,13 +74,6 @@
 .obligation-activity blockquote { white-space:pre-wrap; overflow-wrap:anywhere; margin:10px 0 0; padding:10px 14px; border-left:2px solid var(--plum-line); background:var(--soft); font-size:13px; line-height:1.7; }
 .obligation-transition { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:10px; }
 .obligation-transition svg { width:16px; }
-.obligation-field-audit { min-width:170px; }
-.obligation-field-audit summary { color:var(--primary); cursor:pointer; font-weight:600; }
-.obligation-field-audit dl>div { border-top:1px solid var(--line); margin-top:12px; padding-top:12px; }
-.obligation-field-audit dt { font-weight:600; margin-bottom:7px; }
-.obligation-field-audit dd { margin:0; }
-.obligation-field-audit dd>span { font-size:11px; color:var(--muted); }
-.obligation-field-audit pre { white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; font-size:12px; line-height:1.6; margin:4px 0 10px; max-width:55ch; }
 .obligation-detail .table-wrap { max-width:100%; }
 .obligation-detail .data-table { min-width:900px; }
 .obligation-detail .data-table th:first-child,.obligation-detail .data-table td:first-child { min-width:120px; overflow-wrap:normal; word-break:normal; }

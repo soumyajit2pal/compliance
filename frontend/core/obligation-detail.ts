@@ -31,11 +31,13 @@ export function detailPolicy(d, userId, covers, today) {
   const ownerPending=(d.owner_changes||[]).some(change=>['IN_REVIEW','REVIEWED'].includes(change.approval_status));
   const ownerChangeTasks=(d.owner_changes||[]).filter(change=>change.obligation_id===o.id).flatMap(change=>change.tasks.filter(task=>task.assignee_user_id===userId&&(change.actionable_task_ids||[]).includes(task.id)).map(task=>({...task,change_id:change.id})));
   const revisable=!pending&&(o.approval_status==='APPROVED'?o.id===latest:o.approval_status==='REJECTED'&&(o.supersedes_obligation_id||null)===latest);
-  const canEdit=author&&o.created_by===userId&&o.approval_status==='DRAFT'&&o.record_status==='DRAFT';
+  const canEdit=author&&o.approval_status==='DRAFT'&&o.record_status==='DRAFT';
   return {stage:workflows[0]?.current_stage||o.approval_status,open,assigned,mine,
+    reassignable:open.filter(t=>t.can_reassign&&!(d.citations||[]).some(r=>r.restricted)),
+    canCancel:canEdit&&o.created_by===userId,
     canEdit,canAssignOwners:canEdit||author&&!pending&&!ownerPending&&o.id===latest&&o.approval_status==='APPROVED'&&['DRAFT','ACTIVE'].includes(o.record_status)&&(!o.effective_to||o.effective_to>today),
     canRevise:author&&revisable&&!ownerPending,ownerChangeTasks,userId,canManageOwnershipRequests:author,
-    canWithdraw:author&&o.created_by===userId&&!!workflows.length,
+    canWithdraw:author&&!!workflows.length&&[o.created_by,workflows[0].started_by].includes(userId),
     canActivate:o.approval_status==='APPROVED'&&o.record_status==='DRAFT'&&o.effective_from<=today&&(!o.effective_to||o.effective_to>today)&&covers(o.regulatory_owner_unit_id,['APPROVER']),
   };
 }

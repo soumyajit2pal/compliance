@@ -22,9 +22,9 @@ def response(row):
 def workspace_rows(groups, perspective, filters, actor_id):
     """Keep gaps explicit and apply all row filters before pagination and totals.
 
-    A department with recorded owners and no assessment is unassessed, never
-    implicitly applicable. Missing owner rows describe required roles only;
-    they do not create assignments or invent a Control owner's department.
+    Assessments identify the departments in scope. Use the accountable business
+    department as the assessment prompt when there is no recorded scope.
+    Missing owner rows describe required roles and their known departments.
     """
     if filters.get('response') and filters['response'] not in {'PENDING', 'ACCEPT', 'OBJECT'}:
         from fastapi import HTTPException
@@ -38,15 +38,22 @@ def workspace_rows(groups, perspective, filters, actor_id):
         candidates = []
         if perspective == 'applicability':
             scopes = [*departments]
-            if group.get('unallocated_assessments'):
-                scopes.append({'id': None, 'name': None, 'assessments': group['unallocated_assessments'], 'owners': []})
-            if not scopes:
-                scopes = [{'id': obligation.get('business_owner_unit_id'), 'name': None, 'assessments': [], 'owners': []}]
+            unallocated = group.get('unallocated_assessments', [])
+            if unallocated:
+                scopes.append({'id': None, 'name': None, 'assessments': unallocated, 'owners': []})
+            needs_assessment = {unit['id'] for unit in departments
+                                if any(row['approval_status'] != 'WITHDRAWN' for row in unit['assessments'])}
+            if not needs_assessment and not any(current(row) for row in unallocated):
+                business_unit = obligation.get('business_owner_unit_id')
+                if business_unit:
+                    needs_assessment.add(business_unit)
+                    if not any(unit['id'] == business_unit for unit in scopes):
+                        scopes.append({'id': business_unit, 'name': None, 'assessments': [], 'owners': []})
             for unit in scopes:
                 assessments = unit['assessments']
-                missing = {'id': 'missing-assessment:' + obligation['id'] + ':' + str(unit['id']), 'org_unit_id': unit['id']}
                 candidates_for_unit = [(row, False) for row in assessments]
-                if not any(current(row) for row in assessments):
+                if unit['id'] in needs_assessment and not any(current(row) for row in assessments):
+                    missing = {'id': 'missing-assessment:' + obligation['id'] + ':' + unit['id'], 'org_unit_id': unit['id']}
                     candidates_for_unit.append((missing, True))
                 for row, gap in candidates_for_unit:
                     candidates.append(({**row, **context, 'department_name': unit['name'], 'kind': 'MISSING_ASSESSMENT' if gap else 'ASSESSMENT'}, unit))

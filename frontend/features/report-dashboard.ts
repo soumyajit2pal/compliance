@@ -22,6 +22,10 @@ interface ReportRecord {
   code?: string;
   active?: boolean;
   stage?: string;
+  current_target?: string;
+  proposed_target?: string;
+  waiting_on?: string;
+  approved_date?: string;
 }
 
 interface Metric {
@@ -40,10 +44,16 @@ const symbols:Record<string,string> = {
   portfolio_high:'alert', high_owner_validation:'users', escalated:'bell',
   no_business_owner:'users', no_evidence_definition:'file', no_linked_checks:'link',
   unapproved_non_applicability:'target', extended_due_date:'calendar',
+  my_pending_extensions:'calendar', my_extension_decisions:'shield',
+  pending_extensions:'calendar', approved_extensions:'check',
 };
 const attention = new Set(['overdue','high','gaps','control_coverage','control_results','regulatory',
-  'portfolio_high','high_owner_validation','escalated','no_business_owner','no_evidence_definition','no_linked_checks','unapproved_non_applicability']);
+  'portfolio_high','high_owner_validation','escalated','no_business_owner','no_evidence_definition','no_linked_checks','unapproved_non_applicability',
+  'my_pending_extensions','my_extension_decisions','pending_extensions']);
 const workMeasures = new Set(['open','overdue','due_30','upcoming','work_review','control_results','regulatory','escalated','extended_due_date']);
+const personalExtensions = ['my_pending_extensions','my_extension_decisions'];
+const scopedExtensions = ['pending_extensions','approved_extensions'];
+export const extensionMeasures = new Set([...personalExtensions,...scopedExtensions]);
 const reviewStages = new Set(['COMPLIANCE_REVIEW','BUSINESS_VALIDATION','FINAL_APPROVAL']);
 const identity = (row:ReportRecord) => row.kind+':'+row.id;
 
@@ -54,13 +64,43 @@ function metricPath(query:URLSearchParams, key:string, department?:string) {
   return 'team?'+next;
 }
 
-export function reportTiles(metrics:Record<string,Metric>, keys:string[], selected:string, query:URLSearchParams) {
-  return dashboardTiles('Dashboard measures',keys.map(key=>({
+export function reportTiles(metrics:Record<string,Metric>, keys:string[], selected:string, query:URLSearchParams, label='Dashboard measures') {
+  return dashboardTiles(label,keys.map(key=>({
     title:metrics[key].label, count:metrics[key].count, symbol:symbols[key]||'chart',
     href:metricPath(query,key), selected:key===selected,
     tone:attention.has(key)&&metrics[key].count ? 'attention' : 'neutral',
     explanation:metrics[key].definition,
   })));
+}
+
+export function extensionOverview(metrics:Record<string,Metric>, selected:string, query:URLSearchParams) {
+  const audience=query.get('audience');
+  const keys=audience==='operational'?personalExtensions:scopedExtensions;
+  if(!keys.every(key=>metrics[key]))return '';
+  const heading='Deadline extension requests';
+  const tiles=reportTiles(metrics,keys,selected,query,heading);
+  const departments=new Map<string,Record<string,number>>();
+  if(audience==='cco') {
+    for(const key of keys) {
+      for(const {department=''} of metrics[key].records) {
+        const counts=departments.get(department)||{};
+        counts[key]=(counts[key]||0)+1;
+        departments.set(department,counts);
+      }
+    }
+  }
+  const rows=Array.from(departments,([id,counts])=>({id,counts,label:id?ref('organisational_unit',id):'Department unspecified'}))
+    .sort((a,b)=>a.label.localeCompare(b.label)).map(({id,counts,label})=>[
+      esc(label),...keys.map(key=>counts[key]&&id
+        ?link(metricPath(query,key,id),`${counts[key]} ${key==='pending_extensions'?'pending':'approved'}`)
+        :esc(counts[key]||0)),
+    ]);
+  const breakdown=rows.length?table(['Department','Pending','Approved'],rows,{
+    caption:'Deadline extensions by department', cardLayout:false, tableClass:'dashboard-breakdown-table', rowHeaders:true,
+  }):'';
+  return panel(heading,tiles+breakdown,{cls:'dashboard-panel dashboard-extensions',sub:audience==='operational'
+    ?'Each count covers work items with a pending request, regardless of its request date.'
+    :'Pending requests appear regardless of age. The date range filters approvals by approval date.'});
 }
 
 function departmentPanel(portfolio:Metric, query:URLSearchParams) {
@@ -295,9 +335,16 @@ export function reportInsights(metrics:Record<string,Metric>, selection:string, 
 
 export function reportRecords(metric:Metric, key:string) {
   const work=workMeasures.has(key);
+  const extension=extensionMeasures.has(key);
+  const approved=key==='approved_extensions';
   const label=key==='open'?'Upcoming and overdue work':metric.label;
-  const headers=work?['Work','Accountable owner','Current target','Status']:['Record','Department','Owner','Criticality','Status','Relevant date'];
-  const rows=work?workRows(metric.records):metric.records.map(record=>[
+  const headers=extension?['Work','Department','Current internal target','Proposed internal target','Stage',approved?'Approved on':'Waiting on']:
+    work?['Work','Accountable owner','Current target','Status']:['Record','Department','Owner','Criticality','Status','Relevant date'];
+  const rows=extension?metric.records.map(record=>[
+    link(record.path,record.code||record.title)+(record.code?`<small>${esc(record.title)}</small>`:''),
+    esc(ref('organisational_unit',record.department)),date(record.current_target),date(record.proposed_target),
+    esc(stageLabel(record.stage)),approved?date(record.approved_date):esc(record.waiting_on||'—'),
+  ]):work?workRows(metric.records):metric.records.map(record=>[
     link(record.path,record.title),esc(ref('organisational_unit',record.department)),
     esc(ref('user',record.owner)),esc(record.criticality||'—'),
     badge(reviewStages.has(record.stage||'')?record.stage:record.status),date(record.date),

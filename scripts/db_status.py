@@ -11,7 +11,7 @@ sys.path.insert(0, str(ROOT))
 from backend.app.config import load_settings
 from backend.app.models import metadata
 from backend.app.reference_data import (
-    REGULATORY_DOMAINS, ROLE_SEED_USERS, ORGANISATION_HIERARCHY, APPLICATION_ROLES,
+    REGULATORY_DOMAINS, ROLE_SEED_USERS, ORGANISATION_HIERARCHY, INSTALLED_APPLICATION_ROLES,
 )
 
 
@@ -63,7 +63,7 @@ def main():
             hierarchy_match = required_hierarchy and set(organisation_by_code) == set(expected_hierarchy) and all(
                 row["name"] == expected_hierarchy[row["code"]][0] for row in organisation_rows)
             active_roles = dict(conn.execute(text("SELECT code, name FROM cbd_role WHERE active_flag = 1")).all())
-            roles_match = active_roles.keys() == {code for code, _ in APPLICATION_ROLES} and access_counts["role"] == len(APPLICATION_ROLES)
+            roles_match = active_roles.keys() == {code for code, _ in INSTALLED_APPLICATION_ROLES} and access_counts["role"] == len(INSTALLED_APPLICATION_ROLES)
             usernames = {f"seed_{index}": user[0] for index, user in enumerate(ROLE_SEED_USERS)}
             user_rows = conn.execute(text(
                 "SELECT u.username, r.code role_code, u.login_type, u.active_flag, "
@@ -116,7 +116,7 @@ def main():
                     "contains_required_units": required_hierarchy,
                     "matches_reference": hierarchy_match,
                     "units": [dict(row) for row in organisation_rows]},
-                "application_roles": {"expected_active_count": len(APPLICATION_ROLES),
+                "application_roles": {"expected_active_count": len(INSTALLED_APPLICATION_ROLES),
                     "matches_reference": roles_match, "active_roles": active_roles},
                 "access_counts": access_counts,
                 "seed_cleanup": json.loads(cleanup_event) if cleanup_event else None,

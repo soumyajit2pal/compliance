@@ -116,7 +116,7 @@ def normalise(db,raw,seen=None,*,source_attachment=None):
             'instrument_type_id':lookup(m.instrument_type,'instrument_type_code'),
             'primary_domain_id':primary_domain_id,'secondary_domain_ids':secondary_domain_ids,
             'regulatory_owner_unit_id':lookup(m.organisational_unit,'department_code'),
-            'interpretation_owner_user_id':lookup(m.user,'owner_username','username'),
+            'interpretation_owner_user_id':lookup(m.user,'owner_username','username') if data.get('owner_username') else None,
             'confidentiality_class_id':lookup(m.confidentiality_class,'confidentiality_code'),
             'source_document_id':source_attachment['id'] if source_attachment else required('source_document_id'),'official_reference_number':data.get('official_reference_number') or None,
             'issue_date':date_value('issue_date'),'effective_date':date_value('effective_date'),
@@ -131,9 +131,9 @@ def normalise(db,raw,seen=None,*,source_attachment=None):
                 errors.append('Source document department/classification mismatch')
         if normal['interpretation_owner_user_id'] and normal['regulatory_owner_unit_id']:
             owner=actor_for(db,normal['interpretation_owner_user_id'])
-            if not owner.covers(normal['regulatory_owner_unit_id'],{'AUTHOR'}):errors.append('Owner lacks scoped Author role')
+            if not owner.covers(normal['regulatory_owner_unit_id'],{'AUTHOR'}):errors.append('Interpretation contact lacks scoped Author role')
             if owner.user['needs_email_confirmation_flag'] or owner.user['needs_department_selection_flag']:
-                errors.append('Interpretation owner must complete the work profile')
+                errors.append('Interpretation contact must complete the work profile')
         identity=(normal['regulator_id'],(normal['official_reference_number'] or normal['title']).casefold())
         if seen is not None:
             if identity in seen:errors.append('Duplicate instrument in source population')
@@ -251,7 +251,7 @@ def profiling_csv(db,data):
         ('instrument_type_id','Instrument type',m.instrument_type.c.name),
         ('primary_domain_id','Primary domain',m.regulatory_domain.c.name),
         ('regulatory_owner_unit_id','Regulatory department',m.organisational_unit.c.name),
-        ('interpretation_owner_user_id','Interpretation owner',m.user.c.full_name),
+        ('interpretation_owner_user_id','Interpretation contact',m.user.c.full_name),
         ('confidentiality_class_id','Confidentiality',m.confidentiality_class.c.name),
     )
     names={key:reference_values(db,column,(value.get(key) for value in mapped))

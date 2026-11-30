@@ -74,7 +74,8 @@ export function installReferenceRefresh() {
   const install = () => {
     for (const form of document.querySelectorAll<HTMLFormElement>('#app form, #dialog form')) {
       if (form.querySelector('[data-action=obl-refresh-options]') || form.hasAttribute('data-reference-toolbar')) continue;
-      const scopes = new Set([...form.querySelectorAll(referenceFields)].map(field => field.closest('[data-step]') || form));
+      const formContent = form.querySelector(':scope > .modal-body') || form;
+      const scopes = new Set([...form.querySelectorAll(referenceFields)].map(field => field.closest('[data-step]') || formContent));
       for (const scope of scopes) {
         if (scope.querySelector(':scope > .reference-refresh-tools')) continue;
         const header = scope.querySelector(':scope > .eyebrow');
@@ -119,16 +120,19 @@ async function prepareAssigneeRefresh(form: HTMLFormElement, control: HTMLSelect
   const role = control.dataset.referenceAssignee;
   const obligation = control.dataset.referenceObligation;
   const excluded = control.hasAttribute('data-reference-independent') ? [state.identity.user.id] : [];
-  const people = !unit ? [] : obligation ? await api('/actions/assignees?' + new URLSearchParams({obligation_id: obligation, unit_id: unit, role}))
+  const people = !unit ? [] : obligation ? await api('/actions/assignees?' + new URLSearchParams({
+    obligation_id: obligation, unit_id: unit, role,
+  }))
     : await choosePeople(role, unit, excluded);
   const rows = people.filter(person => !excluded.includes(person.id));
+  const label = obligation && ['OWNER', 'BUSINESS_OWNER'].includes(role) ? 'option_label' : 'full_name';
   return (scopeChanged = false) => {
     if (!form.isConnected || !control.isConnected || unit !== readUnit() || assigneeRequests.get(control) !== request) return;
     if (scopeChanged) {
-      const selected = role === 'AUTHOR' && form.id === 'instrument' ? state.identity.user.id : '';
-      control.innerHTML = options(rows, selected, 'full_name');
+      const selected = control.name === 'interpretation_owner_user_id' && rows.some(person => person.id === control.value) ? control.value : '';
+      control.innerHTML = options(rows, selected, label);
       control.setCustomValidity('');
-    } else refreshSelectOptions(control, rows, 'full_name');
+    } else refreshSelectOptions(control, rows, label);
   };
 }
 

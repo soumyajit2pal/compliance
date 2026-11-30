@@ -217,26 +217,36 @@ def action_mappings(db,actor,obligation,unit):
         c=read(db,actor,'controls',r['control_id'])
         if current(c) and c['control_status'] in {'DESIGNED','IMPLEMENTED'}:result.append(r)
     return result
-def prepare_links(db,actor,o,p):
-    identifiers=p.control_mapping_ids
+def prepare_links(db,actor,o,*,identifiers,owner_unit_id,period_from,period_to,evidence_type_id,retained_action=None):
     fail(len(identifiers)==len(set(identifiers)),'Choose each obligation link once.')
-    fail(identifiers or len(p.control_scope_reason or '')>=10,'Select approved checks or explain why this work requires no checks.')
     result=[]
     for identifier in identifiers:
-        r=read(db,actor,'control-mappings',identifier,True);c=read(db,actor,'controls',r['control_id'],True)
-        fail(r['obligation_id']==o['id'] and r['scope_unit_id']==p.owner_unit_id,'The mapping must match the exact obligation revision and department.')
+        if retained_action is None:
+            r=read(db,actor,'control-mappings',identifier,True);c=read(db,actor,'controls',r['control_id'],True)
+        else:
+            fail(db.execute(sa.select(m.action_control_link.c.id).where(
+                m.action_control_link.c.action_id==retained_action['id'],m.action_control_link.c.mapping_id==identifier)).first(),
+                'The check must already be linked to the work assignment.',409)
+            r=repo.one(db,m.obligation_control_map,identifier,True);c=repo.one(db,m.control,r['control_id'],True)
+        fail(r['obligation_id']==o['id'] and r['scope_unit_id']==owner_unit_id,'The mapping must match the exact obligation revision and department.')
         fail(current(r) and r['mapping_status']=='ACTIVE' and current(c) and c['control_status'] in {'DESIGNED','IMPLEMENTED'},'The selected check or obligation link is no longer current.',409)
-        fail(c['control_status']=='IMPLEMENTED','Execution work needs an implemented check. Create an implementation task with a reason if the check is still at the design stage.',409)
-        for v in [r,c]:fail(v['effective_from']<=p.period_from and (not v['effective_to'] or p.period_to<v['effective_to']),'The check and obligation link must cover the entire reporting period.')
-        fail(c['evidence_type_id']==p.evidence_type_id,'The evidence type must match every selected check. Use separate assignments for different proof types.')
+        fail(c['control_status']=='IMPLEMENTED','Choose an implemented check. You can assign work to implement a check directly from the obligation.',409)
+        for v in [r,c]:fail(v['effective_from']<=period_from and (not v['effective_to'] or period_to<v['effective_to']),'The check and obligation link must cover the entire reporting period.')
+        fail(c['evidence_type_id']==evidence_type_id,'The evidence type must match every selected check. Use separate assignments for different proof types.')
         result.append(r)
     return result
 def link_action(db,actor,a,mappings):
     for r in mappings:db.execute(m.action_control_link.insert().values(id=new_id(),action_id=a['id'],mapping_id=r['id'],linked_by=actor.id,linked_at=now()))
 def action_context(db,actor,a):
+    from .delivery import uses_assigned_scope
+    assigned_scope=uses_assigned_scope(actor,a)
     result=[]
     for link in rows(db,m.action_control_link,m.action_control_link.c.action_id==a['id']):
-        r=read(db,actor,'control-mappings',link['mapping_id']);c=read(db,actor,'controls',r['control_id'])
+        if assigned_scope:
+            r=repo.one(db,m.obligation_control_map,link['mapping_id'])
+            c=repo.one(db,m.control,r['control_id'])
+        else:
+            r=read(db,actor,'control-mappings',link['mapping_id']);c=read(db,actor,'controls',r['control_id'])
         attempts=rows(db,m.action_control_result,m.action_control_result.c.link_id==link['id']);attempts.sort(key=lambda x:x['attempt_number'])
         for attempt in attempts:attempt['execution']=repo.one(db,m.control_execution,attempt['execution_id'])
         result.append({'link':link,'mapping':r,'control':c,'results':attempts})
@@ -245,6 +255,7 @@ def record_result(db,actor,identifier,p):
     from . import delivery as d
     a,o=d.read(db,actor,identifier,True);d.revision(a,p);d.require_owner(actor,a)
     fail(a['record_status'] in {'OPEN','IN_PROGRESS'},'Results cannot change during review.',409)
+    d.require_started_work(db,a)
     fail(a['period_to']<=today() and a['period_from']<=p.performed_date<=today(),'Record the result after the period ends, with a valid performance date.')
     scope=next((x for x in action_context(db,actor,a) if x['mapping']['id']==p.mapping_id),None);fail(scope,'Select a check linked to this work.')
     c=scope['control'];fail(current(c) and current(scope['mapping']),'Check coverage needs reassessment before recording this result.',409)
@@ -253,16 +264,27 @@ def record_result(db,actor,identifier,p):
     result=new_id();db.execute(m.action_control_result.insert().values(id=result,link_id=scope['link']['id'],execution_id=execution,attempt_number=len(scope['results'])+1,proposed_result=p.result))
     audit(db,actor,'control_execution',execution,'RESULT_RECORDED',new=p.model_dump());d.update(db,actor,a,{},'CONTROL_RESULT_RECORDED',p.comments)
     return {'id':result}
-def bind_submission(db,actor,a,submission,proof):
-    for x in action_context(db,actor,a):
-        fail(current(x['mapping']) and current(x['control']),'A check or obligation link requires reassessment before submission.',409)
+def submission_results(control_context):
+    attempts,blockers=[],[]
+    for x in control_context:
+        name=x['control']['title']
         last=x['results'][-1] if x['results'] else None
-        fail(last and not last['submission_id'],'Record a fresh result for every linked check before submitting this period.',409)
-        db.execute(m.action_control_result.update().where(m.action_control_result.c.id==last['id']).values(submission_id=submission))
-        for e in proof:db.execute(m.evidence_link.insert().values(id=new_id(),evidence_id=e['evidence_id'],control_execution_id=last['execution_id'],link_purpose='EXECUTION',primary_evidence_flag=0,linked_by=actor.id,linked_at=now()))
+        if not (current(x['mapping']) and current(x['control'])):
+            blockers.append((409,f'Reassess the check or obligation link for {name} before submitting.'))
+        elif not last or last['submission_id']:
+            blockers.append((409,f'Record a fresh result for {name}.'))
+        else:
+            attempts.append(last)
+    return attempts,blockers
+
+def bind_submission(db,actor,attempts,submission,proof):
+    for attempt in attempts:
+        db.execute(m.action_control_result.update().where(m.action_control_result.c.id==attempt['id']).values(submission_id=submission))
+        for e in proof:db.execute(m.evidence_link.insert().values(id=new_id(),evidence_id=e['evidence_id'],control_execution_id=attempt['execution_id'],link_purpose='EXECUTION',primary_evidence_flag=0,linked_by=actor.id,linked_at=now()))
 def decide_result(db,actor,identifier,p,storage):
     from . import delivery as d
     r=repo.one(db,m.action_control_result,identifier);link=repo.one(db,m.action_control_link,r['link_id']);a,o=d.read(db,actor,link['action_id'],True);d.revision(a,p);d.require_reviewer(actor,a,o)
+    d.require_work_not_on_hold(db,a)
     r=repo.one(db,m.action_control_result,identifier,True);sub=d.latest(db,a)
     fail(a['record_status']=='PENDING_VALIDATION' and sub and r['submission_id']==sub['id'] and r['decision']=='PENDING','Review the current submitted check result once.',409)
     proof=json.loads(sub['evidence_snapshot']);decisions=rows(db,m.action_evidence_decision,m.action_evidence_decision.c.submission_id==sub['id'])

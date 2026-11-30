@@ -33,6 +33,7 @@ class RuntimeSettings:
     redis_url: str = field(default='', repr=False)
     notification_worker_mode: str = 'embedded'
     smtp: dict = field(default_factory=dict, repr=False)
+    master_data_import_admins: tuple[str, ...] = field(default=(), repr=False)
 
     def __post_init__(self):
         if self.notification_worker_mode not in {'embedded', 'dedicated'}:
@@ -126,4 +127,7 @@ def runtime_settings():
         smtp={key: values[key] for key in ('SMTP_ENABLED', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USERNAME',
               'SMTP_PASSWORD', 'SMTP_FROM_ADDRESS', 'SMTP_FROM_NAME', 'SMTP_SSL', 'SMTP_STARTTLS',
               'SMTP_TIMEOUT_SECONDS', 'SMTP_CA_CERTS_FILE', 'PORTAL_BASE_URL',
-              'APPROVAL_REMINDERS_ENABLED', 'APPROVAL_REMINDER_TIME') if key in values})
+              'APPROVAL_REMINDERS_ENABLED', 'APPROVAL_REMINDER_TIME') if key in values},
+        master_data_import_admins=tuple(
+            name.strip().casefold() for name in (values.get('MASTER_DATA_IMPORT_ADMINS') or '').split(',')
+            if name.strip()))

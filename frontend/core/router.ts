@@ -31,7 +31,9 @@ import {delegationsPage} from '../features/delegations.ts';
 import {employeeSettingsPage} from '../features/employee-settings.ts';
 import {emailSettingsPage} from '../features/email-settings.ts';
 import {uploadSettingsPage} from '../features/upload-settings.ts';
+import {workflowAdministrationPage} from '../features/workflow-administration.ts';
 const pages = {
+  'workflow-administration':workflowAdministrationPage,
   'email-settings':emailSettingsPage,
   'upload-settings':uploadSettingsPage,
   'employee-api':employeeSettingsPage,

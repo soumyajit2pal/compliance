@@ -11,6 +11,7 @@ import { icon } from '../ui/icons.ts';
 import { heading } from '../ui/layout.ts';
 import { domainStatus } from '../ui/domains.ts';
 import { organisationImportTree, type OrganisationImportRow } from '../ui/organisation-import-tree.ts';
+import { masterImportButtons, masterImportHandlers } from './master-import.ts';
 import { templateUploadModal } from '../ui/template-upload.ts';
 import { panel, table, tablePanel, tabs, note, searchForm, detailFields, pagedCollection } from '../ui/widgets.ts';
 
@@ -134,7 +135,7 @@ export async function renderMasters(_id, query = new URLSearchParams()) {
     heading(
       'Master data',
       '',
-      addButton(source),
+      addButton(source) + masterImportButtons(definition),
     ) +
     tabs(
       [
@@ -216,6 +217,7 @@ async function masterDialog(key, id = '', parent = '') {
 }
 
 export function masterHandlers({ render }) {
+  const imports = masterImportHandlers({ render });
   type ImportPreview = {
     total: number;
     ready: number;
@@ -241,6 +243,7 @@ export function masterHandlers({ render }) {
   }
   return {
     actions: {
+      ...imports.actions,
       'organisation-import-template': () => downloadProtected(organisationTemplateUrl),
       'organisation-import-upload': organisationUploadDialog,
       'add-master': ({ key, parent }) => masterDialog(key, '', parent),
@@ -263,6 +266,7 @@ export function masterHandlers({ render }) {
       },
     },
     forms: {
+      ...imports.forms,
       'organisation-import-upload': async (form: HTMLFormElement) => {
         const data = new FormData(form);
         const file = data.get('file');

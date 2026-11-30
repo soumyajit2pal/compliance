@@ -34,8 +34,8 @@ export function missingInterpretationLinks(record, version, clauses) {
 function draftSubmission(record, version, editable, clausesPath): EditionStep {
   if (!editable) {
     return {
-      heading: 'Waiting for the draft maker',
-      text: `${ref('user', version.created_by)} prepares this edition and submits it for Compliance review. The named reviewer receives the first decision in My decisions.`,
+      heading: 'Waiting for the owning department',
+      text: 'An Author scoped to the owning department can prepare this edition and send it for Compliance review.',
     };
   }
   const domainIds = new Set([record.instrument.primary_domain_id, ...(record.secondary_domains || []).map(domain => domain.id)]);
@@ -101,10 +101,12 @@ export function editionNextStep(record, version, active, editable, clausesPath):
     const isReview = active.stage === 'COMPLIANCE_REVIEW';
     const stage = isReview ? 'Compliance review' : 'Final approval';
     const isAssignee = active.assignee_user_id === actor;
-    const canDecide = isAssignee && actor !== version.created_by &&
+    const independent = ![version.created_by, active.started_by, ...(version.preparer_ids || [])].includes(actor);
+    const eligible = independent &&
       (isReview ? status === 'IN_REVIEW' : active.stage === 'FINAL_APPROVAL' && status === 'REVIEWED' &&
         version.reviewed_by && actor !== version.reviewed_by) &&
       covered(unit, [isReview ? 'REVIEWER' : 'APPROVER']);
+    const canDecide = isAssignee && eligible;
     const approver = isReview && record.tasks.find(task =>
       task.instance_id === active.instance_id && task.stage === 'FINAL_APPROVAL' && !task.decision);
     const missing = missingInterpretations(record, version);
@@ -115,9 +117,9 @@ export function editionNextStep(record, version, active, editable, clausesPath):
     const handoff = approver
       ? `<p>After review, ${esc(ref('user', approver.assignee_user_id))} receives final approval in My decisions.</p>`
       : '';
-    const secondary = (canDecide
-      ? workflowButton('decision', 'Delegate task', 'DELEGATE', 'data-decision="DELEGATE"')
-      : '') + (version.created_by === actor && covered(unit, ['AUTHOR'])
+    const secondary = (eligible && !state.identity.acting_for
+      ? workflowButton('decision', 'Reassign decision', 'DELEGATE', 'data-decision="DELEGATE"')
+      : '') + ([version.created_by,active.started_by].includes(actor) && covered(unit, ['AUTHOR'])
         ? workflowButton('decision', 'Withdraw to Draft', 'WITHDRAW', 'data-decision="WITHDRAW"')
         : '');
     return {

@@ -24,6 +24,7 @@ import {controlHandlers} from './features/controls.ts';
 import {employeeSettingsHandlers} from './features/employee-settings.ts';
 import {emailSettingsHandlers} from './features/email-settings.ts';
 import {uploadSettingsHandlers} from './features/upload-settings.ts';
+import {workflowAdministrationHandlers} from './features/workflow-administration.ts';
 
 installSearchableSelects();
 installObligationEditorEvents();
@@ -31,6 +32,7 @@ installObligationEditorEvents();
 const context = { render, loadIdentity, loginView };
 import {delegationHandlers} from './features/delegations.ts';
 const features = [
+  workflowAdministrationHandlers,
   auditTrailHandlers,
   employeeSettingsHandlers,
   emailSettingsHandlers,

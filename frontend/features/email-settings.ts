@@ -14,15 +14,22 @@ const transport = [{id:'STARTTLS', name:'STARTTLS'}, {id:'TLS', name:'Implicit T
 const kinds = [{id:'EVENT', name:'Workflow notification'}, {id:'DIGEST', name:'Daily approval reminder'}, {id:'TEST', name:'Test email'}];
 const statuses = ['PENDING', 'SENDING', 'RETRY', 'SENT', 'FAILED', 'SKIPPED'];
 const tones = {SENT:'green', FAILED:'red', RETRY:'amber', SENDING:'amber', PENDING:'neutral', SKIPPED:'neutral'};
+const statusGuidance = {
+  PENDING: 'Waiting for the notification worker. Select Refresh in Notification jobs to check again. If the job stays Pending, ask the deployment administrator to check that the worker is running.',
+  SENDING: 'The notification worker is attempting delivery. Select Refresh in Notification jobs to check the result.',
+  RETRY: 'The worker will try again at the time shown under Next retry (IST).',
+  SENT: 'The SMTP relay accepted this email. Check the recipient mailbox to confirm arrival.',
+};
 
 function configuration(data) {
   const check = (label, name) => `<label class="check-label"><input type="checkbox" name="${name}" ${data[name] ? 'checked' : ''}> ${label}</label>`;
   const text = (label, name, type = 'text', attrs = '', help = '') => field(label, input(name, data[name], type, attrs), help);
-  const status = data.ready ? statusTag('Ready to send', 'green') : data.enabled ? statusTag('Configuration incomplete', 'amber') : statusTag('Delivery paused');
+  const status = data.problem ? statusTag('Configuration needs attention', 'amber') :
+    data.ready ? statusTag('Delivery enabled', 'green') : statusTag('Delivery paused');
   return `<form id="smtp-settings">
     <input type="hidden" name="revision" value="${esc(data.revision)}">
     ${panel('SMTP connection', `<div class="actions">${status}<span class="muted small">${esc(data.source)}</span></div>
-      ${data.problem ? note(data.problem, 'warn') : ''}
+      ${data.problem ? note(esc(data.problem), 'warn') : ''}
       <div class="form-grid mt24">
         ${check('Enable email delivery', 'enabled')}
         ${text('SMTP host', 'host', 'text', 'maxlength="253"')}
@@ -44,7 +51,8 @@ function configuration(data) {
     <p class="inline-error" id="form-error" role="alert"></p>
     <div class="wizard-footer"><button type="submit" class="btn primary">Save email settings</button></div>
   </form>
-  <div class="mt24">${panel('Test email delivery', `<p class="small muted">Send a test through the saved settings and track the relay response in Notification jobs.</p>
+  <div class="mt24">${panel('Test email delivery', `<p class="small muted">The test uses your saved settings. Notification jobs shows whether the relay accepted the email or why the attempt failed.</p>
+    ${!data.test_ready ? note(esc(data.test_problem || 'Save the SMTP settings before sending a test.'), 'warn') : ''}
     <form id="smtp-test"><div class="form-grid">
       ${field('Recipient email', input('recipient', data.default_recipient || '', 'email', 'required maxlength="254"'))}
     </div><p class="inline-error" data-form-error role="alert"></p>
@@ -67,14 +75,16 @@ async function jobsPage(query, config) {
   const rows = result.items.map(job => [
     esc(when(job.created_at)), esc(job.type_label), esc(job.event_label), esc(job.recipient || '—'),
     statusTag(title(job.status), tones[job.status]), esc(job.attempts),
-    button('email-job-detail', 'Details', `data-id="${esc(job.id)}"`, 'small') + (job.last_error ? `<small>${esc(job.last_error)}</small>` : ''),
+    button('email-job-detail', 'Details', `data-id="${esc(job.id)}"`, 'small') +
+      (job.last_error ? `<small>${esc(job.diagnostic?.summary || job.last_error)}</small>` : ''),
   ]);
   return `<div class="audit-metrics" aria-label="Email job totals">${['PENDING','RETRY','SENT','FAILED'].map(key => {
     const filter = new URLSearchParams(filters);
     filter.set('status', key);
     return `<div class="audit-metric panel"><a href="#${path}?tab=jobs&amp;${esc(filter.toString())}"><span>${esc(title(key))}</span><strong>${esc(config.counts[key] || 0)}</strong></a></div>`;
   }).join('')}</div>
-  ${config.ready ? '' : note('Email delivery is currently paused or awaiting configuration.')}
+  ${config.test_problem ? note(esc(config.test_problem), 'warn') :
+    config.ready ? '' : note('Workflow email delivery is paused. Test emails can still run.')}
   <form id="email-jobs-filters" class="audit-filters panel" aria-label="Notification job filters">
     ${field('Search jobs', input('q', filters.get('q') || '', 'search', 'maxlength="160" placeholder="Recipient, event or job ID"'))}
     ${field('Status', select('status', statuses.map(id => ({id, name:title(id)})), filters.get('status'), 'name', '', 'All statuses'))}
@@ -109,7 +119,7 @@ export function emailSettingsHandlers({render}) {
       },
       'smtp-test': async (form: HTMLFormElement) => {
         const result = await api(endpoint + '/test', 'POST', Object.fromEntries(new FormData(form)));
-        message('Test email queued. Refresh to check delivery.', 'info');
+        message('Test email queued. In Notification jobs, select Refresh to check the result.', 'info');
         location.hash = path + '?tab=jobs&q=' + encodeURIComponent(result.id);
       },
       'email-jobs-filters': (form: HTMLFormElement) => {
@@ -129,12 +139,17 @@ export function emailSettingsHandlers({render}) {
       'email-job-detail': async ({id}, trigger: HTMLElement) => {
         const job = await api(endpoint + '/jobs/' + encodeURIComponent(id));
         if (!trigger.isConnected) return;
-        modal('Email delivery details', detailFields([
+        const diagnostic = job.diagnostic;
+        const issue = diagnostic ? note(`<strong>${esc(diagnostic.summary)}</strong><p>${esc(diagnostic.next_step)}</p>`,
+          job.status === 'SKIPPED' ? 'info' : 'warn') : '';
+        const progress = statusGuidance[job.status];
+        modal('Email delivery details', issue + (progress ? note(esc(progress)) : '') + detailFields([
           ['Job ID',esc(job.id)], ['Event',esc(job.event_label)], ['Recipient',esc(job.recipient || '—')],
           ['Status',statusTag(title(job.status), tones[job.status])], ['Attempts',esc(job.attempts)],
           ['Queued (IST)',esc(when(job.created_at))], ['Last attempt (IST)',esc(when(job.last_attempt_at))],
           ['Next retry (IST)',esc(when(job.next_attempt_at))], ['Relay accepted (IST)',esc(when(job.sent_at))],
-          ['Reason code',esc(job.last_error || '—')],
+          ...(diagnostic?.smtp_reply ? [['SMTP reply code', esc(diagnostic.smtp_reply)]] : []),
+          ...(job.last_error ? [['Last attempt reason code', esc(job.last_error)]] : []),
         ]) + (['FAILED','RETRY'].includes(job.status) ? `<div class="mt24">${button('email-job-retry', 'Queue retry', `data-id="${esc(id)}"`, 'primary')}</div>` : ''));
       },
       'email-job-retry': async ({id}) => {

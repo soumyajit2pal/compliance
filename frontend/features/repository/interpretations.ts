@@ -1,13 +1,14 @@
 import { api } from '../../core/api.ts';
 import { choosePeople } from '../../core/assignees.ts';
 import { state } from '../../core/state.ts';
-import { dateTime, area, badge, button, date, esc, field, message, preservedText, ref, select, title } from '../../ui/components.ts';
+import { dateTime, area, badge, button, date, esc, field, input, message, preservedText, ref, select, title } from '../../ui/components.ts';
 import { close, modal } from '../../ui/dialog.ts';
 import { workflowActionGroup, workflowButton, workflowSubmit } from '../../ui/workflow-actions.ts';
 
 const decisionLabels = {
   REVIEW: 'Record Compliance review', APPROVE: 'Approve bank interpretation',
   RETURN: 'Return for correction', REJECT: 'Reject interpretation', WITHDRAW: 'Withdraw request',
+  DELEGATE: 'Reassign decision',
 };
 
 export function interpretationPanel(clause, register, selectedId) {
@@ -59,11 +60,18 @@ export function interpretationHandlers(render) {
           'clause-interpretation-submit', 'Send for Compliance review', '', trigger);
         document.querySelector<HTMLFormElement>('#clause-interpretation-submit').dataset.clauseId = id;
       },
-      'decide-clause-interpretation': ({ id, decision }, trigger: HTMLElement) => {
+      'decide-clause-interpretation': async ({ id, decision }, trigger: HTMLElement) => {
         const request = state.record.interpretation_requests?.requests.find(row => row.id === id);
         if (!request?.decisions.includes(decision)) throw new Error('Refresh to see which decisions are available.');
         const label = decisionLabels[decision];
-        modal(label, preservedText('clause-working-text', request.interpretation) +
+        let handoff = '';
+        if (decision === 'DELEGATE') {
+          const role = request.current_stage === 'COMPLIANCE_REVIEW' ? 'REVIEWER' : 'APPROVER';
+          const people = await choosePeople(role, state.record.instrument.regulatory_owner_unit_id, request.excluded_replacements || []);
+          handoff = input('task_id',request.task_id,'hidden') + field('Assign to',select('delegate_user_id',people,'','full_name','required'));
+        }
+        if (!trigger.isConnected) return;
+        modal(label, preservedText('clause-working-text', request.interpretation) + handoff +
           field('Decision and rationale', area('comments', '', 'required minlength="3" maxlength="10000"')),
           'clause-interpretation-decision', workflowSubmit(label, decision), '', trigger);
         const form = document.querySelector<HTMLFormElement>('#clause-interpretation-decision');

@@ -1,17 +1,18 @@
 import {customDetails} from '../ui/dropdown-fields.ts';
-import { dateTime, auditActor} from '../ui/components.ts';
+import { dateTime } from '../ui/components.ts';
 import {state} from '../core/state.ts';
 /** Obligation reading experience, shared with existing summary, table and pagination components. */
 import { esc,title,ref,badge,button,link,date,localDate,statusTag } from '../ui/components.ts';
 import { panel,table,tabs,pagedCollection } from '../ui/widgets.ts';
 import { icon } from '../ui/icons.ts';
-import { detailTab,statusLabel,activationChecklistItems,ownerRoles,decisionLabel,timestamp,stageLabel } from '../core/obligation-detail.ts';
+import { detailTab,statusLabel,activationChecklistItems,ownerRoles,decisionLabel,stageLabel } from '../core/obligation-detail.ts';
 import { ownershipSummary,applicabilitySummary,processSummary,requirementEntries,classificationEntries } from './obligation-summary.ts';
 import { renderObligationApplicability } from './obligation-applicability.ts';
 import { partitionOwnerAssignments } from '../core/obligation-ownership.ts';
 import { renderLinkedRegulatoryClauses } from './obligation-sources.ts';
 import { obligationExportButton } from '../ui/obligation-export.ts';
 import { workflowActionGroup, workflowButton, workflowLink } from '../ui/workflow-actions.ts';
+import { activityDate, activityFlag, activityReference, activityStatus, recordActivity, type ActivityFields } from '../ui/record-activity.ts';
 
 const sectionNames={owners:'owners',applicability:'where it applies',sources:'sources & processes',history:'history & decisions',evidence:'evidence requirement',requirement:'requirement'};
 const compactEmpty=(text)=>`<p class="obligation-empty-state">${esc(text)}</p>`;
@@ -54,13 +55,15 @@ function workflowActions(d,p){
   if(p.ownerChangeTasks?.length)result+=workflowLink('obligations/'+o.id+'?tab=owners','View ownership request');
   if(p.canActivate)result+=button('obl-activate','Activate approved obligation',activationChecklistItems(d,p,localDate()).length?'disabled aria-describedby="obligation-readiness-title"':'','primary');
   for(const task of p.mine){
-    const choices=task.stage==='COMPLIANCE_REVIEW'?['REVIEW','RETURN','REJECT','DELEGATE']:task.stage==='BUSINESS_VALIDATION'?['ACCEPT','OBJECT']:['APPROVE','RETURN','REJECT','DELEGATE'];
+    const choices=task.stage==='COMPLIANCE_REVIEW'?['REVIEW','RETURN','REJECT']:task.stage==='BUSINESS_VALIDATION'?['ACCEPT','OBJECT']:['APPROVE','RETURN','REJECT'];
     const suffix=p.mine.length>1?' · '+(ownerRoles[task.owner_role]||'Owner'):'';
     const decide=choice=>workflowButton('obl-decision',
-      ({ACCEPT:'Review and accept',REVIEW:'Complete Compliance review',OBJECT:'Request changes',APPROVE:'Approve obligation',RETURN:'Return to author',REJECT:'Reject proposal',DELEGATE:'Delegate review'})[choice]+suffix,
+      ({ACCEPT:'Review and accept',REVIEW:'Complete Compliance review',OBJECT:'Request changes',APPROVE:'Approve obligation',RETURN:'Return to author',REJECT:'Reject proposal'})[choice]+suffix,
       choice,`data-decision="${choice}" data-task="${esc(task.id)}"`);
     result+=workflowActionGroup(choices.map(decide).join(''));
   }
+  for(const task of p.reassignable || []) result+=workflowButton('obl-decision','Reassign decision','DELEGATE',
+    `data-decision="DELEGATE" data-task="${esc(task.id)}"`);
   return result;
 }
 export function obligationLifecycle(d,p){
@@ -137,6 +140,7 @@ function ownershipRequest(change,d,p,history=false){
   const context=fields([
     ['Status',statusTag(label,change.approval_status==='APPROVED'?'green':change.workflow_status==='OPEN'?'amber':'neutral')],
     ['Requested by',esc(ref('user',change.created_by))+'<small>'+when(change.created_at)+'</small>'],
+    ...(change.proposed_lead_unit_id?[[history?'Recorded lead regulatory department':'Proposed lead regulatory department',esc(ref('organisational_unit',change.proposed_lead_unit_id))]]:[]),
     ['Accountable business department',esc(ref('organisational_unit',change.business_owner_unit_id))],
     ['Compliance reviewer',esc(ref('user',change.compliance_reviewer_user_id))],['Independent final Approver',esc(ref('user',change.approver_user_id))],
     ['Reason',esc(change.reason)],...(change.effective_from?[['Ownership effective from',date(change.effective_from)]]:[]),
@@ -161,34 +165,48 @@ function owners(d,p){
 function applicability(d,p){
   return renderObligationApplicability(d,p.canEdit?editLink(d,'applicability','Add or edit assessment'):p.canRevise?button('obl-revise','Create revision to reassess','data-section="applicability"'):'');
 }
-function parsed(value){if(value&&typeof value==='object')return value;try{return JSON.parse(value||'null')||{};}catch{return {};}}
 function eventLabel(action){return ({CREATED:'Draft created',IMPORTED_DRAFT:'Imported as Draft',DRAFT_EDITED:'Draft updated',OWNERS_UPDATED:'Owner assignments updated',OWNERSHIP_CHANGE_REQUESTED:'Ownership change requested',OWNERSHIP_CHANGE_APPLIED:'Ownership change applied',OWNERSHIP_REVIEW:'Ownership Compliance review completed',OWNERSHIP_ACCEPT:'Ownership change accepted',OWNERSHIP_OBJECT:'Ownership changes requested',OWNERSHIP_APPROVE:'Ownership change approved',OWNERSHIP_RETURN:'Ownership request returned',OWNERSHIP_REJECT:'Ownership request rejected',OWNERSHIP_WITHDRAW:'Ownership request withdrawn',REVISED:'Draft revision created',SUBMITTED:'Submitted for Compliance review',ACTIVATED:'Obligation activated',CANCELLED:'Draft cancelled',SOURCE_REASSESSMENT_REQUIRED:'Source change flagged',PROCESS_REASSESSMENT_REQUIRED:'Process change flagged',PRODUCT_REASSESSMENT_REQUIRED:'Product change flagged',DRAFT_CANCELLED:'Draft cancelled'})[action]||(decisionLabel(action)!==action?decisionLabel(action):title(action));}
-const auditLabels={statement:'Requirement',evidence_standard:'Evidence required',primary_clause_id:'Primary clause',regulatory_owner_unit_id:'Lead regulatory department',business_owner_unit_id:'Accountable department',compliance_reviewer_user_id:'Compliance reviewer',primary_domain_id:'Domain',version_number:'Revision',edit_revision:'Draft edit revision',source_system:'Import source',import_reference:'Import reference',legacy_reference:'Existing register reference'};
-function auditChanges(a){
-  const before=parsed(a.old_value),after=parsed(a.new_value);
-  const keys=[...new Set([...Object.keys(before),...Object.keys(after)])].filter(k=>JSON.stringify(before[k])!==JSON.stringify(after[k]));
-  const value=v=>v===null||v===undefined?'Not recorded':typeof v==='object'?JSON.stringify(v,null,2):String(v);
-  return keys.length?`<details class="obligation-field-audit"><summary>View ${keys.length} recorded field${keys.length===1?'':'s'}</summary><dl>${keys.map(k=>`<div><dt>${esc(auditLabels[k]||title(k))}</dt><dd><span>Before</span><pre>${esc(value(before[k]))}</pre><span>After</span><pre>${esc(value(after[k]))}</pre></dd></div>`).join('')}</dl></details>`:'No field values recorded.';
-}
+const obligationActivityFields: ActivityFields = {
+  regulatory_owner_unit_id: activityReference('Lead regulatory department','organisational_unit'),
+  business_owner_unit_id: activityReference('Accountable business department','organisational_unit'),
+  compliance_reviewer_user_id: activityReference('Compliance reviewer','user'),
+  title:['Title'], statement:['Requirement'], internal_interpretation:['How will your bank carry this out?'],
+  breach_consequence:['What happens if this is missed?'], evidence_standard:['Evidence required'],
+  primary_domain_id: activityReference('Regulatory domain','regulatory_domain'),
+  category_id: activityReference('Category','obligation_category'),
+  frequency_id: activityReference('When must the task be carried out?','frequency'),
+  criticality: activityStatus('Obligation criticality'), approval_status: activityStatus('Approval status'),
+  record_status: activityStatus('Obligation status'), workflow_stage: activityStatus('Decision stage'),
+  next_stage: activityStatus('Next stage'), effective_from: activityDate('Effective from'),
+  effective_to: activityDate('Effective until (exclusive)'), next_review_date: activityDate('Next obligation review'),
+  task_due_date: activityDate('Due date'), task_trigger:['What triggers the task?'],
+  testing_required_flag: activityFlag('Testing required'), certification_required_flag: activityFlag('Certification required'),
+  reporting_required_flag: activityFlag('Reporting required'), retention_required_flag: activityFlag('Record retention required'),
+  source_system:['Import source'], import_reference:['Import reference'], legacy_reference:['Existing register reference'],
+};
 function history(d){
-  const events=[...d.audit].sort((a,b)=>(timestamp(b.event_at)?.getTime()||0)-(timestamp(a.event_at)?.getTime()||0));
-  const items=events.map(a=>{
-    const task=d.tasks.find(t=>t.id===parsed(a.new_value).task_id),version=revisionOf(d,a.entity_id);
-
-    return `<article class="obligation-activity"><div class="obligation-activity-title"><strong>${esc(eventLabel(a.action))}</strong>${version?`<span class="obligation-revision">Revision ${esc(version)}</span>`:''}</div><p>${auditActor(a)}${task?.owner_role?' · '+esc(ownerRoles[task.owner_role]||title(task.owner_role)):''} · <time datetime="${esc(timestamp(a.event_at)?.toISOString()||'')}">${esc(when(a.event_at))}</time></p>${a.reason?`<blockquote>${esc(a.reason)}</blockquote>`:''}</article>`;
+  const clauses = [d.clause, ...(d.citations || []).map(c => c.clause)].filter(Boolean);
+  const clauseName = value => clauses.find(c => c.id === value)?.code || 'Clause unavailable';
+  const timeline=recordActivity(d.audit, {
+    pageKey:'obligation-decisions',
+    fields:{...obligationActivityFields, primary_clause_id:['Primary clause', clauseName]},
+    label:event => eventLabel(event.action),
+    context:(event, after) => {
+      const revision=revisionOf(d,event.entity_id);
+      const role=d.tasks.find(task=>task.id===after.task_id)?.owner_role;
+      return [revision ? 'Revision '+revision : '', role ? ownerRoles[role]||title(role) : ''].filter(Boolean).join(' · ');
+    },
+    requestKey:(event, after) => event.action?.startsWith('OWNERSHIP_') && typeof after.change_id==='string' ? after.change_id : undefined,
   });
-  const timeline=items.length?pagedCollection(items,{pageKey:'obligation-decisions',label:'events',className:'obligation-activity-list'}):compactEmpty('No decisions or changes recorded yet.');
   const taskRows=d.tasks.map(t=>[esc('Revision '+(revisionOf(d,t.entity_id)||'not recorded')),esc(stageLabel(t.stage))+(t.owner_role?'<small>'+esc(ownerRoles[t.owner_role])+'</small>':''),esc(ref('user',t.assignee_user_id)),esc(when(t.due_at)),t.decision?esc(decisionLabel(t.decision)):t.workflow_status==='OPEN'&&t.stage===t.current_stage?statusTag('Awaiting response','amber'):'Closed without a decision',esc(t.comments)||'No comment recorded']);
   return panel('Decisions & changes',timeline,{sub:'Most recent first. Includes retained decisions and changes across visible revisions.'})+
     fold('Review assignments · '+d.tasks.length,taskRows.length?table(['Revision','Stage / role','Named person','Due','Decision','Comments'],taskRows,{pageKey:'obligation-review-assignments'}):compactEmpty('No review assignments yet.'))+
     fold('Status changes · '+d.history.length,d.history.length?pagedCollection(d.history.map(h=>`<article class="obligation-activity"><div class="obligation-transition">${h.previous_status?statusTag(stageLabel(h.previous_status)):'Record created'}${icon('arrow')}${statusTag(stageLabel(h.new_status))}</div><p>${esc(ref('user',h.changed_by))} · ${esc(when(h.changed_at))} · Revision ${esc(revisionOf(d,h.entity_id)||'not recorded')}</p>${h.reason?'<blockquote>'+esc(h.reason)+'</blockquote>':''}</article>`),{pageKey:'obligation-status-changes',label:'changes',className:'obligation-activity-list'}):compactEmpty('No status changes recorded.'))+
-    fold('Revisions · '+d.versions.length,table(['Revision','Status','Effective from','Author'],d.versions.map(v=>[link('obligations/'+v.id,'Revision '+v.version_number)+(v.id===d.obligation.id?'<small>Viewing this revision</small>':''),statusTag(statusLabel(v,v.approval_status,localDate()).label,statusLabel(v,v.approval_status,localDate()).tone),date(v.effective_from),esc(ref('user',v.created_by))]),{pageKey:'obligation-revisions'}))+
-    fold('Detailed audit',table(['When','Action','Changed by','Recorded values'],events.map(a=>[esc(when(a.event_at)),esc(eventLabel(a.action)),auditActor(a),auditChanges(a)]),{pageKey:'obligation-audit',empty:'No field audit entries recorded.'})+
-      table(['When','Status before','Status after','Changed by','Reason'],d.history.map(h=>[esc(when(h.changed_at)),h.previous_status?statusTag(stageLabel(h.previous_status)):'Record created',statusTag(stageLabel(h.new_status)),esc(ref('user',h.changed_by)),esc(h.reason)]),{pageKey:'obligation-status-history',caption:'Retained status changes'}));
+    fold('Revisions · '+d.versions.length,table(['Revision','Status','Effective from','Author'],d.versions.map(v=>[link('obligations/'+v.id,'Revision '+v.version_number)+(v.id===d.obligation.id?'<small>Viewing this revision</small>':''),statusTag(statusLabel(v,v.approval_status,localDate()).label,statusLabel(v,v.approval_status,localDate()).tone),date(v.effective_from),esc(ref('user',v.created_by))]),{pageKey:'obligation-revisions'}));
 }
 export function renderObligationDetail(d,p,query,returnPath='obligations'){
   const o=d.obligation,today=localDate(),status=statusLabel(o,p.stage,today),guidance=nextStep(d,p,today),tab=detailTab(query.get('tab'));
-  const recordActions=obligationExportButton(o.id)+(state.identity?.menu.some(i=>i.id==='control-mappings')?link('control-mappings?obligation='+o.id,'Checks and coverage','btn quiet','shield'):'')+(p.canRevise?button('obl-revise','Create revision','','primary','plus'):'')+(p.canWithdraw?workflowButton('obl-decision','Withdraw to draft','WITHDRAW','data-decision="WITHDRAW"'):'')+(p.canEdit?button('obl-cancel','Cancel Draft','','danger','x'):'');
+  const recordActions=obligationExportButton(o.id)+(state.identity?.menu.some(i=>i.id==='control-mappings')?link('control-mappings?obligation='+o.id,'Checks and coverage','btn quiet','shield'):'')+(p.canRevise?button('obl-revise','Create revision','','primary','plus'):'')+(p.canWithdraw?workflowButton('obl-decision','Withdraw to draft','WITHDRAW','data-decision="WITHDRAW"'):'')+(p.canCancel?button('obl-cancel','Cancel Draft','','danger','x'):'');
   const contents=tab==='overview'?renderObligationOverview(d)+customDetails(d.obligation.custom_answers):tab==='owners'?owners(d,p):tab==='applicability'?applicability(d,p):tab==='sources'?sources(d,p):history(d);
   const checks=readiness(d,p),foldChecks=o.approval_status!=='APPROVED'&&checks;
   const checklist=foldChecks?`<details class="obligation-setup-checks"><summary>Setup and activation checks · ${activationChecklistItems(d,p,today).length} outstanding</summary>${checks}</details>`:checks;

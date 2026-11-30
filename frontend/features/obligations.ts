@@ -32,8 +32,8 @@ import { openSupportingClauseExplorer } from './supporting-clause-explorer.ts';
 import { clearUnavailableChoiceError, refreshSelectOptions } from '../ui/refresh-options.ts';
 
 const criticalities=['CRITICAL','HIGH','MEDIUM','LOW'];
-const roles=['REGULATORY','BUSINESS','CONTROL','EVIDENCE','DATA'];
 const roleCodes={REGULATORY:'AUTHOR',BUSINESS:'BUSINESS_OWNER',CONTROL:'CONTROL_OWNER',EVIDENCE:'EVIDENCE_OWNER',DATA:'BUSINESS_OWNER'};
+const roles=Object.keys(roleCodes);
 const issueNames={SOURCE_PERIOD_MISMATCH:'Source edition does not cover the obligation start',PENDING_BUSINESS_VALIDATION:'Owner confirmation pending',MISSING_REGULATORY_OWNER:'No primary regulatory owner',MISSING_BUSINESS_OWNER:'No primary business owner',MISSING_CONTROL_OWNER:'No check owner',MISSING_COMPLIANCE_REVIEWER_OWNER:'No Compliance reviewer',INVALID_OWNER_ACCESS:'Owner access requires review',MISSING_APPLICABILITY:'Applicability not assessed',CONTENT_VALIDATION_PENDING:'Content validation pending',MISSING_EVIDENCE_STANDARD:'No evidence requirement',UNAPPROVED_SOURCE:'Source approval required',SOURCE_REASSESSMENT_REQUIRED:'Source changed — reassessment required',PROCESS_REASSESSMENT_REQUIRED:'Process changed — reassessment required',PRODUCT_REASSESSMENT_REQUIRED:'Product changed — reassessment required',MISSING_OR_UNAVAILABLE_CLAUSE:'Source clause unavailable',PARTIAL_APPLICABILITY:'Partially applicable',UNAPPROVED_NON_APPLICABILITY:'Non-applicability awaiting approval',REVIEW_OVERDUE:'Review overdue',HIGH_CRITICAL:'High / critical'};
 const coverageFinding='ACTIVE_WITHOUT_MAPPED_CONTROLS';
 const coverageLabel='Active obligations without linked checks';
@@ -166,10 +166,10 @@ function rowControls(kind,value:any={}){
   if(kind==='owners'){
     const business=(value.owner_role||'BUSINESS')==='BUSINESS';
     fields=(value.setup_fixed_role?input(key('owner_role'),value.owner_role,'hidden','data-obl-field="owner_role"'):ctl('owner_role',select(key('owner_role'),roles.map(id=>({id,name:ownerRoles[id]})),value.owner_role||'BUSINESS','name','required'),'Owner role'))+
-      ctl('org_unit_id',referenceSelect(key('org_unit_id'),'organisational_unit',value.org_unit_id,'required'),'Owner department')+
-      ctl('user_id',select(key('user_id'),value.people||active('user'),value.user_id,'full_name','required'),'Named owner')+
-      `<div data-additional-primary-setting ${value.setup_fixed_role||business&&!value.primary_owner_flag?'hidden':''}>${ctl('primary_owner_flag',`<input type="checkbox" name="${key('primary_owner_flag')}" ${value.primary_owner_flag?'checked':''}>`,'Primary owner for this role')}</div>`+
-      `<p class="field-hint full" data-additional-business-note ${business?'':'hidden'}>This is an additional Business owner. Select the primary Business owner in the dedicated section above.</p>`;
+        ctl('org_unit_id',referenceSelect(key('org_unit_id'),'organisational_unit',value.org_unit_id,'required'),'Owner department')+
+        ctl('user_id',select(key('user_id'),value.people||active('user'),value.user_id,'full_name','required'),'Named owner')+
+        `<div data-additional-primary-setting ${value.setup_fixed_role||business&&!value.primary_owner_flag?'hidden':''}>${ctl('primary_owner_flag',`<input type="checkbox" name="${key('primary_owner_flag')}" ${value.primary_owner_flag?'checked':''}>`,'Primary owner for this role')}</div>`+
+        `<p class="field-hint full" data-additional-business-note ${business?'':'hidden'}>This is an additional Business owner. Select the primary Business owner in the dedicated section above.</p>`;
   }
   if(kind==='applicability'){
     fields=ctl('legal_entity_id',referenceSelect(key('legal_entity_id'),'legal_entity',value.legal_entity_id,'required'),'Which bank / legal entity?')+
@@ -226,8 +226,9 @@ async function openOwnerAssignment(){
   const guidance=policy.canEdit?'Save the owner changes to this Draft. Owner acceptance and final approval follow the existing review process.':'Submit a separate ownership change for Compliance review, owner acceptance and independent final approval. The obligation revision stays unchanged. Current owners remain assigned until final approval. Changes take effect on approval, or from the obligation’s future start date.';
   modal('Assign / reassign owner',input('obligation_id',id,'hidden')+input('expected_revision',d.obligation.edit_revision,'hidden')+note(guidance)+
     `<div class="obligation-business-accountability"><div class="form-grid">${field('Accountable business department',referenceSelect('business_owner_unit_id','organisational_unit',value.business_owner_unit_id,'required',undefined,{excludeSubDepartments:true,retainSelectedType:true}),'The primary Business owner below is assigned to this department.','full')}</div>${primaryBusinessOwnerFields(value.business_owner_unit_id,accountability.primary,primaryPeople,!policy.canEdit)}</div>`+
+    `<div class="form-grid">${field('Lead regulatory department',referenceSelect('regulatory_owner_unit_id','organisational_unit',value.regulatory_owner_unit_id,'required',undefined,{unitTypes:['DEPARTMENT'],authorScope:true,retainSelectedType:true}),policy.canEdit?'Choose the department responsible for the regulatory requirement.':'A change takes effect after independent review, owner acceptance and final approval.','full')}</div>`+
     `<section class="obligation-editor-group"><div class="obligation-group-heading"><h3>Additional owner assignments (<span data-additional-owner-count>${accountability.additional.length}</span>)</h3>${button('obl-add-row','Add additional owner','data-kind="owners"','small')}</div><p class="obligation-additional-hint">Expand a person to change their role, department or assignment. Keep the primary Regulatory owner and at least one Check owner here.</p><div data-obl-list="owners">${additional}</div><p class="obligation-empty muted">No additional owner assignments added.</p></section>`+
-    `<section class="obligation-editor-group"><h3>Compliance reviewer</h3><p class="obligation-additional-hint">Reviews this ${policy.canEdit?'obligation':'ownership change'} for ${esc(ref('organisational_unit',value.regulatory_owner_unit_id))} before named owner responses.</p>${field('Named Compliance reviewer',select('compliance_reviewer_user_id',reviewers,value.compliance_reviewer_user_id,'full_name','required'))}</section>`+
+    `<section class="obligation-editor-group"><h3>Compliance reviewer</h3><p class="obligation-additional-hint">Choose a reviewer scoped to the selected lead department.</p>${field('Named Compliance reviewer',select('compliance_reviewer_user_id',reviewers,value.compliance_reviewer_user_id,'full_name','required'))}</section>`+
     (policy.canEdit?'':field('Independent final Approver',select('approver_id',[],'','full_name','required'),'Must be independent of the request author, Compliance reviewer and current/proposed owners.'))+
     field('Reason for assignment / reassignment',area('reason','','required minlength="10" maxlength="2000"'),'Explain the change for the retained history.'),
     'obl-owner-form',policy.canEdit?'Save owner changes':'Submit ownership change',d.obligation.title);
@@ -248,9 +249,10 @@ function sourceContext(clause,unit){
   if(!clause)return '<p class="muted" data-obl-regulatory-label>Select an approved document and clause.</p>';
   const path='clauses?'+new URLSearchParams({instrument:clause.instrument_id,edition:clause.instrument_version_id,clause:clause.id});
   return `<div class="obligation-rule-summary"><strong>${esc(clause.instrument_title)}</strong><p>${esc(clause.heading||clause.name)}</p><small>Approved edition ${esc(clause.version_number)} · ${esc(clause.source_clause_reference||'')}</small></div>
+    <p class="field-hint">Lead regulatory department · <strong data-obl-regulatory-label>${esc(unit?ref('organisational_unit',unit):'Select a regulatory domain')}</strong></p>
     ${clause.interpretation_status!=='APPROVED'?note('<strong>Bank interpretation pending</strong><p>You can save a Draft. The bank interpretation on this clause must be approved before sending the obligation for review.</p>','warn'):''}
     <details class="obligation-extra-details"><summary>Read the original clause</summary><div>${clause.clause_text?'<div class="source-wording">'+esc(clause.clause_text)+'</div>':''}${link(path,'Open approved clause','btn small')}</div></details>
-    <details class="obligation-extra-details"><summary>Document reference and regulatory responsibility</summary><div>${detailFields([['Source edition','Version '+esc(clause.version_number)+' · '+badge(clause.version_current_flag?'CURRENT_APPROVED':'APPROVED')],['Lead regulatory department',`<span data-obl-regulatory-label>${esc(ref('organisational_unit',unit))}</span>`],['Permanent clause reference',esc(clause.code)]])}</div></details>`;
+    <details class="obligation-extra-details"><summary>Document reference</summary><div>${detailFields([['Source edition','Version '+esc(clause.version_number)+' · '+badge(clause.version_current_flag?'CURRENT_APPROVED':'APPROVED')],['Permanent clause reference',esc(clause.code)]])}</div></details>`;
 }
 
 async function editor(identifier,query){
@@ -263,14 +265,18 @@ async function editor(identifier,query){
   state.view.obligationClauses=clauses;
   let value:any={effective_from:localDate(),next_review_date:bankDateAfter(365),criticality:'MEDIUM',owners:[],applicability:[],processes:[],supporting_clause_ids:[]};
   const editing=Boolean(identifier&&identifier!=='new');
+  let originalUnit='';
   if(editing){
     const d=await api('/obligations/'+identifier);if(!isCurrent())return '';state.view.obligation=d;value=d.input;
-    if(d.obligation.approval_status!=='DRAFT'||d.obligation.created_by!==state.identity.user.id)throw new Error('Only the Draft maker can edit this obligation.');
+    if(d.obligation.approval_status!=='DRAFT'||!covered(d.obligation.regulatory_owner_unit_id,['AUTHOR']))throw new Error('Author access to the owning department is required to edit this Draft.');
+    originalUnit=value.regulatory_owner_unit_id;
   }else value.primary_clause_id=query.get('clause')||'';
   const chosen=clauses.find(c=>c.id===value.primary_clause_id);
   let source:any=null,reviewers=[];
   if(chosen){
-    source=await api('/instruments/'+chosen.instrument_id);value.regulatory_owner_unit_id=source.instrument.regulatory_owner_unit_id;value.primary_domain_id=value.primary_domain_id||source.instrument.primary_domain_id;
+    source=await api('/instruments/'+chosen.instrument_id);
+    value.primary_domain_id=value.primary_domain_id||source.instrument.primary_domain_id;
+    value.regulatory_owner_unit_id=originalUnit||(await defaultLead(value.primary_domain_id)).unit_id;
     reviewers=await people('REVIEWER',value.regulatory_owner_unit_id);
   }
   const instruments=[...new Map(clauses.map(c=>[c.instrument_id,{id:c.instrument_id,name:c.instrument_title}])).values()];
@@ -281,7 +287,6 @@ async function editor(identifier,query){
   }
   const primaryPeople=value.business_owner_unit_id?await people('BUSINESS_OWNER',value.business_owner_unit_id):[];
   if(!isCurrent())return '';
-  state.view.obligationEditorUnit=value.regulatory_owner_unit_id;
   const sourceMarkup=clauses.length?sourceContext(chosen,value.regulatory_owner_unit_id):note(
     `<strong>No eligible source clauses</strong><p>No approved edition with approved clauses is available in your scope.</p>
       <p>Open the record’s workflow in the Regulatory Library to check its source approval status.</p>
@@ -292,7 +297,7 @@ async function editor(identifier,query){
   return heading(editing?'Edit Draft obligation':'Create a new obligation','One question at a time. Prepare the requirement, then send it for independent review.')+
     '<ol class="obligation-lifecycle-strip" aria-label="Obligation lifecycle"><li aria-current="step">1. Prepare</li><li>2. Compliance review</li><li>3. Owner acceptance</li><li>4. Final approval</li></ol>'+
     `<div class="wizard obligation-wizard"><aside class="wizard-steps"><div class="eyebrow">OBLIGATION SETUP</div><nav aria-label="Obligation setup steps"><ol>${setupSteps.map((name,i)=>`<li><button type="button" class="wizard-step ${i===0?'active':''}" data-step-label="${i}" data-action="obl-wizard-go" data-step-target="${i}" ${i===0?'aria-current="step"':''}><span>${i+1}</span>${esc(name.label)}</button></li>`).join('')}</ol></nav><p class="obligation-progress-note">Your entries stay while you move between questions. Save draft after completing the required details; leaving without saving discards changes.</p></aside>
-      <div class="wizard-body"><form id="obligation-editor" data-id="${editing?esc(identifier):''}" data-revision="${value.expected_revision||1}" data-setup-new="${editing?'0':'1'}" data-wizard="0" data-initial-step="${editing?(Object.hasOwn(sectionSteps,query.get('section'))?sectionSteps[query.get('section')]:0):0}" novalidate>
+      <div class="wizard-body"><form id="obligation-editor" data-id="${editing?esc(identifier):''}" data-original-unit="${esc(originalUnit)}" data-revision="${value.expected_revision||1}" data-setup-new="${editing?'0':'1'}" data-wizard="0" data-initial-step="${editing?(Object.hasOwn(sectionSteps,query.get('section'))?sectionSteps[query.get('section')]:0):0}" novalidate>
       <p class="inline-error" data-dialog-feedback="error" role="alert"></p>
       ${fields.map((content,i)=>`<fieldset class="form-section wizard-step-panel" data-step="${i}" ${i?'hidden':''}><div class="obligation-step-tools"><div class="eyebrow">PREPARE · QUESTION ${i+1} OF ${setupSteps.length}</div>${i?button('obl-refresh-options','Refresh options','','small'):''}</div><h2 tabindex="-1">${esc(setupSteps[i].title)}</h2><p class="obligation-step-hint">${esc(setupSteps[i].hint)}</p>${content}</fieldset>`).join('')}
       <div class="wizard-footer"><div class="obligation-footer-back">${link(cancel,'Cancel','btn')}<button type="button" class="btn" data-action="obl-wizard-back" data-wizard-back hidden>${icon('back')}Back</button></div><div class="obligation-footer-forward"><button class="btn" type="submit" data-save-intent="draft">${icon('file')}Save draft</button><button type="button" class="btn primary" data-action="obl-wizard-next" data-wizard-next>Continue ${icon('arrow')}</button><button type="submit" class="btn primary" data-save-intent="review" data-wizard-finish hidden>Send for review ${icon('arrow')}</button></div></div>
@@ -304,6 +309,9 @@ function prepareValidation(form:HTMLFormElement){
   refreshDepartmentFields(form);validateBusinessAccountability(form);
   const start=form.elements['effective_from'].value,end=form.elements['effective_to'] as HTMLInputElement;
   end.setCustomValidity(end.value&&end.value<=start?'The end date must be after the effective start.':'');
+  const due=form.elements['task_due_date'] as HTMLInputElement;
+  due.min=start;
+  due.setCustomValidity(!due.disabled&&due.value&&due.value<start?'Due date must be on or after Effective from.':'');
   const next=form.elements['next_review_date'] as HTMLInputElement;
   next.setCustomValidity(next.value&&next.value<start?'Review must be on or after the effective start.':'');
   form.querySelectorAll<HTMLElement>('[data-obl-row=applicability]').forEach(row=>{
@@ -350,8 +358,10 @@ function applySetupApprovers(form:HTMLFormElement,reviewers,approvers){
   const control=form.elements.namedItem('wizard_final_approver') as HTMLSelectElement;
   const reviewerControl=form.elements.namedItem('compliance_reviewer_user_id') as HTMLSelectElement;
   const reviewer=reviewerControl.value,actor=state.identity?.user.id;
-  const assignments=readRows(form,'owners'),excluded=new Set([actor,reviewer,...assignments.map(owner=>owner.user_id)]);
-  const reviewerExcluded=new Set([actor,...assignments.filter(owner=>!(owner.owner_role==='REGULATORY'&&owner.user_id===actor)).map(owner=>owner.user_id)]);
+  const d=state.view.obligation;
+  const preparers=new Set([actor,...(d?.obligation?.id===form.dataset.id?d.preparer_ids||[]:[])]);
+  const assignments=readRows(form,'owners'),excluded=new Set([...preparers,reviewer,...assignments.map(owner=>owner.user_id)]);
+  const reviewerExcluded=new Set([...preparers,...assignments.map(owner=>owner.user_id)]);
   const choices=approvers.filter(person=>!excluded.has(person.id));
   const eligibleReviewers=reviewers.filter(person=>!reviewerExcluded.has(person.id));
   refreshSelectOptions(reviewerControl,eligibleReviewers,'full_name');
@@ -391,13 +401,54 @@ function setupMounted(){
   if(Number(form.dataset.wizard)===setupSteps.length-1){form.querySelector('[data-obl-review]').innerHTML=renderSetupReview(readInput(form),state.view.obligationClauses);void refreshSetupApprovers(form);}
 }
 async function openObligationSubmission(d=current()){
-  const o=d.obligation,excluded=new Set([o.created_by,o.compliance_reviewer_user_id,...d.owners.map(r=>r.user_id)]);
+  const o=d.obligation,excluded=new Set([o.created_by,state.identity.user.id,o.compliance_reviewer_user_id,...(d.preparer_ids||[]),...d.owners.map(r=>r.user_id)]);
   const choices=(await people('APPROVER',o.regulatory_owner_unit_id)).filter(r=>!excluded.has(r.id));
   current(o.id);
   modal('Submit obligation',recordContext()+input('edit_revision',o.edit_revision,'hidden')+field('Independent final approver',select('approver_id',choices,'','full_name','required'))+field('Submission basis',area('comments','','required minlength="5"')),'obl-submit-form','Submit for Compliance review');
 }
 
 async function people(role,unit){return unit?api('/obligations/assignees?'+new URLSearchParams({role,unit_id:unit})):[];}
+function defaultLead(domain){return api('/obligations/default-lead?'+new URLSearchParams({domain_id:domain}));}
+
+async function refreshLeadOptions(form:HTMLFormElement,trigger:HTMLSelectElement,unitId:Promise<string>,revision:string){
+  const isCurrent=()=>form.isConnected&&form.dataset.sourceRevision===revision;
+  const reviewer=form.elements.namedItem('compliance_reviewer_user_id') as HTMLSelectElement;
+  const before=reviewer.value;
+  reviewer.disabled=true;
+  trigger.setCustomValidity('Wait for the lead department options to finish loading.');
+  try{
+    const unit=await unitId;
+    const [reviewers,authors,approvers]=await Promise.all([
+      people('REVIEWER',unit),people('AUTHOR',unit),
+      form.dataset.requiresReview==='1'?people('APPROVER',unit):Promise.resolve([]),
+    ]);
+    if(!isCurrent())return;
+    const user=state.identity?.user.id;
+    reviewer.innerHTML=options(reviewers.filter(person=>person.id!==user),before,'full_name');
+    if(form.id==='obl-owner-form'){
+      form.dataset.approverChoices=JSON.stringify(approvers);
+      for(const row of form.querySelectorAll<HTMLElement>('[data-obl-row="owners"]')){
+        const control=key=>row.querySelector<HTMLInputElement|HTMLSelectElement>('[data-obl-field='+key+']');
+        if(control('owner_role').value!=='REGULATORY'||!(control('primary_owner_flag') as HTMLInputElement).checked)continue;
+        control('org_unit_id').value=unit;
+        const owner=control('user_id');
+        owner.innerHTML=options(authors,owner.value,'full_name');
+        if(!owner.value)row.closest('details').open=true;
+      }
+    }else{
+      form.elements['regulatory_owner_unit_id'].value=unit;
+      const label=form.querySelector('[data-obl-regulatory-label]');
+      if(label)label.textContent=ref('organisational_unit',unit);
+      if(form.dataset.setupNew==='1')refreshSetupRegulatoryOwner(form,unit,authors);
+    }
+    trigger.setCustomValidity(covered(unit,['AUTHOR'])?'':'Author access to the lead regulatory department is required.');
+  }catch(error){
+    if(isCurrent())trigger.setCustomValidity('Lead department options could not load. Select the field again to retry.');
+    throw error;
+  }finally{
+    if(isCurrent())reviewer.disabled=false;
+  }
+}
 
 async function refreshSetupOptions(form: HTMLFormElement) {
   if (form.dataset.refreshingOptions) return;
@@ -490,7 +541,7 @@ export function installObligationEditorEvents(){
     if(target instanceof HTMLSelectElement)clearUnavailableChoiceError(target);
     try{
       if(target.name==='frequency_id')syncTaskTiming(form);
-      if(target.closest('[data-obl-row=owners]')||['business_owner_unit_id','primary_clause_id','wizard_instrument_id','compliance_reviewer_user_id'].includes(target.name))invalidateSetupReview(form);
+      if(target.closest('[data-obl-row=owners]')||['business_owner_unit_id','primary_domain_id','primary_clause_id','wizard_instrument_id','compliance_reviewer_user_id'].includes(target.name))invalidateSetupReview(form);
       if(target.name==='wizard_instrument_id'){
         form.dataset.sourceRevision=String(Number(form.dataset.sourceRevision||0)+1);
         const primary=form.elements['primary_clause_id'] as HTMLSelectElement;
@@ -512,13 +563,19 @@ export function installObligationEditorEvents(){
         primary.setCustomValidity('Wait for the approved source details to finish loading.');reviewer.disabled=true;
         try{
           const data=await api('/instruments/'+clause.instrument_id);if(!form.isConnected||form.dataset.sourceRevision!==revision)return;
-          const unit=data.instrument.regulatory_owner_unit_id;form.elements['regulatory_owner_unit_id'].value=unit;
-          form.querySelector('[data-obl-source-context]').innerHTML=sourceContext(clause,unit);
-          form.elements['primary_domain_id'].value=data.instrument.primary_domain_id;
-          const [recipients,authors]=await Promise.all([people('REVIEWER',unit),form.dataset.setupNew==='1'?people('AUTHOR',unit):Promise.resolve([])]);if(!form.isConnected||form.dataset.sourceRevision!==revision)return;
-          reviewer.innerHTML=options(recipients,'','full_name');refreshSetupRegulatoryOwner(form,unit,authors);primary.setCustomValidity('');
+          const domain=data.instrument.primary_domain_id;
+          form.querySelector('[data-obl-source-context]').innerHTML=sourceContext(clause,form.dataset.originalUnit);
+          form.elements['primary_domain_id'].value=domain;
+          await refreshLeadOptions(form,primary,form.dataset.originalUnit?Promise.resolve(form.dataset.originalUnit):defaultLead(domain).then(lead=>lead.unit_id),revision);
         }catch(error){if(form.isConnected&&form.dataset.sourceRevision===revision)primary.setCustomValidity('Source details could not load. Select the clause again to retry.');throw error;}
         finally{if(form.isConnected&&form.dataset.sourceRevision===revision)reviewer.disabled=false;}
+      }
+      if((target.name==='primary_domain_id'&&form.dataset.setupNew==='1'&&target.value&&form.elements['primary_clause_id'].value)||
+         (target.name==='regulatory_owner_unit_id'&&form.id==='obl-owner-form'&&target.value)){
+        const revision=String(Number(form.dataset.sourceRevision||0)+1);
+        form.dataset.sourceRevision=revision;
+        const unit=target.name==='primary_domain_id'?defaultLead(target.value).then(lead=>lead.unit_id):Promise.resolve(target.value);
+        await refreshLeadOptions(form,target as unknown as HTMLSelectElement,unit,revision);
       }
       if(target.name==='business_owner_unit_id')await refreshPrimaryBusinessOwner(form,unit=>people('BUSINESS_OWNER',unit));
       if(target.closest('[data-primary-business-owner]')&&target.dataset.oblField==='user_id')primaryBusinessSelectionChanged(form);
@@ -601,14 +658,15 @@ export function obligationHandlers(context){
       let delegate='';
       if(decision==='DELEGATE'){
         const o=current().obligation,t=current().tasks.find(r=>r.id===task),role=t?.stage==='COMPLIANCE_REVIEW'?'REVIEWER':'APPROVER';
-        const excluded=new Set([o.created_by,...current().owners.map(r=>r.user_id),...current().tasks.map(r=>r.assignee_user_id)]);
-        delegate=field('Eligible delegate',select('delegate_user_id',(await people(role,o.regulatory_owner_unit_id)).filter(r=>!excluded.has(r.id)),'','full_name','required'));
+        if(!t?.can_reassign)throw new Error('The decision assignment changed. Refresh the record.');
+        const excluded=new Set(t.excluded_replacements||[]);
+        delegate=field('Assign to',select('delegate_user_id',(await people(role,o.regulatory_owner_unit_id)).filter(r=>!excluded.has(r.id)),'','full_name','required'));
       }
       current(contextId);
       if (!trigger.isConnected) return;
       const assignment=current().tasks.find(r=>r.id===task),owner=current().owners.find(r=>r.id===assignment?.owner_id);
       const confirmation=decision==='ACCEPT'?note('You are accepting this '+esc(ownerRoles[assignment?.owner_role]||'owner')+' assignment'+(owner?' for '+esc(ref('organisational_unit',owner.org_unit_id)):'')+' and confirming the proposed applicability assessments for this obligation. This does not grant final approval.')+button('obl-review-applicability','Review where it applies','','small'):'';
-      const label=({ACCEPT:'Accept ownership and applicability',OBJECT:'Request changes',REVIEW:'Complete Compliance review',APPROVE:'Approve obligation',WITHDRAW:'Withdraw to Draft',RETURN:'Return to author',REJECT:'Reject proposal',DELEGATE:'Delegate review'})[decision]||title(decision);
+      const label=({ACCEPT:'Accept ownership and applicability',OBJECT:'Request changes',REVIEW:'Complete Compliance review',APPROVE:'Approve obligation',WITHDRAW:'Withdraw to Draft',RETURN:'Return to author',REJECT:'Reject proposal',DELEGATE:'Reassign decision'})[decision]||title(decision);
       modal(label,recordContext()+confirmation+input('decision',decision,'hidden')+input('task_id',task||'','hidden')+delegate+field('Decision basis',area('comments','','required minlength="5" maxlength="10000"')),'obl-decision-form',workflowSubmit(label,decision),'',trigger);
     },
     'obl-revise':({section})=>modal('Create governed revision',recordContext()+input('edit_section',Object.hasOwn(sectionSteps,section)?section:'','hidden')+'<p>Use a revision when the approved requirement, applicability, timing or evidence instructions need to change.</p>'+field('Reason for revision',area('reason','','required minlength="10" maxlength="2000"')),'obl-revision-form','Create Draft revision'),
@@ -619,6 +677,7 @@ export function obligationHandlers(context){
       const id=form.elements.obligation_id.value;current(id);validateBusinessAccountability(form);if(!form.reportValidity())return;
       const value={
         expected_revision:Number(form.elements.expected_revision.value),business_owner_unit_id:form.elements.business_owner_unit_id.value,
+        regulatory_owner_unit_id:form.elements['regulatory_owner_unit_id'].value,
         compliance_reviewer_user_id:form.elements.compliance_reviewer_user_id.value,owners:readRows(form,'owners'),reason:form.elements.reason.value,
         ...(form.elements.approver_id?{approver_id:form.elements.approver_id.value}:{}),
       };
@@ -664,8 +723,13 @@ export function obligationHandlers(context){
         if(requirements.length){showWizardStep(form,requirements[0][1] as number,true);throw new Error(requirements[0][0] as string);}
       }
       const actor=state.identity.user.id,route=state.routeNumber,id=form.dataset.id,chosenApprover=approver.value,comments=form.elements.wizard_submission_comments.value;
+      if(!id)delete payload.regulatory_owner_unit_id;
       const result=await api('/obligations'+(id?'/'+id:''),id?'PUT':'POST',payload);
       if(!form.isConnected||state.identity?.user.id!==actor||state.routeNumber!==route)return;
+      if(!id&&result.regulatory_owner_unit_id){
+        form.dataset.originalUnit=result.regulatory_owner_unit_id;
+        form.elements['regulatory_owner_unit_id'].value=result.regulatory_owner_unit_id;
+      }
       form.dataset.id=result.id;form.dataset.revision=String(result.edit_revision||1);form.dataset.setupNew='0';
       if(sending){
         try{await api('/obligations/'+result.id+'/submit','POST',{approver_id:chosenApprover,comments,expected_revision:Number(form.dataset.revision)});}

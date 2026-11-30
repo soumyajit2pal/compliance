@@ -1,5 +1,5 @@
 """Effective role scopes, independent of home department and technical Admin."""
-from dataclasses import dataclass,field
+from dataclasses import dataclass,field,replace
 import sqlalchemy as sa
 from fastapi import HTTPException
 from .bank_time import today as bank_today
@@ -8,6 +8,16 @@ from . import models as m
 REGULATORY_ROLES = {'AUTHOR','REVIEWER','APPROVER','CCO'}
 READ_ROLES = REGULATORY_ROLES | {'BUSINESS_OWNER','CONTROL_OWNER','EVIDENCE_OWNER','ZONE_VIEWER'}
 DISCUSS_ROLES = READ_ROLES - {'ZONE_VIEWER'}
+WORKFLOW_ADMIN_ROLES = {'WORKFLOW_ADMIN'}
+
+
+def workflow_admin_covers(actor, *units):
+    if actor.delegation:
+        return False
+    grants = [grant for grant in actor.grants if grant['role_code'] in WORKFLOW_ADMIN_ROLES
+              and grant['scope_org_unit_id'] and not grant['global_scope_flag']]
+    scoped = replace(actor, grants=grants)
+    return any(scoped.covers(unit, WORKFLOW_ADMIN_ROLES) for unit in units if unit)
 
 @dataclass
 class Actor:
@@ -71,8 +81,11 @@ def actor_for(db, user_id, delegation_context=None):
     for proposal in db.execute(sa.select(m.obligation_owner_change,m.compliance_obligation.c.regulatory_owner_unit_id)
         .join(m.compliance_obligation,m.compliance_obligation.c.id==m.obligation_owner_change.c.obligation_id)
         .where(m.obligation_owner_change.c.approval_status.in_(['IN_REVIEW','REVIEWED']))).mappings():
-        named=any(actor.id==proposal[key] and actor.covers(proposal['regulatory_owner_unit_id'],{role}) for key,role in [
-            ('created_by','AUTHOR'),('compliance_reviewer_user_id','REVIEWER'),('approver_user_id','APPROVER')])
+        original_lead=proposal['regulatory_owner_unit_id']
+        proposed_lead=proposal['proposed_lead_unit_id'] or original_lead
+        named=any(actor.id==proposal[key] and actor.covers(unit,{role}) for key,role,unit in [
+            ('created_by','AUTHOR',original_lead),('compliance_reviewer_user_id','REVIEWER',proposed_lead),
+            ('approver_user_id','APPROVER',proposed_lead)])
         if not named:
             named=any(actor.covers(item['org_unit_id'],{roles[item['owner_role']]}) for item in db.execute(sa.select(m.owner_change_assignment)
                 .where(m.owner_change_assignment.c.change_id==proposal['id'],m.owner_change_assignment.c.user_id==actor.id)).mappings())
@@ -114,6 +127,5 @@ def actor_for(db, user_id, delegation_context=None):
 def can_read_instrument(actor, row, rank=1):
     if not actor.covers(row['regulatory_owner_unit_id'],READ_ROLES) and row.get('id') not in actor.notification_instruments:return False
     if rank>=2:
-        personal=row['interpretation_owner_user_id']==actor.id and (not actor.delegation or actor.delegation['role_code']=='AUTHOR')
-        return actor.covers(row['regulatory_owner_unit_id'],REGULATORY_ROLES) or personal
+        return actor.covers(row['regulatory_owner_unit_id'],REGULATORY_ROLES)
     return True

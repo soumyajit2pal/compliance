@@ -325,6 +325,23 @@
 .workspace-record.workspace-retained { background: #f7f5f9; border-inline-start-color: var(--plum-line); }
 .workspace-record > div { min-width: 0; overflow-wrap: anywhere; }
 
+.workspace-assignment {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, .85fr);
+}
+.workspace-owner-department + .workspace-owner-department { border-top: 1px solid var(--line); }
+.workspace-owner-department-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 10px 23px;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+  overflow-wrap: anywhere;
+}
+.workspace-owner-department-heading h4 { margin: 0; color: var(--primary-dark); font-size: 14px; }
+.workspace-owner-department-heading span { color: var(--muted); font-size: 12px; }
+
 .workspace-department small,
 .workspace-state > small {
   display: block;
@@ -353,6 +370,8 @@
 .workspace-record dl { display: grid; gap: 10px; margin: 6px 0; }
 .workspace-record dt { color: var(--muted); font-size: 11px; font-weight: 600; }
 .workspace-record dd { margin: 3px 0 0; white-space: pre-wrap; }
+.workspace-assignment details { margin-top: 2px; }
+.workspace-assignment summary { padding-block: 4px; }
 .workspace-mobile-label { display: none; }
 
 @container obligation-workspace (max-width: 790px) {
@@ -378,6 +397,7 @@
   .workspace-applied-filters,
   .workspace-group-heading,
   .workspace-record { padding-inline: 14px; }
+  .workspace-owner-department-heading { padding-inline: 17px; }
   .workspace-filter-main,
   .workspace-advanced-fields,
   .workspace-record { grid-template-columns: minmax(0, 1fr); }

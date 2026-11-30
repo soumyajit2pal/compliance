@@ -41,7 +41,7 @@ from .source_documents import file_transaction, save_document
 from . import upload_policy
 from .upload_formats import INLINE_TYPES, validate_workbook
 from . import employee_identity as employees
-from . import applications as connected_apps, master_data, dropdowns, organisation_import
+from . import applications as connected_apps, master_data, master_import, dropdowns, organisation_import
 from .dropdown_cache import DropdownCache
 from .api_docs import install_uat_docs
 from .notification_context import resolve_notification
@@ -80,6 +80,7 @@ def menu(actor):
     if actor.roles & READ_ROLES:common.extend([('controls','Checks and procedures'),('control-mappings','Obligation links'),('actions','Assigned actions'),('evidence','Evidence vault'),('delegations','Delegation'),('team','Team overview'),('library','Compliance library')])
     common.append(('approval-workflow-log','Approval Workflow Log'))
     if 'ADMIN' in actor.roles:common.append(('audit-trail','Audit Log'))
+    if 'WORKFLOW_ADMIN' in actor.roles and not actor.delegation:common.append(('workflow-administration','Workflow Administration'))
     common.append(('applications','Retained applications'))
     return [{'id':key,'label':label} for key,label in common]
 
@@ -149,6 +150,7 @@ def create_app(settings=None,engine=None):
             path=request.url.path.rstrip('/')
             file_upload=(path in {'/api/migration','/api/obligation-imports','/api/documents',
                 organisation_import.IMPORT_PATH, organisation_import.IMPORT_PATH+'/preview'}
+                or path.startswith(master_import.IMPORT_PATH + '/')
                 or path.startswith('/api/actions/') and path.endswith('/evidence'))
             maximum=(upload_policy.MAX_REQUEST_BYTES if file_upload else
                      2*1024*1024 if request.url.path in {'/api/admin/ldap','/api/admin/ldap/test','/api/admin/employee-api','/api/admin/employee-api/test'} else 1024*1024)
@@ -328,6 +330,7 @@ def create_app(settings=None,engine=None):
 
     dropdowns.install(app,get_db,current,published_dropdowns)
     organisation_import.install(app,get_db,current)
+    master_import.install(app,get_db,current)
     mail_admin.install(app,get_db,current,cfg)
     upload_policy.install(app,get_db,current)
 
@@ -345,9 +348,10 @@ def create_app(settings=None,engine=None):
         return result
 
     @app.get('/api/masters/catalogue')
-    def master_catalogue(db=Depends(get_db),actor=Depends(current)):
+    def master_catalogue(request:Request,db=Depends(get_db),actor=Depends(current)):
         actor.require({'ADMIN'})
-        return master_data.catalogue(db)
+        return [{**item, 'can_import': master_import.available(item['key'], actor, request.app.state.settings)}
+                for item in master_data.catalogue(db)]
 
     @app.post('/api/admin/masters/{key}')
     def create_master(key:str,payload:master_data.MasterChange,db=Depends(get_db),actor=Depends(current)):
@@ -414,8 +418,13 @@ def create_app(settings=None,engine=None):
                 raise HTTPException(422,'Select a Department as the home organisation.')
         if old and (old['username']!=values['username'] or old['login_type']!=values['login_type']):raise HTTPException(422,'Username and login type are fixed. Create a separate identity for a changed authentication method.')
         if not old and db.execute(sa.select(m.user.c.id).where(sa.func.lower(m.user.c.username)==values['username'])).first():raise HTTPException(409,'This username already exists.')
+        grants=m.user_role.c
+        open_grants=sa.or_(grants.effective_to.is_(None),grants.effective_to>bank_today())
         assignments=[];seen=set()
         for item in payload.roles:
+            signature=(item.role_id,item.scope_org_unit_id,item.global_scope_flag)
+            if signature in seen:raise HTTPException(422,'Remove duplicate role assignments.')
+            seen.add(signature)
             role=repo.active(db,m.role,item.role_id)
             if item.global_scope_flag:
                 if item.scope_org_unit_id:raise HTTPException(422,'Global roles must not also specify a department.')
@@ -423,9 +432,8 @@ def create_app(settings=None,engine=None):
             elif units[item.scope_org_unit_id]['unit_type']=='SUB_DEPARTMENT':
                 raise HTTPException(422,'Select the parent Department to grant access to its Sub-departments.')
             if role['code'] in {'BUSINESS_OWNER','CONTROL_OWNER','EVIDENCE_OWNER','ZONE_VIEWER'} and item.global_scope_flag:raise HTTPException(422,'Owner and Zone Viewer roles require an explicit organisational scope.')
-            signature=(item.role_id,item.scope_org_unit_id,item.global_scope_flag)
-            if signature in seen:raise HTTPException(422,'Remove duplicate role assignments.')
-            seen.add(signature);assignments.append(item.model_dump())
+            if role['code']=='WORKFLOW_ADMIN' and item.global_scope_flag:raise HTTPException(422,'Workflow Administrators require an explicit organisational scope.')
+            assignments.append(item.model_dump())
         if old and not values['active_flag']:
             # Refuse disabling the last active administrator.
             others=db.execute(sa.select(m.user.c.id).join(m.user_role,m.user_role.c.user_id==m.user.c.id).join(m.role,m.role.c.id==m.user_role.c.role_id)
@@ -443,10 +451,10 @@ def create_app(settings=None,engine=None):
                 if old['login_type']!='STANDARD' or len(payload.password)<12 or len(payload.password.encode())>72:raise HTTPException(422,'Only Standard accounts can receive a temporary 12–72 byte password.')
                 values.update(password_hash=hash_password(payload.password),must_change_password_flag=1)
             db.execute(m.user.update().where(m.user.c.id==identifier).values(**values))
-            db.execute(m.user_role.update().where(m.user_role.c.user_id==identifier,sa.or_(m.user_role.c.effective_to.is_(None),m.user_role.c.effective_to>bank_today())).values(effective_to=bank_today()))
+            db.execute(m.user_role.update().where(grants.user_id==identifier,open_grants).values(effective_to=bank_today()))
             db.execute(m.app_session.update().where(m.app_session.c.user_id==identifier).values(revoked_flag=1))
         for assignment in assignments:db.execute(m.user_role.insert().values(id=new_id(),user_id=identifier,effective_from=bank_today(),**assignment))
-        audit(db,actor,'user',identifier,'ACCESS_UPDATED' if old else 'ACCOUNT_CREATED',new={**{k:v for k,v in values.items() if k!='password_hash'},'roles':assignments})
+        audit(db,actor,'user',identifier,'ACCESS_UPDATED' if old else 'ACCOUNT_CREATED',new={**{k:v for k,v in values.items() if k!='password_hash'},'roles':[item.model_dump() for item in payload.roles]})
         access=current_access(db,identifier)
         kind=('ACCESS_APPROVAL_REQUIRED' if access['admin_action_required'] else
               'ACCESS_ROLES_ASSIGNED' if access['effective_role_count'] else 'USER_ACCESS_UPDATED')
@@ -800,6 +808,8 @@ def create_app(settings=None,engine=None):
     install_employee_api(app,get_db,current,cfg)
     from .delivery_api import install as install_delivery
     install_delivery(app,get_db,current)
+    from .workflow_admin import install as install_workflow_admin
+    install_workflow_admin(app,get_db,current)
     from .control_api import install as install_controls
     install_controls(app,get_db,current)
     from .delegation_api import install as install_delegations

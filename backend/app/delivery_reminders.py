@@ -32,7 +32,7 @@ def run(db):
   return result
  for a in d.allrows(db,m.action):
   if not a['reviewer_user_id'] or a['record_status'] not in d.OPEN:continue
-  try:owner=actor_for(db,a['owner_user_id']);o=obl.read(db,owner,a['obligation_id'])
+  try:owner=actor_for(db,a['owner_user_id']);_,o=d.read(db,owner,a['id'])
   except d.HTTPException:continue
   if a['period_from'] and a['period_from']>day:continue
   send(owner,a,'ACTION_PERIOD_STARTED',[a['owner_user_id']],str(a['period_from']))
@@ -42,7 +42,7 @@ def run(db):
   if delta<=-7:send(owner,a,'ACTION_CCO_ESCALATION',ccos(o),str(day))
   sub=d.latest(db,a)
   if a['record_status']=='PENDING_VALIDATION' and sub and review_overdue(sub):send(owner,a,'EVIDENCE_REVIEW_OVERDUE',[a['reviewer_user_id'],a['escalation_user_id']],str(day))
-  deadline=d.effective_deadline(db,owner,o)
+  deadline=d.effective_deadline(db,owner,o,a['period_from'],action=a)
   if deadline and deadline['due_date']<day:
    send(owner,a,'REGULATORY_DELAY',[a['owner_user_id'],a['escalation_user_id'],*ccos(o)],str(day))
    if not db.execute(sa.select(m.audit_log.c.id).where(m.audit_log.c.entity_type=='action',m.audit_log.c.entity_id==a['id'],m.audit_log.c.action=='REGULATORY_DELAY')).first():audit(db,None,'action',a['id'],'REGULATORY_DELAY',new={'deadline_id':deadline['id'],'due_date':deadline['due_date'],'observed_on':day})

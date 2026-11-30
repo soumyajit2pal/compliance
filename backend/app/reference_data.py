@@ -22,6 +22,7 @@ APPLICATION_ROLES = [
     ("CONTROL_OWNER", "Control Owner"), ("EVIDENCE_OWNER", "Evidence Owner"),
     ("CCO", "CCO"), ("ZONE_VIEWER", "Zone Viewer"),
 ]
+INSTALLED_APPLICATION_ROLES = [*APPLICATION_ROLES, ('WORKFLOW_ADMIN', 'Workflow Administrator')]
 
 # username, full name, role code, home organisation, global role scope
 ROLE_SEED_USERS = [

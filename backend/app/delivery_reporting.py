@@ -41,6 +41,71 @@ CCO_DEFINITIONS={
  'extended_due_date':('Actions with extended due dates','Actions whose current approved internal target is later than the original target, including retained work.'),
 }
 
+EXTENSION_DEFINITIONS = {
+    'my_pending_extensions': ('My pending extensions', 'Work you own with an extension awaiting a decision.'),
+    'my_extension_decisions': ('Awaiting my decision', 'Work with an extension at a stage assigned to you.'),
+    'pending_extensions': ('Pending extensions', 'Work with an extension awaiting Compliance review or final approval.'),
+    'approved_extensions': ('Approved extensions', 'Work with an extension approved in the selected date range. Shows the latest approval in that range for each assignment.'),
+}
+
+
+def extension_records(db, actor, work, filters, held):
+    """Report on visible work only, with one row per assignment per measure."""
+    operational = filters.get('audience') == 'operational'
+    keys = ('my_pending_extensions', 'my_extension_decisions') if operational else ('pending_extensions', 'approved_extensions')
+    records = {key: {} for key in keys}
+    extension, workflow, task = m.due_date_history.c, m.workflow_instance.c, m.workflow_action.c
+    pending = sa.and_(extension.approval_status.in_(('IN_REVIEW', 'REVIEWED')), task.id.is_not(None))
+    approved = sa.and_(extension.approval_status == 'APPROVED', extension.approved_at.is_not(None))
+    query = sa.select(
+        extension.id, extension.action_id, extension.requested_by, extension.reviewed_by,
+        extension.requested_at, extension.approved_at, extension.revised_due_date,
+        workflow.current_stage, task.assignee_user_id, m.user.c.full_name,
+        m.compliance_obligation.c.regulatory_owner_unit_id,
+    ).select_from(m.due_date_history).join(m.action, m.action.c.id == extension.action_id).join(
+        m.compliance_obligation, m.compliance_obligation.c.id == m.action.c.obligation_id,
+    ).outerjoin(m.workflow_instance, sa.and_(
+        workflow.entity_type == 'action_extension', workflow.entity_id == extension.id, workflow.record_status == 'OPEN',
+    )).outerjoin(m.workflow_action, sa.and_(
+        task.instance_id == workflow.id, task.stage == workflow.current_stage, task.decision.is_(None),
+    )).outerjoin(m.user, m.user.c.id == task.assignee_user_id).where(pending if operational else sa.or_(pending, approved))
+
+    def retain(key, base, request, timestamp, **details):
+        ranking = (timestamp, request['revised_due_date'], request['id'])
+        previous = records[key].get(base['id'])
+        if previous and previous[0] >= ranking:
+            return
+        entry = {**base, **details, 'date': to_ist(timestamp).date().isoformat(),
+                 'current_target': base['date'], 'proposed_target': request['revised_due_date'].isoformat(),
+                 'path': f"{base['path']}?extension={request['id']}"}
+        records[key][base['id']] = (ranking, entry)
+
+    identifiers = list(work)
+    for start in range(0, len(identifiers), 900):
+        for request in db.execute(query.where(extension.action_id.in_(identifiers[start:start + 900]))).mappings():
+            base = work[request['action_id']]
+            if request['approved_at']:
+                approved_date = to_ist(request['approved_at']).date().isoformat()
+                if filters.get('from', '') <= approved_date <= (filters.get('to') or '9999-12-31'):
+                    retain('approved_extensions', base, request, request['approved_at'], stage='APPROVED', approved_date=approved_date)
+                continue
+            if base['status'] not in d.OPEN:
+                continue
+            stage = request['current_stage']
+            paused = base['id'] in held
+            details = {'stage': 'CANCELLATION_PENDING' if paused else stage,
+                       'waiting_on': 'Cancellation decision' if paused else request['full_name']}
+            if not operational:
+                retain('pending_extensions', base, request, request['requested_at'], **details)
+                continue
+            if base['owner'] == actor.id:
+                retain('my_pending_extensions', base, request, request['requested_at'], **details)
+            if not paused and request['assignee_user_id'] == actor.id and d.may_decide_extension(
+                actor, request, request['regulatory_owner_unit_id'], stage,
+            ):
+                retain('my_extension_decisions', base, request, request['requested_at'], **details)
+    return {key: [entry for _, entry in by_work.values()] for key, by_work in records.items()}
+
 
 def evidence_status_counts(db, actor, actions, filters):
     """Count each authorised proof item once across matching work links."""
@@ -102,6 +167,7 @@ def build(db,actor,filters=None):
  current_obligations=[o for o in obls if o['record_status'] not in {'SUPERSEDED','RETIRED'}
                       and o['approval_status'] not in {'REJECTED','WITHDRAWN'}]
  openrows=[a for a in actions if a['record_status'] in d.OPEN and (not a['period_from'] or a['period_from']<=day)]
+ held={a['id'] for a in actions if a['cancellation_pending']}
  result={key:[] for key in DEFINITIONS}
  result['instruments']=[irow(r,r['regulatory_status']) for r in sources if r['approval_status']=='APPROVED' and r['regulatory_status']=='CURRENT' and r['current_version_id'] and r['effective_date']<=day]
  result['obligations']=[orow(o) for o in effective];result['high']=[orow(o) for o in effective if o['criticality'] in {'HIGH','CRITICAL'}]
@@ -121,14 +187,14 @@ def build(db,actor,filters=None):
  due_end=day+timedelta(days=30)
  result['due_30']=[ar(a) for a in actions if a['record_status'] in d.OPEN and day<=a['current_due_date']<=due_end]
  result['upcoming']=[ar(a) for a in actions if a['record_status'] in d.OPEN and a['period_from'] and a['period_from']>day]
- result['work_review']=[ar(a) for a in openrows if a['record_status']=='PENDING_VALIDATION']
+ result['work_review']=[ar(a) for a in openrows if a['record_status']=='PENDING_VALIDATION' and a['id'] not in held]
  result['reviews']=[orow(o) for o in effective if o['next_review_date']<=day+timedelta(days=7)]
  gapcodes={'MISSING_BUSINESS_OWNER','MISSING_CONTROL_OWNER','MISSING_EVIDENCE_STANDARD','MISSING_OR_UNAVAILABLE_CLAUSE','SOURCE_REASSESSMENT_REQUIRED','PROCESS_REASSESSMENT_REQUIRED','PRODUCT_REASSESSMENT_REQUIRED','UNAPPROVED_NON_APPLICABILITY'}
  result['gaps']=[orow(o) for o in obls if (set(o['issues'])&gapcodes or any(i.startswith('MISSING_') or i.endswith('_REASSESSMENT_REQUIRED') for i in o['issues'])) and o['record_status'] not in {'SUPERSEDED','RETIRED'}]+[ar(a) for a in actions if not a['reviewer_user_id'] or not a['period_from'] or not a['evidence_requirement']]
  seen=set()
  for a in actions:
   sub=d.latest(db,a)
-  if a['record_status']=='PENDING_VALIDATION' and sub:
+  if a['record_status']=='PENDING_VALIDATION' and sub and a['id'] not in held:
    decisions={x['evidence_link_id'] for x in d.allrows(db,m.action_evidence_decision,m.action_evidence_decision.c.submission_id==sub['id'])}
    for proof in json.loads(sub['evidence_snapshot']):
     if proof['link_id'] in decisions or proof['evidence_id'] in seen:continue
@@ -155,8 +221,10 @@ def build(db,actor,filters=None):
  for a in actions:
   sub=d.latest(db,a)
   if sub and any(any(r['submission_id']==sub['id'] and (r['proposed_result']!='EFFECTIVE' or r['decision']=='REJECT') for r in x['results']) for x in controls.action_context(db,actor,a)):result['control_results'].append(ar(a))
+ def matches_fields(r,fields):
+  return all(not filters.get(k) or str(r.get(k,''))==filters[k] for k in fields)
  def match(r,fields):
-  return all(not filters.get(k) or str(r.get(k,''))==filters[k] for k in fields) and (not filters.get('from') or r['date']>=filters['from']) and (not filters.get('to') or r['date']<=filters['to'])
+  return matches_fields(r,fields) and (not filters.get('from') or r['date']>=filters['from']) and (not filters.get('to') or r['date']<=filters['to'])
  report_fields=('domain','owner','criticality','status')
  scoped_fields=(*report_fields,'department')
  def metric_data(definition,rows):
@@ -175,6 +243,9 @@ def build(db,actor,filters=None):
      by_obligation[record['code']]=record
    rows=[record for record in by_obligation.values() if not filters.get('department') or record['department']==filters['department']]
   metrics[key]=metric_data(DEFINITIONS[key],rows)
+ work={r['id']:r for r in map(ar,actions) if matches_fields(r,scoped_fields)}
+ for key,rows in extension_records(db,actor,work,filters,held).items():
+  metrics[key]=metric_data(EXTENSION_DEFINITIONS[key],rows)
  if cco_measures:
   escalations=set(db.execute(sa.select(m.notification.c.entity_id).where(
    m.notification.c.entity_type=='action',m.notification.c.notification_type=='ACTION_CCO_ESCALATION').distinct()).scalars())
@@ -192,7 +263,7 @@ def build(db,actor,filters=None):
   }
   for key,rows in cco_rows.items():
    metrics[key]=metric_data(CCO_DEFINITIONS[key],[r for r in rows if match(r,scoped_fields)])
- report={'generated_at':to_ist(now()).isoformat(),'business_date':day,'timezone':TIME_ZONE,'filters':{k:filters[k] for k in ['domain','department','owner','criticality','status','from','to'] if filters.get(k)},'metrics':metrics,'date_semantics':'Source effective date; obligation next-review date; action internal target; evidence period end. Current operational snapshot, not historical reconstruction.'}
+ report={'generated_at':to_ist(now()).isoformat(),'business_date':day,'timezone':TIME_ZONE,'filters':{k:filters[k] for k in ['audience','domain','department','owner','criticality','status','from','to'] if filters.get(k)},'metrics':metrics,'date_semantics':'Source effective date; obligation next-review date; action internal target; evidence period end; extension approval date. Pending extensions are a current snapshot across all dates.'}
  if filters.get('audience')=='department':
   report['evidence_status']=evidence_status_counts(db,actor,actions,filters)
  if cco_view:
@@ -226,6 +297,16 @@ def export(db,report,metric,expected_hash):
             ('domain',m.regulatory_domain.c.name),
         )
     }
+    if metric in EXTENSION_DEFINITIONS:
+        headers = ('Work reference', 'Title', 'Department', 'Owner', 'Current internal target',
+                   'Proposed internal target', 'Stage', 'Waiting on', 'Approved on')
+        values = [
+            (row['code'], row['title'], ref(names, 'department', row['department']),
+             ref(names, 'owner', row['owner']), row['current_target'], row['proposed_target'],
+             label(row['stage']), row.get('waiting_on'), row.get('approved_date'))
+            for row in records
+        ]
+        return csv_bytes((metric, headers, values)), data['count']
     headers=('Record type','Record reference','Revision','Title','Department','Owner','Regulatory domain',
              'Criticality','Status','Date type','Date')
     values=[

@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 import sqlalchemy as sa
 from fastapi import HTTPException
 
-from . import models as m, repository as repo
+from . import models as m, repository as repo, team_workflow
 from .access import actor_for
 from .events import audit, history, new_id, now, notify
 
@@ -75,6 +75,7 @@ def register(db, actor, clause_id):
             .order_by(action.c.acted_at.nulls_last(), action.c.stage)).mappings()]
         decisions = []
         assignment = None
+        excluded = {row['started_by'], *(task['acted_by'] for task in tasks if task['decision']=='REVIEW')}
         if row['record_status'] == 'OPEN':
             role, decision = next_decision(row['current_stage'])
             assignment = next((task for task in tasks if not task['decision'] and task['stage'] == row['current_stage']), None)
@@ -82,7 +83,11 @@ def register(db, actor, clause_id):
                 decisions = ['WITHDRAW']
             elif assignment and assignment['assignee_user_id'] == actor.id and actor.covers(unit, {role}):
                 decisions = [decision, 'RETURN', 'REJECT']
+            if assignment and team_workflow.can_reassign(actor,unit,row['current_stage'],excluded):
+                decisions.append('DELEGATE')
+                excluded.update(team_workflow.other_assignees(db,assignment) | {assignment['assignee_user_id']})
         entries.append({**row, 'decisions': decisions, 'assigned_to': assignment and assignment['assignee_user_id'],
+                        'task_id':assignment and assignment['id'], 'excluded_replacements':sorted(excluded - {None}),
                         'decisions_history': [task for task in tasks if task['decision']]})
     can_submit = (not clause.get('heading_only_flag') and actor.covers(unit, {'AUTHOR'}) and clause['interpretation_status'] != 'APPROVED'
                   and not any(row['record_status'] in {'OPEN', 'APPROVED'} for row in rows))
@@ -99,8 +104,8 @@ def submit(db, actor, clause_id, payload):
         workflow.c.record_status.in_(('OPEN', 'APPROVED')))).first()
     if clause['interpretation_status'] == 'APPROVED' or existing:
         raise HTTPException(409, 'This clause already has an interpretation in review or approved.')
-    reviewer = repo.eligible(db, payload.reviewer_id, 'REVIEWER', unit, (actor.id,))
-    approver = repo.eligible(db, payload.approver_id, 'APPROVER', unit, (actor.id, payload.reviewer_id))
+    reviewer = repo.eligible(db, payload.reviewer_id, 'REVIEWER', unit, actor.parties)
+    approver = repo.eligible(db, payload.approver_id, 'APPROVER', unit, actor.parties | {payload.reviewer_id})
     for recipient in (reviewer, approver):
         repo.read_version(db, recipient, edition['id'])
     identifier, workflow_id, at = new_id(), new_id(), now()
@@ -119,7 +124,7 @@ def submit(db, actor, clause_id, payload):
 
 def decide(db, actor, identifier, payload):
     proposal = repo.one(db, request, identifier)
-    _, _, instrument = context(db, actor, proposal['clause_id'], lock=True)
+    _, edition, instrument = context(db, actor, proposal['clause_id'], lock=True)
     unit = instrument['regulatory_owner_unit_id']
     row = repo.one(db, workflow, proposal['workflow_id'], lock=True)
     if row['record_status'] != 'OPEN':
@@ -135,13 +140,33 @@ def decide(db, actor, identifier, payload):
             raise HTTPException(403, 'Only the Author who submitted this interpretation can withdraw it.')
     else:
         actor.require({role}, unit)
-        if task['assignee_user_id'] != actor.id:
-            raise HTTPException(403, 'Only the named recipient can decide on this interpretation.')
         reviewers = db.execute(sa.select(action.c.acted_by).where(action.c.instance_id == row['id'],
             action.c.stage == REVIEW, action.c.decision == 'REVIEW')).scalars().all() if role == 'APPROVER' else []
         if role == 'APPROVER' and not reviewers:
             raise HTTPException(409, 'Independent Compliance review must finish first.')
-        repo.eligible(db, actor.id, role, unit, (row['started_by'], *reviewers))
+        submitted = m.audit_log.c
+        preparers = {person for entry in db.execute(sa.select(submitted.actor_user_id,submitted.on_behalf_of_user_id)
+            .where(submitted.entity_type==ENTITY,submitted.entity_id==identifier,submitted.action=='SUBMITTED')) for person in entry if person}
+        excluded = preparers | {row['started_by'], *reviewers}
+        if actor.parties & excluded:
+            raise HTTPException(403,'Decisions must be independent of the interpretation proposal and prior review.')
+        repo.eligible(db, actor.id, role, unit)
+        if payload.task_id and payload.task_id!=task['id']:
+            raise HTTPException(409,'The assignment changed. Refresh to see the current recipient.')
+        if choice=='DELEGATE':
+            if not team_workflow.can_reassign(actor,unit,row['current_stage'],excluded):
+                raise HTTPException(403,'Use your own scoped decision role to reassign this task.')
+            if task['assignee_user_id']!=actor.id and not payload.task_id:
+                raise HTTPException(409,'Open the current assignment before reassigning it.')
+            if not payload.delegate_user_id:
+                raise HTTPException(422,'Select an eligible replacement.')
+            candidate=repo.eligible(db,payload.delegate_user_id,role,unit,
+                excluded | team_workflow.other_assignees(db,task) | {task['assignee_user_id']})
+            repo.read_version(db,candidate,edition['id'])
+            team_workflow.reassign(db,actor,ENTITY,identifier,task,candidate.id,payload.comments)
+            return {'status':row['current_stage']}
+        if task['assignee_user_id'] != actor.id:
+            raise HTTPException(403, 'Only the named recipient can decide on this interpretation.')
         if choice not in {expected, 'RETURN', 'REJECT'}:
             raise HTTPException(409, 'This decision does not match the current interpretation stage.')
     at = now()

@@ -569,6 +569,26 @@ td .tag {
 .runtime-dialog .modal-body > .notice:first-child {
   margin-top: 0;
 }
+#metadata-correction .modal-body > .notice {
+  margin: 0 0 18px;
+}
+#metadata-correction .modal-body > .grid {
+  row-gap: 16px;
+}
+#metadata-correction textarea[name="title"] {
+  min-height: 68px;
+  line-height: 1.5;
+}
+@media (max-width: 760px) {
+  #metadata-correction .modal-footer > .keyboard-hint {
+    display: none;
+  }
+  #metadata-correction .modal-footer > .row {
+    margin-inline-start: auto;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+}
 .role-line {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -631,10 +651,6 @@ td .tag {
 }
 .runtime-stage-flow .icon {
   width: 16px;
-}
-.runtime-audit-list {
-  display: grid;
-  gap: 18px;
 }
 .runtime-audit-event {
   display: flex;

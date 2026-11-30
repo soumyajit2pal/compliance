@@ -8,6 +8,7 @@ from .events import new_id
 
 TABLES={'instrument':m.regulatory_instrument,'clause':m.regulatory_clause,'obligation':m.compliance_obligation}
 FIELDS={'instrument':'instrument_id','clause':'clause_id','obligation':'obligation_id'}
+COUNTER_TABLES={**TABLES,'action':m.action}
 
 
 def instrument_prefix(regulator,domain,instrument_type,issue_date):
@@ -23,7 +24,7 @@ def counter_key(kind,prefix):
 
 def allocate(db,kind,prefix):
     """A unique scoped counter serializes independent transactions, including first use."""
-    table=TABLES[kind];key=counter_key(kind,prefix)
+    table=COUNTER_TABLES[kind];key=counter_key(kind,prefix)
     query=sa.select(m.id_counter).where(m.id_counter.c.entity_type==key).with_for_update()
     row=db.execute(query).mappings().first()
     if not row:
@@ -38,7 +39,8 @@ def allocate(db,kind,prefix):
     number=row['next_value']
     db.execute(m.id_counter.update().where(m.id_counter.c.id==row['id']).values(next_value=number+1))
     code=prefix+f'{number:03d}'
-    if len(code)>200:raise HTTPException(422,'The generated business reference exceeds 200 characters.')
+    limit=table.c.code.type.length
+    if len(code)>limit:raise HTTPException(422,f'The generated business reference exceeds {limit} characters.')
     return code
 
 
@@ -48,6 +50,7 @@ def instrument(db,regulator,domain,instrument_type,issue_date):
 
 def clause(db,instrument_code):return allocate(db,'clause',instrument_code+'-C')
 def obligation(db,clause_code):return allocate(db,'obligation',clause_code+'-OBL-')
+def action(db,obligation_code):return allocate(db,'action',obligation_code+'-ACT-')
 
 
 def aliases(db,kind,identifiers=None):

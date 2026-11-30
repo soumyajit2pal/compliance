@@ -290,7 +290,7 @@ export async function clausesPage(_id, query = new URLSearchParams()) {
 
   const canAuthor = detail && covered(detail.owner_unit_id, ['AUTHOR']);
   const editable = canAuthor && detail.edition.approval_status === 'DRAFT' &&
-    detail.edition.created_by === state.identity.user.id && selected.approval_status === 'DRAFT';
+    selected.approval_status === 'DRAFT';
   const canAddChild = editable && selected.clause_status !== 'DELETED';
   const parentPath = browsePath(selected, context);
   const editAction = clauseActions(selected, canAddChild ? parentPath : '', editable ? 'workspace-edit-clause' : '',
@@ -338,8 +338,8 @@ export function clauseHandlers({ render }) {
         const record = await api('/instruments/' + instrument);
         const clause = record.clauses.find((row) => row.id === id);
         const version = record.versions.find((row) => row.id === clause?.instrument_version_id);
-        if (!clause || clause.approval_status !== 'DRAFT' || version?.approval_status !== 'DRAFT' || version.created_by !== state.identity.user.id || !covered(record.instrument.regulatory_owner_unit_id, ['AUTHOR'])) {
-          throw new Error('Only the maker can edit clauses in this Draft source edition.');
+        if (!clause || clause.approval_status !== 'DRAFT' || version?.approval_status !== 'DRAFT' || !covered(record.instrument.regulatory_owner_unit_id, ['AUTHOR'])) {
+          throw new Error('Author access to the Draft source edition is required to edit clauses.');
         }
         openClauseDialog([{
           id: version.id, instrument_id: instrument,
@@ -355,7 +355,7 @@ export function clauseHandlers({ render }) {
           const instrumentIds = [...new Set<string>(tasks.map((task) => task.instrument_id))];
           const records = await Promise.all(instrumentIds.map((id) => api('/instruments/' + id)));
           const targets: ClauseDraftTarget[] = records.flatMap((record) => record.versions
-            .filter((version) => version.approval_status === 'DRAFT' && version.created_by === state.identity.user.id)
+            .filter((version) => version.approval_status === 'DRAFT')
             .map((version) => ({
               id: version.id,
               instrument_id: record.instrument.id,

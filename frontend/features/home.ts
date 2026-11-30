@@ -23,6 +23,7 @@ function taskPresentation(t) {
     : {label:'Import ready to load',description:'Load the independently validated rows as Drafts.',action:'Open ready import',icon:'file'};
   if(t.workflow_kind==='LEAVE_DELEGATION')return {label:'Leave cover',description:'Check the existing roles, scope and dates before deciding.',action:'Review leave cover',icon:'users'};
   if(t.workflow_kind==='CONTROL')return {label:'Check and obligation link review',description:'Review the check or obligation link and record your named decision.',action:t.kind==='DRAFT'?'Continue preparation':'Review proposal',icon:'shield'};
+  if(t.workflow_kind==='ACTION_PROOF')return {label:'Evidence request',description:'Upload proof and send it to the work owner.',action:t.stage==='CANCELLATION_PENDING'?'View cancellation status':'Provide proof',icon:'file'};
   if(['ACTION','ACTION_EXTENSION'].includes(t.workflow_kind))return {label:t.workflow_kind==='ACTION_EXTENSION'?'Internal target request':'Assigned action',description:'Record the outcome and proof, then follow independent review.',action:t.kind==='DECISION'?'Review assigned work':'Continue work',icon:'checkSquare'};
   if(t.workflow_kind==='OWNERSHIP_CHANGE')return {label:'Ownership change',description:'Review the proposed ownership change and your assigned decision.',action:'Review ownership',icon:'users'};
   if(t.workflow_kind==='OBLIGATION')return {label:'Obligation ownership',description:'Review the obligation and your named responsibility.',action:'Open assignment',icon:'checkSquare'};

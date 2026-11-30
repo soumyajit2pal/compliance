@@ -1,11 +1,12 @@
 """Week 3 regulatory master: scoped sources, versions, clauses and governed decisions."""
+from dataclasses import replace
 from datetime import date,timedelta
 import hashlib,json,re
 import sqlalchemy as sa
 from fastapi import HTTPException
 from .bank_time import today as bank_today, to_ist
-from . import models as m,business_ids,import_hierarchy
-from .access import READ_ROLES,REGULATORY_ROLES,actor_for,can_read_instrument
+from . import models as m,business_ids,import_hierarchy,team_workflow
+from .access import READ_ROLES,REGULATORY_ROLES,actor_for,can_read_instrument,workflow_admin_covers
 from .events import now,new_id,audit,history,notify,record_audit
 from .schemas import ClauseInput
 
@@ -70,6 +71,13 @@ def read_instrument(db,actor,identifier,lock=False):
     if not can_read_instrument(actor,row,rank): raise HTTPException(404,'Record not found in your authorised area.')
     return row
 
+def workflow_admin_instrument(db,actor,identifier,lock=False):
+    row=one(db,m.regulatory_instrument,identifier,lock)
+    if not workflow_admin_covers(actor,row['regulatory_owner_unit_id']):
+        raise HTTPException(404,'Regulatory source not found in your workflow administration scope.')
+    scoped=replace(actor,notification_instruments=actor.notification_instruments | {identifier})
+    return read_instrument(db,scoped,identifier)
+
 def read_version(db,actor,identifier,lock=False):
     version=one(db,m.instrument_version,identifier)
     instrument=read_instrument(db,actor,version['instrument_id'],lock)
@@ -77,7 +85,10 @@ def read_version(db,actor,identifier,lock=False):
     return version,instrument
 
 def eligible(db,user_id,role,unit,exclude=()):
-    actor=actor_for(db,user_id)
+    try:actor=actor_for(db,user_id)
+    except HTTPException as error:
+        if error.status_code!=401:raise
+        raise HTTPException(422,'Choose an active recipient.') from error
     actor.require({role},unit)
     if user_id in exclude: raise HTTPException(422,'Maker, reviewer and final approver must be different people.')
     if actor.user['needs_email_confirmation_flag'] or actor.user['needs_department_selection_flag']:
@@ -122,7 +133,8 @@ def create_instrument(db,actor,payload,*,imported=False):
     one(db,m.regulator,regulator['id'],lock=True)
     instrument_type=active(db,m.instrument_type,values['instrument_type_id']);domain=one(db,m.regulatory_domain,values['primary_domain_id'])
     active(db,m.organisational_unit,unit);active(db,m.confidentiality_class,values['confidentiality_class_id'])
-    eligible(db,values['interpretation_owner_user_id'],'AUTHOR',unit)
+    if values['interpretation_owner_user_id']:
+        eligible(db,values['interpretation_owner_user_id'],'AUTHOR',unit)
     source_document(db,actor,values['source_document_id'],unit,values['confidentiality_class_id'])
     reference=(values.get('official_reference_number') or '').strip() or None;values['official_reference_number']=reference
     if reference and db.execute(sa.select(m.regulatory_instrument.c.id).where(m.regulatory_instrument.c.regulator_id==regulator['id'],
@@ -142,14 +154,17 @@ def create_instrument(db,actor,payload,*,imported=False):
 
 def edit_instrument(db,actor,identifier,payload):
     old=read_instrument(db,actor,identifier,lock=True);actor.require({'AUTHOR'},old['regulatory_owner_unit_id'])
-    if old['approval_status']!='DRAFT' or old['created_by']!=actor.id: raise HTTPException(409,'Only the maker can edit this Draft. Approved records are retained.')
+    if old['approval_status']!='DRAFT': raise HTTPException(409,'Only a Draft instrument can be edited.')
     values=payload.model_dump(exclude={'custom_fields'})
+    if 'interpretation_owner_user_id' not in payload.model_fields_set:
+        values['interpretation_owner_user_id']=old['interpretation_owner_user_id']
     secondary_domains=validate_instrument_domains(db,values['primary_domain_id'],values.pop('secondary_domain_ids',[]))
     if any(values[k]!=old[k] for k in ['regulator_id','regulatory_owner_unit_id','confidentiality_class_id','primary_domain_id']):
         raise HTTPException(422,'Regulator, primary domain, department and classification are fixed after registration. Withdraw and register a corrected Draft.')
     source_document(db,actor,values['source_document_id'],old['regulatory_owner_unit_id'],old['confidentiality_class_id'])
     active(db,m.instrument_type,values['instrument_type_id'])
-    eligible(db,values['interpretation_owner_user_id'],'AUTHOR',old['regulatory_owner_unit_id'])
+    if values['interpretation_owner_user_id']:
+        eligible(db,values['interpretation_owner_user_id'],'AUTHOR',old['regulatory_owner_unit_id'])
     reference=(values.get('official_reference_number') or '').strip() or None;values['official_reference_number']=reference
     one(db,m.regulator,old['regulator_id'],lock=True)
     if reference and db.execute(sa.select(m.regulatory_instrument.c.id).where(m.regulatory_instrument.c.id!=identifier,
@@ -220,8 +235,8 @@ def cancel_draft(db,actor,identifier,payload):
 def edit_version(db,actor,identifier,payload):
     version,instrument=read_version(db,actor,identifier,lock=True)
     actor.require({'AUTHOR'},instrument['regulatory_owner_unit_id'])
-    if version['approval_status']!='DRAFT' or version['created_by']!=actor.id:
-        raise HTTPException(409,'Only the maker can edit a Draft source edition. Return or withdraw a submission to Draft before editing.')
+    if version['approval_status']!='DRAFT':
+        raise HTTPException(409,'Return or withdraw a submission to Draft before editing.')
     if db.execute(sa.select(m.workflow_instance.c.id).where(m.workflow_instance.c.entity_type=='version',
         m.workflow_instance.c.entity_id==identifier,m.workflow_instance.c.record_status=='OPEN')).first():
         raise HTTPException(409,'Close the current review workflow before editing this Draft.')
@@ -266,8 +281,8 @@ def create_clause(db, actor, version_id, payload):
 
     version, instrument = read_version(db, actor, version_id, lock=True)
     actor.require({'AUTHOR'}, instrument['regulatory_owner_unit_id'])
-    if version['approval_status'] != 'DRAFT' or version['created_by'] != actor.id:
-        raise HTTPException(409, 'Clauses / Para can only be edited by the maker while the version is Draft.')
+    if version['approval_status'] != 'DRAFT':
+        raise HTTPException(409, 'Clauses / Para can only be edited while the edition is Draft.')
     if payload.item_label is not None:
         if has_hierarchy or payload.source_clause_reference:
             raise HTTPException(422, 'Use the selected parent and Item label to generate the source clause / para number.')
@@ -349,8 +364,8 @@ def child_clause_reference(db, version_id, parent_id, label):
 
 def add_clause(db,actor,version_id,payload,clause_id=None,*,imported=False,generated_heading=False):
     version,instrument=read_version(db,actor,version_id,lock=True);actor.require({'AUTHOR'},instrument['regulatory_owner_unit_id'])
-    if version['approval_status']!='DRAFT' or version['created_by']!=actor.id:
-        raise HTTPException(409,'Clauses / Para can only be edited by the maker while the version is Draft.')
+    if version['approval_status']!='DRAFT':
+        raise HTTPException(409,'Clauses / Para can only be edited while the edition is Draft.')
     values=payload.model_dump();level=1
     if values['heading_only_flag']:
         if not clause_id and not generated_heading:
@@ -412,12 +427,14 @@ def missing_interpretation_clauses(clauses):
 
 def submit(db,actor,version_id,payload):
     version,instrument=read_version(db,actor,version_id,lock=True);unit=instrument['regulatory_owner_unit_id'];actor.require({'AUTHOR'},unit)
-    if version['created_by']!=actor.id or version['approval_status']!='DRAFT': raise HTTPException(409,'Only the maker can submit this Draft.')
+    if version['approval_status']!='DRAFT': raise HTTPException(409,'Only a Draft edition can be submitted.')
     if not version['supersedes_version_id']:
         from .dropdowns import save_answers
         save_answers(db,actor,'instrument',instrument['id'],{})
     require_no_pending_version(db,instrument['id'],exclude_id=version_id)
-    eligible(db,payload.reviewer_id,'REVIEWER',unit,(actor.id,));eligible(db,payload.approver_id,'APPROVER',unit,(actor.id,payload.reviewer_id))
+    preparers=team_workflow.contributors(db,'version',version) | actor.parties
+    eligible(db,payload.reviewer_id,'REVIEWER',unit,preparers)
+    eligible(db,payload.approver_id,'APPROVER',unit,preparers | {payload.reviewer_id})
     domain_ids=db.execute(sa.select(m.instrument_domain_map.c.domain_id).where(
         m.instrument_domain_map.c.instrument_id==instrument['id'],m.instrument_domain_map.c.effective_to.is_(None))).scalars().all()
     if instrument['primary_domain_id'] not in domain_ids: domain_ids.append(instrument['primary_domain_id'])
@@ -478,8 +495,15 @@ def activate(db,actor,version_id):
         notify_reassessment(db,actor,'source',instrument['id'])
     return {'id':version_id,'current':True}
 
-def decide(db,actor,version_id,payload):
-    version,instrument=read_version(db,actor,version_id,lock=True);unit=instrument['regulatory_owner_unit_id']
+def decide(db,actor,version_id,payload,*,administrative=False):
+    if administrative:
+        if payload.decision!='DELEGATE':raise HTTPException(403,'Use the named decision workflow for this action.')
+        version=one(db,m.instrument_version,version_id)
+        instrument=workflow_admin_instrument(db,actor,version['instrument_id'],lock=True)
+        version=one(db,m.instrument_version,version_id,True)
+    else:
+        version,instrument=read_version(db,actor,version_id,lock=True)
+    unit=instrument['regulatory_owner_unit_id']
     workflow=db.execute(sa.select(m.workflow_instance).where(m.workflow_instance.c.entity_type=='version',m.workflow_instance.c.entity_id==version_id,
         m.workflow_instance.c.record_status=='OPEN').with_for_update()).mappings().first()
     if not workflow: raise HTTPException(409,'No open workflow for this version.')
@@ -488,23 +512,26 @@ def decide(db,actor,version_id,payload):
     if not task: raise HTTPException(409,'The decision task has already changed.')
     if decision=='WITHDRAW':
         actor.require({'AUTHOR'},unit)
-        if version['created_by']!=actor.id: raise HTTPException(403,'Only the maker can withdraw the submission.')
+        if actor.id not in {version['created_by'],workflow['started_by']}: raise HTTPException(403,'Only the creator or submitter can withdraw the submission.')
         target='DRAFT'
     else:
-        role='REVIEWER' if workflow['current_stage']=='COMPLIANCE_REVIEW' else 'APPROVER'
-        actor.require({role},unit)
-        eligible(db,actor.id,role,unit,(version['created_by'],version['reviewed_by']) if role=='APPROVER' else (version['created_by'],))
-        if task['assignee_user_id']!=actor.id: raise HTTPException(403,'Only the named task recipient can decide or delegate.')
+        stage=workflow['current_stage'];role=team_workflow.decision_role(stage)
+        if not administrative:actor.require({role},unit)
+        excluded=team_workflow.contributors(db,'version',version) | {workflow['started_by'],version['reviewed_by']}
+        if actor.parties & excluded: raise HTTPException(403,'Decisions must be independent of the draft contributors and prior reviewer.')
+        if not administrative:eligible(db,actor.id,role,unit)
+        if payload.task_id and payload.task_id!=task['id']: raise HTTPException(409,'The assignment changed. Refresh to see the current recipient.')
         if decision=='DELEGATE':
-            if not payload.delegate_user_id: raise HTTPException(422,'Select an eligible delegate.')
-            other_tasks=db.execute(sa.select(m.workflow_action.c.assignee_user_id).where(m.workflow_action.c.instance_id==workflow['id'],m.workflow_action.c.id!=task['id'])).scalars().all()
-            eligible(db,payload.delegate_user_id,role,unit,(actor.id,version['created_by'],version['reviewed_by'],*other_tasks))
-            # Retain the original assignment, decision and delegated task separately.
-            db.execute(m.workflow_action.update().where(m.workflow_action.c.id==task['id']).values(decision='DELEGATED',acted_by=actor.id,acted_at=now(),comments=payload.comments))
-            db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow['id'],stage=task['stage'],assignee_user_id=payload.delegate_user_id,due_at=task['due_at']))
-            audit(db,actor,'version',version_id,'TASK_DELEGATED',old={'recipient':actor.id},new={'recipient':payload.delegate_user_id},reason=payload.comments)
-            notify(db,'version',version_id,payload.delegate_user_id,'TASK_DELEGATED',workflow['id']+':DELEGATE:'+new_id())
+            if not administrative and not team_workflow.can_reassign(actor,unit,stage,excluded): raise HTTPException(403,'Use your own scoped decision role to reassign this task.')
+            if task['assignee_user_id']!=actor.id and not payload.task_id: raise HTTPException(409,'Open the current assignment before reassigning it.')
+            if not payload.delegate_user_id: raise HTTPException(422,'Select an eligible replacement.')
+            recipient=eligible(db,payload.delegate_user_id,role,unit,
+                excluded | team_workflow.other_assignees(db,task) | {task['assignee_user_id']} | (actor.parties if administrative else set()))
+            if administrative and recipient.user['must_change_password_flag']:raise HTTPException(422,'The recipient must first change their temporary password.')
+            read_instrument(db,recipient,instrument['id'])
+            team_workflow.reassign(db,actor,'version',version_id,task,recipient.id,payload.comments)
             return {'ok':True}
+        if task['assignee_user_id']!=actor.id: raise HTTPException(403,'Only the named task recipient can decide.')
         if decision=='REVIEW' and role=='REVIEWER': target='REVIEWED'
         elif decision=='APPROVE' and role=='APPROVER': target='APPROVED'
         elif decision=='RETURN': target='DRAFT'
@@ -548,7 +575,7 @@ def decide(db,actor,version_id,payload):
     else:
         closed_status='WITHDRAWN' if decision=='WITHDRAW' else 'RETURNED' if target=='DRAFT' else target
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(record_status=closed_status,current_stage='CLOSED',completed_at=at))
-        notify(db,'version',version_id,version['created_by'],decision,workflow['id']+':'+decision)
+        notify(db,'version',version_id,workflow['started_by'],decision,workflow['id']+':'+decision)
     history(db,actor,'version',version_id,version['approval_status'],target,payload.comments)
     audit(db,actor,'version',version_id,decision,old={'status':version['approval_status']},new={'status':target},reason=payload.comments)
     if target=='APPROVED' and version['effective_from']<=bank_today():
@@ -582,9 +609,9 @@ def _instrument_metadata_values(db,instrument,keys):
 def _validate_metadata_proposal(db,instrument,changes):
     resulting_unit=changes.get('regulatory_owner_unit_id',instrument['regulatory_owner_unit_id'])
     if 'regulatory_owner_unit_id' in changes: active(db,m.organisational_unit,resulting_unit)
-    if 'interpretation_owner_user_id' in changes or 'regulatory_owner_unit_id' in changes:
-        eligible(db,changes.get('interpretation_owner_user_id',instrument['interpretation_owner_user_id']),
-            'AUTHOR',resulting_unit)
+    contact_id=changes.get('interpretation_owner_user_id',instrument['interpretation_owner_user_id'])
+    if contact_id and ('interpretation_owner_user_id' in changes or 'regulatory_owner_unit_id' in changes):
+        eligible(db,contact_id,'AUTHOR',resulting_unit)
     if 'official_reference_number' in changes:
         reference=changes['official_reference_number']
         if reference:
@@ -626,6 +653,10 @@ def request_metadata_correction(db,actor,instrument_id,payload):
                 raise HTTPException(422,'Choose each additional regulatory domain only once.')
             value=sorted(value)
         elif key in {'official_reference_number','short_title','keywords'}: value=(value or '').strip() or None
+        elif key in {'interpretation_owner_user_id','regulatory_owner_unit_id'}:
+            value=(value or '').strip() or None
+            if key=='regulatory_owner_unit_id' and not value:
+                raise HTTPException(422,'Choose the regulatory owner department.')
         elif key=='title':
             value=(value or '').strip()
             if not value: raise HTTPException(422,'Title cannot be empty.')
@@ -685,12 +716,14 @@ def _apply_metadata_correction(db,actor,instrument,correction,at):
         for key,value in changes.items() if key!='secondary_domain_ids'}
     if instrument_changes:
         db.execute(m.regulatory_instrument.update().where(m.regulatory_instrument.c.id==instrument['id']).values(**instrument_changes))
-    audit(db,actor,'instrument',instrument['id'],'METADATA_CORRECTION_APPLIED',old=before,new=changes,reason=correction['reason'])
+    audit(db,actor,'instrument',instrument['id'],'METADATA_CORRECTION_APPLIED',old=before,
+        new={**changes,'correction_id':correction['id']},reason=correction['reason'])
     return new_unit
 
-def decide_metadata_correction(db,actor,correction_id,payload):
+def decide_metadata_correction(db,actor,correction_id,payload,*,administrative=False):
+    if administrative and payload.decision!='DELEGATE':raise HTTPException(403,'Use the named decision workflow for this action.')
     correction=one(db,m.metadata_correction,correction_id,lock=True)
-    instrument=read_instrument(db,actor,correction['instrument_id'],lock=True)
+    instrument=(workflow_admin_instrument if administrative else read_instrument)(db,actor,correction['instrument_id'],lock=True)
     unit=instrument['regulatory_owner_unit_id']
     workflow=db.execute(sa.select(m.workflow_instance).where(
         m.workflow_instance.c.entity_type=='metadata_correction',m.workflow_instance.c.entity_id==correction_id,
@@ -705,25 +738,23 @@ def decide_metadata_correction(db,actor,correction_id,payload):
         if correction['created_by']!=actor.id: raise HTTPException(403,'Only the maker can withdraw this correction request.')
         target='WITHDRAWN'
     else:
-        role='REVIEWER' if workflow['current_stage']=='COMPLIANCE_REVIEW' else 'APPROVER'
-        excluded=(correction['created_by'],) if role=='REVIEWER' else (correction['created_by'],correction['reviewed_by'])
-        actor.require({role},unit)
-        eligible(db,actor.id,role,unit,excluded)
-        if task['assignee_user_id']!=actor.id: raise HTTPException(403,'Only the named task recipient can decide or delegate.')
+        stage=workflow['current_stage'];role=team_workflow.decision_role(stage)
+        excluded={correction['created_by'],correction['reviewed_by']}
+        if not administrative:actor.require({role},unit)
+        if actor.parties & excluded: raise HTTPException(403,'Decisions must be independent of the requester and prior reviewer.')
+        if not administrative:eligible(db,actor.id,role,unit)
+        if payload.task_id and payload.task_id!=task['id']: raise HTTPException(409,'The assignment changed. Refresh to see the current recipient.')
         if decision=='DELEGATE':
-            if not payload.delegate_user_id: raise HTTPException(422,'Select an eligible delegate.')
-            other_tasks=db.execute(sa.select(m.workflow_action.c.assignee_user_id).where(
-                m.workflow_action.c.instance_id==workflow['id'],m.workflow_action.c.id!=task['id'])).scalars().all()
-            eligible(db,payload.delegate_user_id,role,unit,(actor.id,correction['created_by'],
-                correction['reviewed_by'],*other_tasks))
-            db.execute(m.workflow_action.update().where(m.workflow_action.c.id==task['id']).values(
-                decision='DELEGATED',acted_by=actor.id,acted_at=now(),comments=payload.comments))
-            db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow['id'],stage=task['stage'],
-                assignee_user_id=payload.delegate_user_id,due_at=task['due_at']))
-            audit(db,actor,'metadata_correction',correction_id,'TASK_DELEGATED',
-                old={'recipient':actor.id},new={'recipient':payload.delegate_user_id},reason=payload.comments)
-            notify(db,'metadata_correction',correction_id,payload.delegate_user_id,'TASK_DELEGATED',workflow['id']+':DELEGATE:'+new_id())
+            if not administrative and not team_workflow.can_reassign(actor,unit,stage,excluded): raise HTTPException(403,'Use your own scoped decision role to reassign this task.')
+            if task['assignee_user_id']!=actor.id and not payload.task_id: raise HTTPException(409,'Open the current assignment before reassigning it.')
+            if not payload.delegate_user_id: raise HTTPException(422,'Select an eligible replacement.')
+            recipient=eligible(db,payload.delegate_user_id,role,unit,
+                excluded | team_workflow.other_assignees(db,task) | {task['assignee_user_id']} | (actor.parties if administrative else set()))
+            if administrative and recipient.user['must_change_password_flag']:raise HTTPException(422,'The recipient must first change their temporary password.')
+            read_instrument(db,recipient,instrument['id'])
+            team_workflow.reassign(db,actor,'metadata_correction',correction_id,task,recipient.id,payload.comments)
             return {'ok':True}
+        if task['assignee_user_id']!=actor.id: raise HTTPException(403,'Only the named task recipient can decide.')
         if decision=='REVIEW' and role=='REVIEWER': target='REVIEWED'
         elif decision=='APPROVE' and role=='APPROVER': target='APPROVED'
         elif decision=='RETURN': target='RETURNED'
@@ -738,6 +769,8 @@ def decide_metadata_correction(db,actor,correction_id,payload):
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(current_stage='FINAL_APPROVAL'))
         notify(db,'metadata_correction',correction_id,correction['approver_id'],'APPROVAL_ASSIGNED',workflow['id']+':APPROVAL')
     else:
+        db.execute(m.workflow_action.update().where(m.workflow_action.c.id==task['id']).values(
+            decision=decision,acted_by=actor.id,acted_at=at,comments=payload.comments))
         if target=='APPROVED':
             if correction['correction_status']!='REVIEWED': raise HTTPException(409,'Independent Compliance review must finish first.')
             _apply_metadata_correction(db,actor,instrument,correction,at)
@@ -745,8 +778,6 @@ def decide_metadata_correction(db,actor,correction_id,payload):
                 correction_status=target,approved_by=actor.id,approved_at=at))
         else:
             db.execute(m.metadata_correction.update().where(m.metadata_correction.c.id==correction_id).values(correction_status=target))
-        db.execute(m.workflow_action.update().where(m.workflow_action.c.id==task['id']).values(
-            decision=decision,acted_by=actor.id,acted_at=at,comments=payload.comments))
         workflow_status='RETURNED' if target=='RETURNED' else target
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(
             record_status=workflow_status,current_stage='CLOSED',completed_at=at))
@@ -911,7 +942,7 @@ def detail(db,actor,identifier,include_implementation_progress=False):
         m.clause_relationship.c.source_clause_id.in_(clause_ids),
         m.clause_relationship.c.target_clause_id.in_(clause_ids)).order_by(
             m.clause_relationship.c.effective_from.desc())).mappings()] if clause_ids else []
-    tasks=[dict(t) for t in db.execute(sa.select(m.workflow_action,m.workflow_instance.c.current_stage,m.workflow_instance.c.record_status.label('workflow_status'),m.workflow_instance.c.entity_id,m.workflow_instance.c.interpretation_exception_reason)
+    tasks=[dict(t) for t in db.execute(sa.select(m.workflow_action,m.workflow_instance.c.current_stage,m.workflow_instance.c.record_status.label('workflow_status'),m.workflow_instance.c.entity_id,m.workflow_instance.c.interpretation_exception_reason,m.workflow_instance.c.started_by)
         .join(m.workflow_instance,m.workflow_instance.c.id==m.workflow_action.c.instance_id).where(m.workflow_instance.c.entity_type=='version',m.workflow_instance.c.entity_id.in_(version_ids))).mappings()]
     metadata_corrections=[dict(r) for r in db.execute(sa.select(m.metadata_correction).where(
         m.metadata_correction.c.instrument_id==identifier).order_by(m.metadata_correction.c.created_at.desc())).mappings()]
@@ -933,6 +964,8 @@ def detail(db,actor,identifier,include_implementation_progress=False):
         cancellation=cancellations.get(version['id'])
         version.update(cancelled_draft=bool(cancellation),cancellation_reason=cancellation['reason'] if cancellation else None,
             cancelled_by=cancellation['actor_user_id'] if cancellation else None,cancelled_at=cancellation['event_at'] if cancellation else None)
+        if version['approval_status'] in PENDING_VERSION_STATUSES:
+            version['preparer_ids']=sorted(team_workflow.contributors(db,'version',version))
     statuses=[dict(r) for r in db.execute(sa.select(m.status_history).where(m.status_history.c.entity_id.in_(entities)).order_by(m.status_history.c.changed_at.desc())).mappings()]
     comments=[dict(r) for r in db.execute(sa.select(m.comment).where(m.comment.c.entity_id==identifier).order_by(m.comment.c.created_at)).mappings()]
     carried=[dict(r) for r in db.execute(sa.select(m.clause_carry_forward).where(m.clause_carry_forward.c.target_version_id.in_(version_ids))).mappings()] if version_ids else []

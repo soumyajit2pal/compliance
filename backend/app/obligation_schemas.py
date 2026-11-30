@@ -43,11 +43,14 @@ class ProcessMap(Input):
     criticality:Criticality='MEDIUM'
 
 
+OBLIGATION_STATEMENT_MAX_LENGTH=20000
+
+
 class ObligationInput(Input):
     custom_fields: dict[str,str | None] = Field(default_factory=dict,max_length=120)
     primary_clause_id:str
     title:str=Field(min_length=3,max_length=500)
-    statement:str=Field(min_length=10,max_length=20000)
+    statement:str=Field(min_length=10,max_length=OBLIGATION_STATEMENT_MAX_LENGTH)
     internal_interpretation:str=Field(min_length=10,max_length=20000)
     category_id:str
     obligation_nature:str|None=Field(default=None,min_length=1,max_length=40)
@@ -62,7 +65,7 @@ class ObligationInput(Input):
     certification_required_flag:bool=False
     reporting_required_flag:bool=False
     retention_required_flag:bool=False
-    regulatory_owner_unit_id:str
+    regulatory_owner_unit_id:str|None=None
     business_owner_unit_id:str
     compliance_reviewer_user_id:str
     effective_from:date
@@ -110,6 +113,7 @@ class Revision(Input):
 
 class OwnershipChange(Revision):
     expected_revision:int=Field(ge=1)
+    regulatory_owner_unit_id:str|None=None
     business_owner_unit_id:str
     compliance_reviewer_user_id:str
     owners:list[Owner]=Field(max_length=100)

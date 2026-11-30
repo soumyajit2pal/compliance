@@ -8,6 +8,11 @@ import { helpQuestions, helpTopics, roleHelp, type HelpLink, type HelpTopic } fr
 type HelpTab = 'guide' | 'roles' | 'troubleshooting';
 type IndexItem = { id: string; title: string; icon: string; detail?: string };
 
+function guideText(value: string) {
+  return value.split(/\*\*(.+?)\*\*/g).map((part, index) =>
+    index % 2 === 0 ? esc(part) : `<strong>${esc(part)}</strong>`).join('');
+}
+
 const shortcuts = [
   {label: 'My tasks', path: 'tasks', permissions: ['tasks'], icon: 'checkSquare', detail: 'See work and responses assigned to you'},
   {label: 'My decisions', path: 'approvals', permissions: ['approvals'], icon: 'shield', detail: 'Open your review and approval queue'},
@@ -52,11 +57,11 @@ function topicArticle(topic: HelpTopic, showLinks = true) {
       <h2>${esc(topic.title)}</h2><p>${esc(topic.summary)}</p></div></header>
     <p class="help-audience"><strong>Who it’s for</strong> ${esc(topic.audience)}</p>
     ${definitions ? `<section class="help-definitions"><h3>${esc(definitions.heading)}</h3><dl>${definitions.entries.map(([term, definition]) =>
-      `<dt>${esc(term)}</dt><dd>${esc(definition)}</dd>`).join('')}</dl></section>` : ''}
+      `<dt>${esc(term)}</dt><dd>${guideText(definition)}</dd>`).join('')}</dl></section>` : ''}
     <ol class="help-instructions" role="list">${topic.steps.map(([label, description], index) =>
-      `<li><span aria-hidden="true">${index + 1}</span><div><h3>${esc(label)}</h3><p>${esc(description)}</p></div></li>`).join('')}</ol>
-    <div class="help-outcome"><h3>What happens next</h3><p>${esc(topic.outcome)}</p></div>
-    ${topic.example ? `<div class="help-example"><h3>Example</h3><p>${esc(topic.example)}</p></div>` : ''}
+      `<li><span aria-hidden="true">${index + 1}</span><div><h3>${esc(label)}</h3><p>${guideText(description)}</p></div></li>`).join('')}</ol>
+    <div class="help-outcome"><h3>What happens next</h3><p>${guideText(topic.outcome)}</p></div>
+    ${topic.example ? `<div class="help-example"><h3>Example</h3><p>${guideText(topic.example)}</p></div>` : ''}
     ${destinations.length ? `<div class="help-article-links" aria-label="Related screens">${destinations.map(item => link(item.path, item.label, 'btn')).join('')}</div>` : ''}
   </article>`;
 }
@@ -65,7 +70,7 @@ function roleArticle(role: typeof roleHelp[number], showLink = true) {
   return `<article class="help-article">
     <header class="help-article-header"><span class="help-topic-icon">${icon('users')}</span><div>
       <h2>${esc(role.title)}</h2>${showLink && state.identity.roles.includes(role.code) ? '<p>Assigned to you</p>' : ''}</div></header>
-    <div class="help-role-duty"><h3>What you do</h3><p>${esc(role.duty)}</p><h3>When you can act</h3><p>${esc(role.limit)}</p></div>
+    <div class="help-role-duty"><h3>What you do</h3><p>${guideText(role.duty)}</p><h3>When you can act</h3><p>${guideText(role.limit)}</p></div>
     ${showLink ? `<div class="help-outcome"><h3>How access works</h3><p>Your approved roles define what you can do. Organisation scope defines which records you can reach. The workflow stage and named assignment determine who can act on a particular record.</p></div>
       <div class="help-article-links">${link(helpPath('guide', role.topic), 'Read workflow steps', 'btn')}</div>` : ''}
   </article>`;
@@ -75,7 +80,7 @@ function troubleshooting(selected?: string, print = false) {
   return `<section class="help-article help-questions"><header class="help-article-header"><span class="help-topic-icon">${icon('info')}</span><div>
     <h2>Troubleshooting</h2><p>Check what is blocking your next step.</p></div></header>
     <div class="help-question-list">${helpQuestions.map(question => `<details${print || question.id === selected ? ' open' : ''}>
-      <summary>${esc(question.title)}${icon('down')}</summary><p>${esc(question.answer)}</p></details>`).join('')}</div>
+      <summary>${esc(question.title)}${icon('down')}</summary><p>${guideText(question.answer)}</p></details>`).join('')}</div>
     <div class="help-outcome"><h3>What to include when asking for help</h3><p>Share the screen name, full record reference, current stage, time, attempted action and exact message. Include a request reference if the portal shows one. Mask credentials and personal information in screenshots.</p></div>
   </section>`;
 }
@@ -102,7 +107,7 @@ function searchResults(query: string, tab: HelpTab) {
     <div class="help-results-header"><h2>${results.length} ${results.length === 1 ? 'result' : 'results'} for “${esc(query)}”</h2>
       ${link(helpPath(tab), 'Clear search', 'btn small')}</div>
     ${results.length ? `<ul>${results.map(item => `<li><a href="#${esc(helpPath(item.tab, item.id))}">
-      <span class="help-topic-icon">${icon(item.icon)}</span><span><strong>${esc(item.title)}</strong><small>${esc(searchLabels[item.tab])}</small><p>${esc(item.summary)}</p></span>${icon('arrow')}</a></li>`).join('')}</ul>`
+      <span class="help-topic-icon">${icon(item.icon)}</span><span><strong>${esc(item.title)}</strong><small>${esc(searchLabels[item.tab])}</small><p>${guideText(item.summary)}</p></span>${icon('arrow')}</a></li>`).join('')}</ul>`
     : empty('No help topics match', 'Try a page name, a role or an error code such as 403.')}
   </section>`;
 }
@@ -131,7 +136,7 @@ export function renderHelp(_id, query = new URLSearchParams()) {
       <div class="help-search-box">
         <h2>Find help</h2>
         ${searchForm('view-filter', 'Search the guide', search, '<input type="hidden" name="topic" value="">')}
-        <p>Try “return for correction”, “Check Owner” or “403”.</p>
+        <p>Search a label you see on screen, such as “Lead regulatory department”, “Start work” or “Request proof”.</p>
       </div>
       ${tabs([['guide', 'Step-by-step help'], ['roles', 'Roles & responsibilities'], ['troubleshooting', 'Troubleshooting']], tab, 'help')}
       ${body}

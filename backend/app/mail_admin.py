@@ -7,6 +7,7 @@ import sqlalchemy as sa
 
 from . import mail_queue as queue, mail_settings as settings, models as m
 from .events import NOTIFICATION_WAKE, audit, new_id, now
+from .mail_diagnostics import describe
 from .pagination import page_metadata, page_query
 from .table_filters import choice_key, column_query
 
@@ -47,6 +48,7 @@ def job_detail(row):
     result.pop('email', None)
     result['type_label'] = JOB_TYPES[row['kind']]
     result['event_label'] = queue.event_label(row['notification_type']) if row['notification_type'] else result['type_label']
+    result['diagnostic'] = describe(row['last_error'])
     return result
 
 
@@ -86,6 +88,20 @@ def job_list(db, q, status, kind, start, end, pages, filters):
     return {'items': [job_detail(row) for row in rows], 'pagination': info}
 
 
+def requeue_job(db, identifier, *, event_only=False):
+    timestamp = now()
+    lifetime = sa.and_(J.kind == 'EVENT', J.created_at >= timestamp - queue.EVENT_LIFETIME)
+    if not event_only:
+        lifetime = sa.or_(lifetime, sa.and_(J.kind == 'TEST', J.created_at >= timestamp - queue.TEST_LIFETIME),
+                          sa.and_(J.kind == 'DIGEST', J.digest_day == queue.india_time(timestamp).date()))
+    changed = db.execute(m.email_job.update().where(J.id == identifier, J.status.in_(('FAILED', 'RETRY')), lifetime)
+        .values(status='PENDING', attempts=0, next_attempt_at=None, claim_token=None))
+    if not changed.rowcount:
+        raise HTTPException(409, 'Only unexpired failed or retrying jobs can be queued again.')
+    db.info[NOTIFICATION_WAKE] = True
+    return {'status': 'PENDING'}
+
+
 def install(app, get_db, current, runtime):
     @app.get(PATH + '/settings')
     def get_settings(db=Depends(get_db), actor=Depends(current)):
@@ -111,8 +127,8 @@ def install(app, get_db, current, runtime):
         if not settings.mailbox(recipient):
             raise HTTPException(422, 'Enter one valid test recipient email address.')
         config = settings.load(db, runtime)
-        if not settings.public(config, runtime)['test_ready']:
-            raise HTTPException(409, 'Save usable SMTP settings before sending a test.')
+        if problem := settings.test_problem(config, runtime.environment):
+            raise HTTPException(409, problem)
         identifier = new_id()
         db.execute(m.email_job.insert().values(id=identifier, kind='TEST', recipient_user_id=actor.id,
             recipient_address=recipient, dedupe_key='TEST:' + identifier, created_at=now()))
@@ -140,14 +156,6 @@ def install(app, get_db, current, runtime):
     @app.post(PATH + '/jobs/{identifier}/retry')
     def retry_job(identifier: str, db=Depends(get_db), actor=Depends(current)):
         actor.require({'ADMIN'})
-        timestamp = now()
-        changed = db.execute(m.email_job.update().where(J.id == identifier, J.status.in_(('FAILED', 'RETRY')),
-            sa.or_(sa.and_(J.kind == 'EVENT', J.created_at >= timestamp - queue.EVENT_LIFETIME),
-                   sa.and_(J.kind == 'TEST', J.created_at >= timestamp - queue.TEST_LIFETIME),
-                   sa.and_(J.kind == 'DIGEST', J.digest_day == queue.india_time(timestamp).date())))
-            .values(status='PENDING', attempts=0, next_attempt_at=None, claim_token=None))
-        if not changed.rowcount:
-            raise HTTPException(409, 'Only unexpired failed or retrying jobs can be queued again.')
+        result = requeue_job(db, identifier)
         audit(db, actor, 'system', settings.CODE, 'SMTP_JOB_REQUEUED', new={'job_id': identifier})
-        db.info[NOTIFICATION_WAKE] = True
-        return {'status': 'PENDING'}
+        return result

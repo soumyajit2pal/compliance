@@ -10,7 +10,7 @@ CLAUSES_SHEET = 'Clauses'
 GUIDANCE_SHEETS = {'How to fill', 'Example', 'Choices'}
 GUIDE_TITLE = 'Import existing regulatory records'
 CHOICE_LABELS = ['Regulator', 'Primary regulatory domain', 'Instrument type', 'Materiality',
-                 'Confidentiality', 'Regulatory owner department', 'Interpretation owner',
+                 'Confidentiality', 'Regulatory owner department', 'Interpretation contact',
                  'Additional affected domains']
 MULTI_VALUE_FIELDS = {'Additional affected domains'}
 FAMILY_RELATIONSHIPS = get_args(FamilyRelationshipType)
@@ -30,7 +30,7 @@ FIELDS = [
     ('confidentiality_code', 'Confidentiality', True, 'Use the same confidentiality as the uploaded source document.', 'Internal'),
     ('keywords', 'Search keywords', False, 'Separate search words with commas.', 'KYC, customer identification'),
     ('department_code', 'Regulatory owner department', True, 'Use the owning department shown in the portal and on the uploaded source.', 'Compliance Department'),
-    ('owner_username', 'Interpretation owner', True, 'Choose a person from the list, or enter the portal name or username. The person still needs Author access for the selected department.', 'Regulatory Author'),
+    ('owner_username', 'Interpretation contact', False, 'Leave blank or choose a person with Author access for the selected department.', 'Regulatory Author'),
     ('source_document_id', 'Source document ID', False, 'For a previously uploaded source, copy its document ID. Otherwise use Source file name and attach the file with the workbook. Choose one method.', ''),
     ('source_record_id', 'Existing register reference', False, 'Optional reference from your existing register, retained with the original row.', 'REGISTER-001'),
     ('additional_domain_codes', 'Additional affected domains', False,
@@ -81,7 +81,7 @@ LABELS = {key: label for key, label, *_ in FIELDS}
 LABELS.update({key: label for key, label, *_ in CLAUSE_FIELDS})
 ALIASES = {label.casefold(): key for key, label, *_ in FIELDS}
 ALIASES.update({label.casefold(): key for key, label, *_ in CLAUSE_FIELDS})
-ALIASES.update({'primary domain': 'domain_code', 'keywords': 'keywords',
+ALIASES.update({'primary domain': 'domain_code', 'keywords': 'keywords', 'interpretation owner': 'owner_username',
                 'source clause / para number': 'source_clause_reference',
                 'source clause number': 'source_clause_reference',
                 'other affected domains': 'additional_domain_codes',

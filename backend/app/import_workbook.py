@@ -159,7 +159,7 @@ def fill_choices(layout, values, generated_at=None):
                 'Refreshed from Oracle: ' + generated_at.strftime('%d/%m/%Y %H:%M IST'),
                 'These choices are a snapshot at download time. Import checks the current database again.']),
                 (GUIDE_REFRESH_ROW + 1, ['Refresh the lists', 'Download a fresh template when starting a new import.',
-                'Choose an interpretation owner for the selected department. A listed person may cover only some departments.'])]:
+                'Leave the interpretation contact blank or choose an Author for the selected department.'])]:
             row = ET.SubElement(guide_data, _tag('row'), {'r': str(number), 'ht': '60', 'customHeight': '1'})
             for index, value in enumerate(items):
                 _literal(row, chr(65 + index) + str(number), value, guide_styles[index])

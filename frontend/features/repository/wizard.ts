@@ -100,14 +100,15 @@ export async function instrumentWizard(query=new URLSearchParams()) {
       'Choose the department responsible for maintaining this source.',
     ) +
     field(
-      'Interpretation owner',
+      'Interpretation contact',
       select(
         'interpretation_owner_user_id',
         people,
-        state.identity.user.id,
+        '',
         'full_name',
-        'required ' + referenceAssignee('AUTHOR', 'regulatory_owner_unit_id'),
+        referenceAssignee('AUTHOR', 'regulatory_owner_unit_id'),
       ),
+      'Optional. Any Author scoped to the department can propose interpretations.',
     ) +
     `<div class="full">${note('The regulatory owner department is mandatory. Source interpretation, review and approval remain independently governed.')}</div>`;
   const source = `<div class="full">${detailFields([
@@ -166,7 +167,7 @@ function summary(form) {
       ['Instrument type', esc(selected('instrument_type_id'))],
       ['Materiality', esc(title(values.materiality))],
       ['Owner department', esc(selected('regulatory_owner_unit_id'))],
-      ['Interpretation owner', esc(selected('interpretation_owner_user_id'))],
+      ['Interpretation contact', form.elements.namedItem('interpretation_owner_user_id').value ? esc(selected('interpretation_owner_user_id')) : 'None assigned'],
       ['Confidentiality', esc(selected('confidentiality_class_id'))],
       ['Source document', esc(form.elements.source_file.files[0]?.name || 'Not selected'), true],
       ...(form.dataset.familyParent?[

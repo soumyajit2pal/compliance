@@ -27,6 +27,10 @@ def require(actor,roles={'AUTHOR','REVIEWER'}):require_migration(actor,roles)
 
 
 def template(db,actor):
+    from .user_access import assignment_rows
+    owner_roles=set(service.ROLE.values())
+    owner_choices={grant['user_id'] for grant in assignment_rows(db) if grant['effective_flag']
+                   and grant['role_code'] in owner_roles}
     choices={key:[] for key in excel.CHOICE_KEYS};references=[]
     for key in choices:
         if key in excel.ENUMS:choices[key]=list(excel.ENUMS[key]);continue
@@ -38,7 +42,8 @@ def template(db,actor):
                 display=f"{row.get('source_clause_reference') or 'Unnumbered'} · {(row.get('heading') or row.get('instrument_title') or 'Source clause')[:90]} · edition {row['version_number']} [{row['code']}]"
                 choices[key].append(display);references.append(['Primary / supporting clause',display,row['code'],row['instrument_title']])
         else:
-            rows=[dict(row) for row in db.execute(sa.select(table)).mappings() if current_master(row)]
+            rows=[dict(row) for row in db.execute(sa.select(table)).mappings()
+                  if current_master(row) and (table is not m.user or row['id'] in owner_choices)]
             names=Counter(str(row.get('name') or '').casefold() for row in rows)
             for row in rows:
                 code=row.get('username') or row.get('code');name=row.get('full_name') or row.get('name') or code

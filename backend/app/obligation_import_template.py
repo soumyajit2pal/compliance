@@ -19,7 +19,7 @@ FIELDS={
   ('criticality','Criticality',True,'Choose Critical, High, Medium or Low.','High'),
   ('breach_consequence','Breach consequence',True,'Explain the consequence of failing this requirement.','An account may be opened without complete identification evidence.'),
   ('evidence_standard','Evidence requirement',True,'Describe the records needed to demonstrate that the requirement was met.','Retain the checked identification record and reviewer confirmation.'),
-  ('regulatory_owner_unit_id','Lead regulatory department',True,'Choose the department governing this requirement. This is separate from the business department.','Choose from Choices'),
+  ('regulatory_owner_unit_id','Lead regulatory department',False,'Blank uses the approved domain owner or Compliance when no owner is assigned. Select a department for an approved exception.','Leave blank to use the default'),
   ('business_owner_unit_id','Accountable business department',True,'Choose the department accountable for execution. Add all named owners in Owners.','Choose from Choices'),
   ('compliance_reviewer_user_id','Compliance reviewer',True,'Choose a person with Reviewer access for the lead regulatory department, independent of the maker and final approver.','Choose from Choices'),
   ('effective_from','Effective from',True,'Use an Excel date, DD/MM/YYYY or YYYY-MM-DD.','01/11/2026'),
@@ -33,9 +33,9 @@ FIELDS={
  ],
  'Owners':[
   ('import_reference','Import reference',True,'Match one Obligations row. Add one row per named assignment.','OBL-001'),
-  ('owner_role','Owner role',True,'Choose Regulatory owner, Business owner, Check owner, Evidence owner or Data owner. Compliance reviewer is assigned on Obligations.','Business owner'),
+  ('owner_role','Owner role',True,'Choose Regulatory owner, Business owner, Check owner, Evidence owner or Data owner. Choose the Compliance reviewer on Obligations.','Business owner'),
   ('org_unit_id','Owner department',True,'Choose the department for this assignment. The person must hold the required role for this department.','Choose from Choices'),
-  ('user_id','Named owner',True,'Choose a person from Choices. Business, Check and Evidence owners must be independent of the maker and reviewer.','Choose from Choices'),
+  ('user_id','Named owner',True,'Choose a person from Choices. Business, Check, Evidence and Data owners must be independent of the maker and reviewer.','Choose from Choices'),
   ('primary_owner_flag','Primary owner',False,'Choose Yes for exactly one Regulatory owner and one Business owner per obligation. Other assignments can be No.','Yes'),
  ],
  'Applicability':[
@@ -92,6 +92,7 @@ def friendly_value(key,value):
         for name,code in choices.items():
             if text.casefold()==name.casefold() or token==code:return code
         if key=='owner_role' and token=='CONTROL_OWNER':return 'CONTROL'
+        if key=='owner_role' and token=='EVIDENCE_OWNER':return 'EVIDENCE'
         if key=='applicability_status' and token=='PARTIALLY_APPLICABLE':return token
         if key in {'effective_from','effective_to','next_review_date','task_due_date'} and text:
             for pattern in ['%d/%m/%Y','%Y-%m-%d']:

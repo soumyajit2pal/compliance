@@ -34,12 +34,13 @@ def items(db,identifier):
         .order_by(m.owner_change_assignment.c.created_at,m.owner_change_assignment.c.id)).mappings()]
 
 
-def signature(owner):return (owner['owner_role'],owner['org_unit_id'],owner['user_id'],bool(owner['primary_owner_flag']))
+def lead_unit(row,proposal):
+    return proposal['proposed_lead_unit_id'] or row['regulatory_owner_unit_id']
 
 
 def proposal_input(db,row,proposal,assignments):
     value=obl.input_for(db,row)
-    value.update(business_owner_unit_id=proposal['business_owner_unit_id'],compliance_reviewer_user_id=proposal['compliance_reviewer_user_id'],
+    value.update(regulatory_owner_unit_id=lead_unit(row,proposal),business_owner_unit_id=proposal['business_owner_unit_id'],compliance_reviewer_user_id=proposal['compliance_reviewer_user_id'],
         owners=[{key:item[key] for key in ['owner_role','org_unit_id','user_id','primary_owner_flag']} for item in assignments])
     return ObligationInput(**value)
 
@@ -52,7 +53,8 @@ def validators(assignments,maker):
 
 def validate(db,row,proposal,assignments):
     maker=actor_for(db,proposal['created_by'])
-    obl.validate(db,maker,proposal_input(db,row,proposal,assignments),retained=row)
+    lead=lead_unit(row,proposal)
+    obl.validate(db,maker,proposal_input(db,row,proposal,assignments),retained=row,lead_transfer=True)
     for role in ['REGULATORY','BUSINESS','CONTROL']:
         if not any(item['owner_role']==role and (role=='CONTROL' or item['primary_owner_flag']) for item in assignments):
             raise HTTPException(422,'The proposed assignments require primary Regulatory and Business owners and at least one Check owner.')
@@ -60,22 +62,23 @@ def validate(db,row,proposal,assignments):
     operational={item['user_id'] for item in assignments if item['owner_role']!='REGULATORY' or item['user_id']!=proposal['created_by']}
     if proposal['created_by'] in responders or proposal['compliance_reviewer_user_id'] in operational:
         raise HTTPException(422,'Owner acceptance must be independent of the request author and Compliance reviewer.')
-    obl.eligible(db,proposal['compliance_reviewer_user_id'],'REVIEWER',row['regulatory_owner_unit_id'],(proposal['created_by'],))
+    obl.eligible(db,proposal['compliance_reviewer_user_id'],'REVIEWER',lead,(proposal['created_by'],))
     excluded={row['created_by'],proposal['created_by'],proposal['compliance_reviewer_user_id'],*[i['user_id'] for i in assignments],
         *[o['user_id'] for o in obl.rows(db,m.obligation_owner,row['id']) if o['user_id']]}
-    obl.eligible(db,proposal['approver_user_id'],'APPROVER',row['regulatory_owner_unit_id'],excluded)
+    obl.eligible(db,proposal['approver_user_id'],'APPROVER',lead,excluded)
 
 
 def submit(db,actor,row,payload):
     guard_parent(db,row)
     if pending(db,row['id']):raise HTTPException(409,'An ownership change is already pending for this obligation.')
     if not payload.approver_id:raise HTTPException(422,'Choose an independent final Approver for the ownership change.')
-    current={signature(owner):owner for owner in obl.rows(db,m.obligation_owner,row['id'])}
+    current={obl.owner_signature(owner):owner for owner in obl.rows(db,m.obligation_owner,row['id'])}
     assignments=[]
     for owner in payload.owners:
-        value=owner.model_dump();previous=current.get(signature(value))
+        value=owner.model_dump();previous=current.get(obl.owner_signature(value))
         assignments.append({**value,'id':new_id(),'previous_owner_id':previous['id'] if previous else None})
     proposal={'id':new_id(),'obligation_id':row['id'],'created_by':actor.id,'baseline_revision':row['edit_revision'],
+        'proposed_lead_unit_id':payload.regulatory_owner_unit_id,
         'business_owner_unit_id':payload.business_owner_unit_id,'compliance_reviewer_user_id':payload.compliance_reviewer_user_id,
         'approver_user_id':payload.approver_id,'reason':payload.reason,'approval_status':'IN_REVIEW'}
     validate(db,row,proposal,assignments)
@@ -88,7 +91,8 @@ def submit(db,actor,row,payload):
         db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow,stage=stage,assignee_user_id=recipient,due_at=at+timedelta(days=days)))
     notify(db,'obligation',row['id'],proposal['compliance_reviewer_user_id'],'OWNERSHIP_REVIEW_ASSIGNED',workflow+':REVIEW')
     history(db,actor,ENTITY,proposal['id'],None,'COMPLIANCE_REVIEW',payload.reason)
-    audit(db,actor,'obligation',row['id'],'OWNERSHIP_CHANGE_REQUESTED',new={'change_id':proposal['id'],'owners':assignments,
+    audit(db,actor,'obligation',row['id'],'OWNERSHIP_CHANGE_REQUESTED',old={'regulatory_owner_unit_id':row['regulatory_owner_unit_id']},
+        new={'change_id':proposal['id'],'owners':assignments,'regulatory_owner_unit_id':lead_unit(row,proposal),
         'business_owner_unit_id':payload.business_owner_unit_id,'compliance_reviewer_user_id':payload.compliance_reviewer_user_id},reason=payload.reason)
     return {'id':row['id'],'change_id':proposal['id'],'edit_revision':row['edit_revision'],'created_revision':False,'changed':True,'submitted_for_review':True}
 
@@ -107,14 +111,16 @@ def check_task(db,actor,row,proposal,task,assignments):
         excluded={proposal['created_by'],*[i['user_id'] for i in assignments if i['owner_role']!='REGULATORY' or i['user_id']!=proposal['created_by']]}
         if role=='APPROVER':excluded.update([row['created_by'],proposal['compliance_reviewer_user_id'],*[i['user_id'] for i in assignments],
             *[o['user_id'] for o in obl.rows(db,m.obligation_owner,row['id']) if o['user_id']]])
-        actor.require({role},row['regulatory_owner_unit_id'])
-        obl.eligible(db,actor.id,role,row['regulatory_owner_unit_id'],excluded)
+        lead=lead_unit(row,proposal)
+        actor.require({role},lead)
+        obl.eligible(db,actor.id,role,lead,excluded)
 
 
 def apply(db,actor,row,proposal,assignments):
     at=now();effective=max(today(),row['effective_from']);current=obl.rows(db,m.obligation_owner,row['id'])
+    lead=lead_unit(row,proposal)
     retained={i['previous_owner_id'] for i in assignments if i['previous_owner_id']}
-    reviewer=next((o for o in current if o['owner_role']=='COMPLIANCE_REVIEWER' and o['user_id']==proposal['compliance_reviewer_user_id'] and o['org_unit_id']==row['regulatory_owner_unit_id']),None)
+    reviewer=next((o for o in current if o['owner_role']=='COMPLIANCE_REVIEWER' and o['user_id']==proposal['compliance_reviewer_user_id'] and o['org_unit_id']==lead),None)
     if reviewer:retained.add(reviewer['id'])
     db.execute(m.obligation_owner_change.update().where(m.obligation_owner_change.c.id==proposal['id']).values(
         approval_status='APPROVED',approved_by=actor.id,approved_at=at,effective_from=effective))
@@ -131,13 +137,17 @@ def apply(db,actor,row,proposal,assignments):
             if item['task_id']:db.execute(m.obligation_validation_task.insert().values(id=new_id(),owner_id=owner_id,task_id=item['task_id']))
         db.execute(m.owner_change_assignment.update().where(m.owner_change_assignment.c.id==item['id']).values(applied_owner_id=owner_id))
     if not reviewer:
-        db.execute(m.obligation_owner.insert().values(id=new_id(),obligation_id=row['id'],org_unit_id=row['regulatory_owner_unit_id'],
+        db.execute(m.obligation_owner.insert().values(id=new_id(),obligation_id=row['id'],org_unit_id=lead,
             user_id=proposal['compliance_reviewer_user_id'],owner_role='COMPLIANCE_REVIEWER',primary_owner_flag=0,
             effective_from=effective,effective_to=row['effective_to'],**approval))
     db.execute(m.compliance_obligation.update().where(m.compliance_obligation.c.id==row['id']).values(
-        business_owner_unit_id=proposal['business_owner_unit_id'],compliance_reviewer_user_id=proposal['compliance_reviewer_user_id'],edit_revision=row['edit_revision']+1))
+        regulatory_owner_unit_id=lead,business_owner_unit_id=proposal['business_owner_unit_id'],
+        compliance_reviewer_user_id=proposal['compliance_reviewer_user_id'],edit_revision=row['edit_revision']+1))
     db.execute(m.obligation_owner_change.update().where(m.obligation_owner_change.c.id==proposal['id']).values(applied_at=at))
-    audit(db,actor,'obligation',row['id'],'OWNERSHIP_CHANGE_APPLIED',old={'owners':current},new={'change_id':proposal['id'],'ended_owner_ids':ending,'effective_from':effective},reason=proposal['reason'])
+    audit(db,actor,'obligation',row['id'],'OWNERSHIP_CHANGE_APPLIED',
+        old={'owners':current,'regulatory_owner_unit_id':row['regulatory_owner_unit_id'],'business_owner_unit_id':row['business_owner_unit_id']},
+        new={'change_id':proposal['id'],'ended_owner_ids':ending,'effective_from':effective,
+            'regulatory_owner_unit_id':lead,'business_owner_unit_id':proposal['business_owner_unit_id']},reason=proposal['reason'])
     for recipient in {proposal['created_by'],*[o['user_id'] for o in current if o['user_id']],*[i['user_id'] for i in assignments]}:
         notify(db,'obligation',row['id'],recipient,'OWNERSHIP_CHANGE_APPROVED',proposal['id']+':APPLIED')
 

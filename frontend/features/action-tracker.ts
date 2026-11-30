@@ -9,6 +9,8 @@ import { esc,title,ref,badge,statusTag,link,input,select } from '../ui/component
 import { heading, pageHelp } from '../ui/layout.ts';
 import { table,tablePanel } from '../ui/widgets.ts';
 import { icon } from '../ui/icons.ts';
+import { deliveryPhase } from '../core/delivery-progress.ts';
+import { workResponsible } from './delivery-progress.ts';
 
 const stages=[['OPEN','Open'],['IN_PROGRESS','In progress'],['PENDING_VALIDATION','In review'],['COMPLETED','Completed']];
 const statuses=[...stages,['DRAFT','Draft'],['CANCELLED','Cancelled']];
@@ -21,7 +23,6 @@ function dateValue(value){
 }
 const dueDate=(value)=>{const day=dateValue(value);return day?dayFormat.format(day):'No target date';};
 const statusLabel=(status)=>statuses.find(([key])=>key===status)?.[1]||title(status);
-const stateBadge=(status)=>statusTag(statusLabel(status),status==='COMPLETED'?'green':status==='PENDING_VALIDATION'?'amber':'neutral');
 function validMonth(value){return /^\d{4}-(0[1-9]|1[0-2])$/.test(value||'')&&!value.startsWith('0000')?value:bankToday().slice(0,7);}
 function monthStep(month,delta){const date=new Date(month+'-01T12:00:00Z');date.setUTCMonth(date.getUTCMonth()+delta);return date.getUTCFullYear()>0&&date.getUTCFullYear()<10000?date.toISOString().slice(0,7):month;}
 function href(query,changes={}){const q=withoutPaging(new URLSearchParams(query));for(const [key,value] of Object.entries(changes))value===null?q.delete(key):q.set(key,String(value));return 'actions?'+q.toString();}
@@ -29,26 +30,43 @@ function actionHref(action,query){return 'actions/'+encodeURIComponent(action.id
 function initials(name){return String(name||'?').split(/\s+/).filter(Boolean).slice(0,2).map(part=>Array.from(part)[0]).join('').toUpperCase();}
 function criticality(action){return String(action.criticality||action.priority||'MEDIUM');}
 function criticalTag(action){const level=criticality(action);return `<span class="at-criticality" data-level="${esc(level)}" title="Obligation criticality: ${esc(title(level))}"><span aria-hidden="true">◆</span>${esc(title(level))}</span>`;}
-function stageRail(status){const position={OPEN:0,IN_PROGRESS:1,PENDING_VALIDATION:2,COMPLETED:3}[status]||0;return `<div class="at-stage-rail" aria-hidden="true">${[1,2,3].map(step=>`<span class="${step<=position?'reached':''}"></span>`).join('')}</div><span class="sr-only">Workflow stage: ${esc(statusLabel(status))}</span>`;}
-function card(action,query,showStatus=false){
+function nextAction(action,phase){
+ if(phase.key==='PENDING_VALIDATION'&&action.retained_validation_required_flag)return 'Open work to see the current review step';
+ const name=workResponsible(action,phase.role);
+ return phase.next+(name?' · '+name:'');
+}
+function workStatus(action){
+ const phase=deliveryPhase(action);
+ return `<div class="at-work-stage">${statusTag(phase.label,phase.tone)}<small><span class="sr-only">Next step </span>${esc(nextAction(action,phase))}</small>${reviewedThrough(action)}</div>`;
+}
+function reviewedThrough(action){
+ return action.reviewed_through?`<small>Reviewed through ${esc(dueDate(action.reviewed_through))}</small>`:'';
+}
+function card(action,query){
  const owner=ref('user',action.owner_user_id),department=ref('organisational_unit',action.owner_unit_id);
- return `<a class="at-card" href="#${esc(actionHref(action,query))}" data-action-id="${esc(action.id)}" title="${esc(action.description)}"><div class="at-card-top"><span class="at-code">${esc(action.code)}</span>${criticalTag(action)}</div><h3>${esc(action.description)}</h3><p class="at-obligation" title="${esc(action.obligation_title)}">${esc(action.obligation_code||'Obligation')} · ${esc(action.obligation_title)}</p>${showStatus?`<div class="at-card-status">${stateBadge(action.record_status)}</div>`:''}<div class="at-card-bottom"><span class="at-owner" title="${esc(owner+' · '+department)}"><span class="at-avatar" aria-hidden="true">${esc(initials(owner))}</span><span><strong>${esc(owner)}</strong><small>${esc(department)}</small></span></span><span class="at-due ${action.overdue?'is-overdue':''}">${icon('calendar')}<span><time datetime="${esc(action.current_due_date||'')}">${esc(dueDate(action.current_due_date))}</time>${action.overdue?'<small>Overdue</small>':''}</span></span></div>${action.original_due_date!==action.current_due_date?`<p class="at-original">Original target ${esc(dueDate(action.original_due_date))}</p>`:''}${stageRail(action.record_status)}</a>`;
+ return `<a class="at-card" href="#${esc(actionHref(action,query))}" data-action-id="${esc(action.id)}" title="${esc(action.description)}"><div class="at-card-top"><span class="at-code">${esc(action.code)}</span>${criticalTag(action)}</div><h3>${esc(action.description)}</h3><p class="at-obligation" title="${esc(action.obligation_title)}">${esc(action.obligation_code||'Obligation')} · ${esc(action.obligation_title)}</p>${workStatus(action)}<div class="at-card-bottom"><span class="at-owner" title="${esc(owner+' · '+department)}"><span class="at-avatar" aria-hidden="true">${esc(initials(owner))}</span><span><strong>${esc(owner)}</strong><small>${esc(department)}</small></span></span><span class="at-due ${action.overdue?'is-overdue':''}">${icon('calendar')}<span><time datetime="${esc(action.current_due_date||'')}">${esc(dueDate(action.current_due_date))}</time>${action.overdue?'<small>Overdue</small>':''}</span></span></div>${action.original_due_date!==action.current_due_date?`<p class="at-original">Original target ${esc(dueDate(action.original_due_date))}</p>`:''}</a>`;
 }
 function board(rows,query){
  const extra=[...new Set([...rows.map(a=>a.record_status),...(query.get('status')?[query.get('status')]:[])])].filter(status=>!stages.some(([key])=>key===status));
  const columns=query.get('status')?[[query.get('status'),statusLabel(query.get('status'))]]:[...stages,...extra.map(status=>[status,statusLabel(status)])];
  return `<div class="at-board-scroll" role="region" aria-label="Compliance work by workflow stage" tabindex="0"><div class="at-board ${query.get('status')?'at-board-filtered':''}">${columns.map(([status,label])=>{const items=rows.filter(a=>a.record_status===status);return `<section class="at-column" data-status="${esc(status)}" aria-label="${esc(label)} work items"><header><h2>${esc(label)}</h2><span class="at-count" aria-label="${items.length} work items">${items.length}</span></header><div class="at-cards">${items.length?items.map(a=>card(a,query)).join(''):'<p class="at-column-empty">No work items in this stage</p>'}</div></section>`;}).join('')}</div></div>`;
 }
-function list(rows,query){return tablePanel(table(['Work item / obligation','Owner / department','Criticality','Priority','Internal target','Status'],rows.map(a=>[
- link(actionHref(a,query),a.description)+`<small>${esc(a.code)} · ${esc(a.obligation_title)}</small>`,esc(ref('user',a.owner_user_id))+`<small>${esc(ref('organisational_unit',a.owner_unit_id))}</small>`,criticalTag(a),esc(title(a.priority)),esc(dueDate(a.current_due_date))+(a.overdue?' '+badge('OVERDUE'):'')+(a.original_due_date!==a.current_due_date?`<small>Original ${esc(dueDate(a.original_due_date))}</small>`:''),stateBadge(a.record_status),
+function list(rows,query){return tablePanel(table(['Work item / obligation','Owner / department','Criticality','Priority','Internal target','Progress and next step'],rows.map(a=>[
+ link(actionHref(a,query),a.description)+`<small>${esc(a.code)} · ${esc(a.obligation_title)}</small>`,esc(ref('user',a.owner_user_id))+`<small>${esc(ref('organisational_unit',a.owner_unit_id))}</small>`,criticalTag(a),esc(title(a.priority)),esc(dueDate(a.current_due_date))+(a.overdue?' '+badge('OVERDUE'):'')+(a.original_due_date!==a.current_due_date?`<small>Original ${esc(dueDate(a.original_due_date))}</small>`:''),workStatus(a),
  ]),{caption:'Authorised work items matching the shared tracker filters',pageKey:'action-tracker'}));}
 function calendar(rows,query,month){
  const first=new Date(month+'-01T12:00:00Z'),label=monthFormat.format(first),offset=(first.getUTCDay()+6)%7;
  const inMonth=rows.filter(a=>dateValue(a.current_due_date)&&String(a.current_due_date).startsWith(month+'-'));
  const byDay=new Map<string,any[]>();for(const a of inMonth){const day=String(a.current_due_date).slice(0,10);byDay.set(day,[...(byDay.get(day)||[]),a]);}
- const event=(a)=>`<a href="#${esc(actionHref(a,query))}" class="at-event" data-status="${esc(a.record_status)}" data-action-id="${esc(a.id)}" title="${esc(a.code+' · '+a.description+' · '+ref('user',a.owner_user_id)+' · '+statusLabel(a.record_status))}"><span class="at-event-code">${esc(a.code)} · ${esc(statusLabel(a.record_status))}</span><strong>${esc(a.description)}</strong></a>`;
+ const event=(a)=>{
+   const phase=deliveryPhase(a);
+   return `<a href="#${esc(actionHref(a,query))}" class="at-event" data-status="${esc(a.record_status)}" data-action-id="${esc(a.id)}"
+     title="${esc(a.code+' · '+phase.label+' · '+nextAction(a,phase))}">
+     <span class="at-event-code">${esc(a.code)} · ${esc(phase.label)}</span>
+     <strong>${esc(a.description)}</strong><small class="at-event-next">${esc(nextAction(a,phase))}</small>${reviewedThrough(a)}</a>`;
+ };
  const cells=Array.from({length:42},(_,i)=>{const date=new Date(first);date.setUTCDate(1-offset+i);const iso=date.toISOString().slice(0,10),inside=iso.startsWith(month+'-');return `<td class="${inside?'':'outside-month'} ${iso===bankToday()?'at-today':''}"><time datetime="${iso}" aria-label="${esc(dayFormat.format(date))}">${date.getUTCDate()}</time>${inside?(byDay.get(iso)||[]).map(event).join(''):''}</td>`;});
- const agenda=[...byDay].sort(([a],[b])=>a.localeCompare(b)).map(([day,actions])=>`<section class="at-agenda-day"><h3>${esc(dueDate(day))}<span>${actions.length}</span></h3>${actions.map(a=>card(a,query,true)).join('')}</section>`).join('');
+ const agenda=[...byDay].sort(([a],[b])=>a.localeCompare(b)).map(([day,actions])=>`<section class="at-agenda-day"><h3>${esc(dueDate(day))}<span>${actions.length}</span></h3>${actions.map(a=>card(a,query)).join('')}</section>`).join('');
  return `<section class="at-calendar-view" aria-label="${esc(label)} compliance work calendar"><div class="at-calendar-toolbar"><div class="actions">${link(href(query,{month:monthStep(month,-1)}),'← Previous','btn small')}${link(href(query,{month:bankToday().slice(0,7)}),'This month','btn small')}${link(href(query,{month:monthStep(month,1)}),'Next →','btn small')}</div><form id="action-tracker-month"><label for="at-month">Month</label><input id="at-month" name="month" type="month" value="${month}" required><button class="btn small" type="submit">Go</button></form></div><p class="at-calendar-summary">${inMonth.length} work item${inMonth.length===1?'':'s'} due in ${esc(label)} · ${rows.length} matching all filters</p><div class="at-calendar-scroll" role="region" aria-label="Monthly targets" tabindex="0"><table class="at-calendar"><caption class="sr-only">Current internal target dates in ${esc(label)}</caption><thead><tr>${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(day=>`<th scope="col">${day}</th>`).join('')}</tr></thead><tbody>${Array.from({length:6},(_,week)=>'<tr>'+cells.slice(week*7,week*7+7).join('')+'</tr>').join('')}</tbody></table></div><div class="at-agenda">${agenda||`<p class="at-empty">No work items are due in ${esc(label)} with these filters.</p>`}</div></section>`;
 }
 export async function actionTrackerPage(query=new URLSearchParams()){

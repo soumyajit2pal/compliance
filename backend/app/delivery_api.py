@@ -1,10 +1,14 @@
 """Week 5 routes reuse real sessions, LDAP readiness, CSRF and caller transactions."""
 import hashlib,json
+from datetime import date
 import sqlalchemy as sa
 from fastapi import Depends,Request,Response,UploadFile,File,Form,HTTPException,Query
 from fastapi.responses import FileResponse
 from . import delivery as d,delivery_schemas as c,delivery_reporting as reporting,models as m,repository as repo
 from .events import audit
+from . import delivery_early_review as early_review
+from . import delivery_proof_requests as proof_requests
+from . import delivery_batch as batch
 from .pagination import page_query,paginate
 from .storage import stored_path
 from . import upload_policy
@@ -12,10 +16,35 @@ from .access import READ_ROLES
 from . import mail_settings
 
 
+async def evidence_upload(db, metadata, file):
+ try:payload=c.EvidenceInput.model_validate_json(metadata)
+ except ValueError as exc:raise HTTPException(422,'Complete the required evidence metadata.') from None
+ limits,_=upload_policy.configuration(db) if file else (None,None)
+ data=await upload_policy.read_upload(file,limits.evidence_mib) if file else None
+ return payload, data
+
+
 def install(app,get_db,current):
+ @app.get('/api/actions/assignment-scopes')
+ def assignment_scopes(obligation_id:str,db=Depends(get_db),actor=Depends(current)):
+  return d.assignment_scopes(db,actor,obligation_id)
+
+ @app.get('/api/actions/assignment-defaults')
+ def assignment_defaults(obligation_id:str,unit_id:str,period_from:date|None=None,db=Depends(get_db),actor=Depends(current)):
+  return d.assignment_context(db,actor,obligation_id,unit_id,period_from)
+
  @app.get('/api/actions/assignees')
  def assignees(obligation_id:str,role:str,unit_id:str,db=Depends(get_db),actor=Depends(current)):
   return d.assignees(db,actor,obligation_id,role,unit_id)
+ @app.get('/api/actions/{identifier}/extension-approvers')
+ def extension_approvers(identifier:str,db=Depends(get_db),actor=Depends(current)):
+  return d.extension_approvers(db,actor,identifier)
+ @app.get('/api/actions/assignment-conflicts')
+ def assignment_conflicts(obligation_id:str,period_from:date,period_to:date,action_type:str,db=Depends(get_db),actor=Depends(current)):
+  return batch.existing(db,actor,obligation_id,period_from,period_to,action_type)
+ @app.post('/api/actions/batch')
+ def assign_batch(payload:c.AssignmentBatch,db=Depends(get_db),actor=Depends(current)):
+  return batch.assign(db,actor,payload)
  @app.get('/api/actions')
  def listing(request:Request,paging=Depends(page_query),db=Depends(get_db),actor=Depends(current)):
   return paginate(d.listing(db,actor,dict(request.query_params)),**paging)
@@ -23,21 +52,56 @@ def install(app,get_db,current):
  def create(payload:c.ActionInput,db=Depends(get_db),actor=Depends(current)):return d.create(db,actor,payload)
  @app.get('/api/actions/{identifier}')
  def detail(identifier:str,db=Depends(get_db),actor=Depends(current)):return d.detail(db,actor,identifier)
+ @app.put('/api/actions/{identifier}/assignment')
+ def edit_assignment(identifier:str,payload:c.AssignmentEdit,db=Depends(get_db),actor=Depends(current)):
+  return d.edit_assignment(db,actor,identifier,payload)
+ @app.get('/api/actions/{identifier}/reassignment-candidates')
+ def reassignment_candidates(identifier:str,db=Depends(get_db),actor=Depends(current)):
+  return d.reassignment_candidates(db,actor,identifier)
+ @app.put('/api/actions/{identifier}/owner')
+ def reassign_work(identifier:str,payload:c.WorkReassignment,db=Depends(get_db),actor=Depends(current)):
+  return d.reassign_work(db,actor,identifier,payload)
  @app.post('/api/actions/{identifier}/start')
  def start(identifier:str,payload:c.Mutation,db=Depends(get_db),actor=Depends(current)):return d.start(db,actor,identifier,payload)
  @app.put('/api/actions/{identifier}/result')
  def save(identifier:str,payload:c.Result,db=Depends(get_db),actor=Depends(current)):return d.save_result(db,actor,identifier,payload)
  @app.post('/api/actions/{identifier}/submit')
- def submit(identifier:str,payload:c.Result,db=Depends(get_db),actor=Depends(current)):return d.save_result(db,actor,identifier,payload,True)
+ def submit(identifier:str,payload:c.FinalSubmission,db=Depends(get_db),actor=Depends(current)):return d.save_result(db,actor,identifier,payload,True)
+ @app.post('/api/actions/{identifier}/early-reviews')
+ def early_submit(identifier:str,payload:c.EarlyReviewInput,db=Depends(get_db),actor=Depends(current)):
+  return early_review.submit(db,actor,identifier,payload)
+ @app.post('/api/actions/{identifier}/early-reviews/{review_id}/decision')
+ def early_decide(identifier:str,review_id:str,payload:c.EarlyReviewDecision,db=Depends(get_db),actor=Depends(current)):
+  return early_review.decide(db,actor,identifier,review_id,payload)
  @app.post('/api/actions/{identifier}/decision')
  def decide(identifier:str,payload:c.Decision,request:Request,db=Depends(get_db),actor=Depends(current)):return d.decide_work(db,actor,identifier,payload,request.app.state.settings.storage)
+ @app.get('/api/actions/{identifier}/cancellation-approvers')
+ def cancellation_approvers(identifier:str,db=Depends(get_db),actor=Depends(current)):return d.cancellation_approvers(db,actor,identifier)
+ @app.post('/api/actions/{identifier}/cancellation-requests')
+ def request_cancellation(identifier:str,payload:c.CancellationRequest,db=Depends(get_db),actor=Depends(current)):return d.request_cancellation(db,actor,identifier,payload)
+ @app.post('/api/actions/{identifier}/cancellation-requests/{request_id}/decision')
+ def decide_cancellation(identifier:str,request_id:str,payload:c.CancellationDecision,db=Depends(get_db),actor=Depends(current)):return d.decide_cancellation(db,actor,identifier,request_id,payload)
  @app.post('/api/actions/{identifier}/evidence')
  async def evidence(identifier:str,request:Request,metadata:str=Form(...),file:UploadFile|None=File(default=None),db=Depends(get_db),actor=Depends(current)):
-  try:payload=c.EvidenceInput.model_validate_json(metadata)
-  except ValueError as exc:raise HTTPException(422,'Complete the required evidence metadata.') from None
-  limits,_=upload_policy.configuration(db) if file else (None,None)
-  data=await upload_policy.read_upload(file,limits.evidence_mib) if file else None
+  payload,data=await evidence_upload(db,metadata,file)
   return d.add_evidence(db,actor,identifier,payload,request.app.state.settings.storage,file.filename if file else None,data)
+ @app.get('/api/actions/{identifier}/proof-options')
+ def proof_options(identifier:str,db=Depends(get_db),actor=Depends(current)):return proof_requests.options(db,actor,identifier)
+ @app.post('/api/actions/{identifier}/proof-requests')
+ def request_proof(identifier:str,payload:c.ProofRequestInput,db=Depends(get_db),actor=Depends(current)):
+  return proof_requests.request_proof(db,actor,identifier,payload)
+ @app.post('/api/actions/{identifier}/proof-requests/{proof_id}/withdraw')
+ def withdraw_proof(identifier:str,proof_id:str,payload:c.Mutation,db=Depends(get_db),actor=Depends(current)):
+  return proof_requests.withdraw(db,actor,identifier,proof_id,payload)
+ @app.get('/api/work-proof-requests/{proof_id}')
+ def proof_context(proof_id:str,db=Depends(get_db),actor=Depends(current)):return proof_requests.detail(db,actor,proof_id)
+ @app.post('/api/work-proof-requests/{proof_id}/evidence')
+ async def provide_proof(proof_id:str,request:Request,metadata:str=Form(...),file:UploadFile|None=File(default=None),db=Depends(get_db),actor=Depends(current)):
+  payload,data=await evidence_upload(db,metadata,file)
+  return d.add_evidence(db,actor,None,payload,request.app.state.settings.storage,file.filename if file else None,data,proof_request_id=proof_id)
+ @app.post('/api/work-proof-requests/{proof_id}/ready')
+ def proof_ready(proof_id:str,payload:c.Mutation,db=Depends(get_db),actor=Depends(current)):
+  return proof_requests.ready(db,actor,proof_id,payload)
  @app.post('/api/actions/{identifier}/evidence-links')
  def reuse(identifier:str,payload:c.Link,db=Depends(get_db),actor=Depends(current)):return d.attach(db,actor,identifier,payload)
  @app.post('/api/actions/{identifier}/evidence-decision')

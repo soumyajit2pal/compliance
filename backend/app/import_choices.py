@@ -63,5 +63,5 @@ def database_choices(db, actor):
         'Materiality': names(m.risk_category, materiality=True),
         'Confidentiality': names(m.confidentiality_class),
         'Regulatory owner department': sorted([unit['name'] for unit in units], key=str.casefold),
-        'Interpretation owner': owners,
+        'Interpretation contact': owners,
     }

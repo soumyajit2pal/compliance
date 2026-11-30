@@ -47,7 +47,7 @@ function correctionSummaryForDialog(correction) {
   const names = {
     official_reference_number: 'Official reference', title: 'Title', short_title: 'Short title',
     applicability_date: 'Applicability date', materiality: 'Materiality',
-    regulatory_owner_unit_id: 'Regulatory owner unit', interpretation_owner_user_id: 'Interpretation owner',
+    regulatory_owner_unit_id: 'Regulatory owner department', interpretation_owner_user_id: 'Interpretation contact',
     keywords: 'Keywords', secondary_domain_ids: 'Additional affected domains',
   };
   return `<div class="metadata-correction-values">${Object.keys(proposed).map((key) => {
@@ -67,9 +67,9 @@ function openSourceVersionForm(edit = false) {
   const version = edit ? state.view.version : null;
   if (!edit && state.record.versions.some(isPendingEdition))
     throw new Error('An edition is already pending. Open the pending edition and complete approval or cancel the Draft before creating another.');
-  if (edit && (!version || version.approval_status !== 'DRAFT' || version.created_by !== state.identity.user.id ||
+  if (edit && (!version || version.approval_status !== 'DRAFT' ||
       !covered(instrument.regulatory_owner_unit_id, ['AUTHOR'])))
-    throw new Error('Only the maker can edit this edition while it is Draft.');
+    throw new Error('Author access to the Draft source edition is required.');
   const initial = edit && !version.supersedes_version_id;
   const approvedVersions = state.record.versions.filter((v) => v.approval_status === 'APPROVED')
     .map((v) => ({...v, name: 'Version ' + versionLabel(v.version_number) + (v.current_version_flag ? ' · Current' : '')}));
@@ -120,22 +120,22 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
         const approvers = await choosePeople('APPROVER', i.regulatory_owner_unit_id, [state.identity.user.id]);
         modal(
           'Request metadata correction',
-          `<div class="notice">Approved source content stays unchanged. Regulator, instrument type and primary domain are part of the permanent ID; issue/effective dates or source changes need a new source version. Confidentiality changes require administrator handling.</div>
+          `<div class="notice">The regulator, instrument type and primary domain form the permanent ID. Use a new source edition for source document, issue date or effective date changes. Contact an administrator for confidentiality changes.</div>
             <div class="grid">
-              ${field('Official reference number', input('official_reference_number', i.official_reference_number || '', 'text', 'maxlength="150"'))}
-              ${field('Title', input('title', i.title || '', 'text', 'required maxlength="500"'))}
+              ${field('Title', area('title', i.title || '', 'rows="2" required maxlength="500"'), '', 'full')}
               ${field('Short title', input('short_title', i.short_title || '', 'text', 'maxlength="250"'))}
+              ${field('Official reference number', input('official_reference_number', i.official_reference_number || '', 'text', 'maxlength="150"'))}
               ${field('Materiality', select('materiality', ['CRITICAL','HIGH','MEDIUM','LOW'].map((id) => ({id,name:title(id)})), i.materiality, 'name', 'required'))}
               ${field('Applicability date', input('applicability_date', i.applicability_date || '', 'date'))}
-              ${field('Regulatory owner unit', referenceSelect('regulatory_owner_unit_id', 'organisational_unit', i.regulatory_owner_unit_id, 'required', undefined, {format: 'hierarchy', authorScope: true}))}
-              ${field('Interpretation owner', select('interpretation_owner_user_id', authorCandidates, i.interpretation_owner_user_id, 'full_name', 'required ' + referenceAssignee('AUTHOR', 'regulatory_owner_unit_id')))}
+              ${field('Regulatory owner department', referenceSelect('regulatory_owner_unit_id', 'organisational_unit', i.regulatory_owner_unit_id, 'required', undefined, {format: 'hierarchy', authorScope: true}))}
+              ${field('Interpretation contact', select('interpretation_owner_user_id', authorCandidates, i.interpretation_owner_user_id, 'full_name', referenceAssignee('AUTHOR', 'regulatory_owner_unit_id')), 'Optional. Any Author scoped to the department can propose interpretations.')}
               ${field('Keywords', area('keywords', i.keywords || ''), 'Search terms used to find this instrument.', 'full')}
               ${secondaryDomainPicker(state.masters.regulatory_domain, (state.record.secondary_domains || []).map((domain) => domain.id), i.primary_domain_id)}
               ${field('Reason for correction', area('reason', '', 'required minlength="10" maxlength="10000"'), 'Explain why the approved register metadata is incorrect.', 'full')}
               ${field('Compliance reviewer', select('reviewer_id', reviewers, '', 'full_name', 'required ' + referenceAssignee('REVIEWER', '', true, i.regulatory_owner_unit_id)))}
               ${field('Final approver', select('approver_id', approvers, '', 'full_name', 'required ' + referenceAssignee('APPROVER', '', true, i.regulatory_owner_unit_id)))}
             </div>
-            <p class="small muted">The requester, reviewer and final approver must be different people. Changes take effect on final approval. The owner unit and interpretation owner must be valid together, and a proposed new owner unit must be within your Author scope.</p>`,
+            <p class="small muted">The requester, reviewer and final approver must be different people. Changes take effect on final approval. An optional contact needs Author access in the proposed owner department. To transfer the source, you need Author access in both departments.</p>`,
           'metadata-correction',
           'Submit correction for review',
         );
@@ -173,9 +173,10 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
           ${missingInterpretationLinks(state.record, v, missing)}
           ${field('Reason for requesting an exception', area('interpretation_exception_reason', '', 'required minlength="10" maxlength="10000"'))}
           <label class="check-label"><input type="checkbox" name="confirm_interpretation_exception" required>I confirm these interpretations are pending and request approval of the source edition with this exception.</label>` : '';
+        const preparers = [v.created_by, state.identity.user.id, ...(v.preparer_ids || [])];
         const [reviewers, approvers] = await Promise.all([
-          choosePeople('REVIEWER', i.regulatory_owner_unit_id, [v.created_by]),
-          choosePeople('APPROVER', i.regulatory_owner_unit_id, [v.created_by]),
+          choosePeople('REVIEWER', i.regulatory_owner_unit_id, preparers),
+          choosePeople('APPROVER', i.regulatory_owner_unit_id, preparers),
         ]);
         if (!trigger.isConnected) return;
         if (!reviewers.some(reviewer => approvers.some(approver => approver.id !== reviewer.id))) {
@@ -209,25 +210,28 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
             ${missingInterpretationLinks(state.record, v, missing)}</div>
             <label class="check-label"><input type="checkbox" name="confirm_interpretation_exception" required>I ${isApproval ? 'approve' : 'accept for final approval'} the exception for the listed clauses.</label>`;
         }
-        if (decision === 'DELEGATE') {
-          const task = state.record.tasks.find(
+        const task = state.record.tasks.find(
               (t) =>
                 t.entity_id === v.id &&
                 t.workflow_status === 'OPEN' &&
                 t.stage === t.current_stage &&
                 !t.decision,
-            );
+        );
+        if (decision === 'DELEGATE') {
+          if (!task) throw new Error('The assigned decision is no longer open.');
           const role = task.stage === 'COMPLIANCE_REVIEW' ? 'REVIEWER' : 'APPROVER';
           const exclude = [
-            state.identity.user.id,
+            task.assignee_user_id,
             v.created_by,
             v.reviewed_by,
+            task.started_by,
+            ...(v.preparer_ids || []),
             ...state.record.tasks
-              .filter((t) => t.instance_id === task.instance_id && t.id !== task.id)
+              .filter((t) => t.instance_id === task.instance_id && t.stage !== task.stage && !t.decision)
               .map((t) => t.assignee_user_id),
           ];
           extra = field(
-            'Eligible delegate',
+            'Assign to',
             select(
               'delegate_user_id',
               await choosePeople(role, state.record.instrument.regulatory_owner_unit_id, exclude),
@@ -235,24 +239,24 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
               'full_name',
               'required',
             ),
-          );
+          ) + input('task_id',task.id,'hidden');
         }
         if (!trigger.isConnected) return;
         modal(
-          actionLabel,
+          decision === 'DELEGATE' ? 'Reassign decision' : actionLabel,
           detailFields([
             ['Source', esc(state.record.instrument.title), true],
             ['Version', esc(versionLabel(v.version_number))],
-            ['Maker', esc(ref('user', v.created_by))],
+            ['Submitted by', esc(ref('user', task?.started_by || v.created_by))],
             ['Decision maker', esc(state.identity.user.full_name)],
-            ['Decision', esc(title(decision))],
+            ['Decision', esc(decision === 'DELEGATE' ? 'Reassign decision' : title(decision))],
           ]) +
             `<div class="divider"></div>${decision === 'WITHDRAW' ? '<div class="notice">Withdraw this submission to Draft for editing. Current review is closed; submitting again starts a fresh independent review.</div>' : ''}${extra}${field(
               'Decision and rationale',
               area('comments', '', 'required minlength="3"'),
-            )}${isReview || isApproval ? `<label class="check-label mt24"><input type="checkbox" required>I confirm I am independent of the maker${isApproval ? ' and reviewer' : ''} and have reviewed the source and Clauses / Para.</label>` : ''}`,
+            )}${isReview || isApproval ? `<label class="check-label mt24"><input type="checkbox" required>I confirm I am independent of the draft contributors${isApproval ? ' and reviewer' : ''} and have reviewed the source and Clauses / Para.</label>` : ''}`,
           'decision',
-          workflowSubmit(isReview || isApproval ? actionLabel : 'Record ' + title(decision), decision),
+          workflowSubmit(isReview || isApproval ? actionLabel : decision === 'DELEGATE' ? 'Reassign decision' : 'Record ' + title(decision), decision),
           isReview ? 'Recording this review sends final approval to the named approver’s My decisions queue.' : '',
           trigger,
         );
@@ -269,16 +273,16 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
           const task = state.record.tasks.find((row) => row.entity_id === id && row.workflow_status === 'OPEN' && row.stage === row.current_stage && !row.decision);
           if (!task) throw new Error('The assigned decision task is no longer open.');
           const role = task.stage === 'COMPLIANCE_REVIEW' ? 'REVIEWER' : 'APPROVER';
-          const exclude = [state.identity.user.id, correction.created_by, correction.reviewed_by,
-            ...state.record.tasks.filter((row) => row.instance_id === task.instance_id && row.id !== task.id).map((row) => row.assignee_user_id)];
-          extra = field('Eligible delegate', select('delegate_user_id', await choosePeople(role, state.record.instrument.regulatory_owner_unit_id, exclude), '', 'full_name', 'required'));
+          const exclude = [task.assignee_user_id, correction.created_by, correction.reviewed_by,
+            ...state.record.tasks.filter((row) => row.instance_id === task.instance_id && row.stage !== task.stage && !row.decision).map((row) => row.assignee_user_id)];
+          extra = field('Assign to', select('delegate_user_id', await choosePeople(role, state.record.instrument.regulatory_owner_unit_id, exclude), '', 'full_name', 'required')) + input('task_id',task.id,'hidden');
         }
         if (!trigger.isConnected) return;
         modal(
-          title(decision) + ' metadata correction',
+          decision === 'DELEGATE' ? 'Reassign decision' : title(decision) + ' metadata correction',
           `<p><strong>Requester</strong> ${esc(ref('user', correction.created_by))}</p>${correctionSummaryForDialog(correction)}<p><strong>Reason for correction</strong><br>${esc(correction.reason)}</p>${extra}${field('Decision and rationale', area('comments', '', 'required minlength="3" maxlength="10000"'), '', 'full')}${['REVIEW', 'APPROVE'].includes(decision) ? '<label class="check-label mt24"><input type="checkbox" required>I confirm that I am independent of the requester and reviewed the proposed register changes.</label>' : ''}`,
           'correction-decision',
-          workflowSubmit('Record ' + title(decision), decision),
+          workflowSubmit(decision === 'DELEGATE' ? 'Reassign decision' : 'Record ' + title(decision), decision),
           '',
           trigger,
         );
@@ -323,6 +327,7 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
           'short_title',
           'applicability_date',
           'keywords',
+          'interpretation_owner_user_id',
         ])
           if (!values[key]) values[key] = null;
         if (state.view.editInstrument) {
@@ -407,7 +412,7 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
         const formData = new FormData(form);
         const values: Record<string, any> = Object.fromEntries(formData);
         values.secondary_domain_ids = formData.getAll('secondary_domain_ids');
-        for (const key of ['official_reference_number','short_title','applicability_date','keywords'])
+        for (const key of ['official_reference_number','short_title','applicability_date','keywords','interpretation_owner_user_id'])
           if (!values[key]) values[key] = null;
         const result = await api('/instruments/' + state.record.instrument.id + '/metadata-corrections', 'POST', values);
         close();
