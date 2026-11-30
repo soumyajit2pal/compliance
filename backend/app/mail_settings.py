@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, ValidationError, field_validator
 import sqlalchemy as sa
 
 from . import models as m
@@ -27,6 +27,7 @@ class Settings(BaseModel):
     host: str = Field('', max_length=253)
     port: int = Field(587, ge=1, le=65535)
     transport: Literal['STARTTLS', 'TLS', 'PLAIN'] = 'STARTTLS'
+    verify_tls: StrictBool = True
     username: str = Field('', max_length=250)
     from_address: str = Field('', max_length=254)
     from_name: str = Field('Compliance by Design', max_length=150)
@@ -152,6 +153,8 @@ def save(db, runtime, update):
     if update.revision != previous['revision']:
         raise HTTPException(409, 'Email settings changed. Refresh and try again.')
     candidate = update.model_dump(exclude={'password', 'clear_password'})
+    if 'verify_tls' not in update.model_fields_set:
+        candidate['verify_tls'] = previous['verify_tls']
     password = update.password.get_secret_value()
     if len(password) > 1000:
         raise HTTPException(422, 'Use an SMTP password of up to 1,000 characters.')

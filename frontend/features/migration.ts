@@ -25,7 +25,7 @@ import { panel, table, tablePanel, note, searchForm } from '../ui/widgets.ts';
 import { combinedImportPreview, draftLoadingInstructions, hasReadyFamilyLinks, importedClausePath } from './import-preview.ts';
 import { instrumentWorkspacePath } from '../core/source-navigation.ts';
 
-const importGuidance = 'Fill Regulatory records and optionally Clauses. Start with Chapter through Item (columns B–F) on the Clauses sheet for automatic parent headings. Use Import reference to group clauses. Attach the matching source file or use an existing Source document ID.';
+const importGuidance = 'Fill Regulatory records and optionally Clauses. Use Chapter through Item (B–F) for automatic hierarchy. If Source page reference (H) is blank, the preview shows the location generated from those columns. Enter a PDF page or document location in H for explicit placement. Use Import reference to group clauses. Attach the matching source file or use an existing Source document ID.';
 const excelTemplate = '/api/migration-template?format=xlsx';
 const csvTemplate = '/api/migration-template?format=csv';
 

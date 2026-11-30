@@ -59,7 +59,7 @@ CLAUSE_FIELDS = [
     ('import_reference', 'Import reference', True, 'Match the Regulatory records row, for example REG-001.', 'REG-001'),
     *HIERARCHY_FIELDS,
     ('heading', 'Clause heading', True, 'Heading for this source clause / para.', 'Customer identification'),
-    ('source_page_reference', 'Source page reference', True, 'Enter the PDF page or document location, such as Chapter I › C. Definitions › 4(1)(i).', 'Page 5'),
+    ('source_page_reference', 'Source page reference', False, 'For automatic hierarchy, leave blank to use Chapter through Item. For explicit placement, enter a PDF page or document location.', 'Page 5'),
     ('clause_text', 'Original regulatory text', True, 'Copy the original wording. Excel cells support up to 32,767 characters; never truncate source wording.', 'Illustrative original wording; replace with actual source text.'),
     ('internal_interpretation', "Bank’s internal interpretation", False, 'Keep the bank interpretation separate from the original regulatory wording.', ''),
     ('clause_import_reference', 'Clause import reference', False, 'Use a unique row reference within this source edition. Automatic hierarchy can generate the reference when this cell is blank.', 'C1'),
@@ -74,6 +74,7 @@ CLAUSE_GUIDE_CONDITIONS = {
     'source_chapter': 'For automatic hierarchy',
     'source_paragraph': 'With Subparagraph or Item',
     'source_subparagraph': 'With Item',
+    'source_page_reference': 'For explicit placement',
     'clause_import_reference': 'For explicit placement',
 }
 GUIDE_REFRESH_ROW = 15 + len(FIELDS) + len(CLAUSE_FIELDS)

@@ -26,6 +26,8 @@ function configuration(data) {
   const text = (label, name, type = 'text', attrs = '', help = '') => field(label, input(name, data[name], type, attrs), help);
   const status = data.problem ? statusTag('Configuration needs attention', 'amber') :
     data.ready ? statusTag('Delivery enabled', 'green') : statusTag('Delivery paused');
+  const plainRelay = data.transport === 'PLAIN';
+  const verifyTls = data.verify_tls !== false;
   return `<form id="smtp-settings">
     <input type="hidden" name="revision" value="${esc(data.revision)}">
     ${panel('SMTP connection', `<div class="actions">${status}<span class="muted small">${esc(data.source)}</span></div>
@@ -34,7 +36,15 @@ function configuration(data) {
         ${check('Enable email delivery', 'enabled')}
         ${text('SMTP host', 'host', 'text', 'maxlength="253"')}
         ${text('Port', 'port', 'number', 'required min="1" max="65535"')}
-        ${field('Transport', select('transport', transport, data.transport, 'name', 'required'), data.custom_ca ? 'Uses the server-managed certificate trust bundle.' : 'TLS verifies the relay certificate and hostname.')}
+        ${field('Transport', select('transport', transport, data.transport, 'name', 'required'))}
+        <div>
+          <label class="check-label"><input type="checkbox" name="verify_tls" aria-describedby="smtp-verification-help"
+            ${verifyTls ? 'checked' : ''} ${plainRelay ? 'disabled' : ''}> Verify TLS certificate and hostname</label>
+          <p class="field-hint" id="smtp-verification-help">Applies to STARTTLS and Implicit TLS.${data.custom_ca ? ' Verification uses the server-managed CA bundle.' : ''}</p>
+          <div data-smtp-verification-warning aria-live="polite" ${plainRelay || verifyTls ? 'hidden' : ''}>
+            ${note('SMTP relay identity is not verified with this setting off. TLS still encrypts the connection.', 'warn')}
+          </div>
+        </div>
         ${text('Username', 'username', 'text', 'maxlength="250" autocomplete="off"')}
         ${field('SMTP password', input('password', '', 'password', 'maxlength="1000" autocomplete="new-password"'),
           data.has_password ? 'Leave blank to retain the saved password for this relay and username.' : 'Enter a password if the relay requires authentication.')}
@@ -107,11 +117,22 @@ export async function emailSettingsPage(_id, query = new URLSearchParams()) {
 }
 
 export function emailSettingsHandlers({render}) {
+  document.addEventListener('change', event => {
+    const control = event.target as HTMLInputElement | HTMLSelectElement;
+    if (!['transport', 'verify_tls'].includes(control.name)) return;
+    const form = control.closest<HTMLFormElement>('#smtp-settings');
+    if (!form) return;
+    const verify = form.elements.namedItem('verify_tls') as HTMLInputElement;
+    const choice = form.elements.namedItem('transport') as HTMLSelectElement;
+    verify.disabled = choice.value === 'PLAIN';
+    form.querySelector<HTMLElement>('[data-smtp-verification-warning]').hidden = verify.disabled || verify.checked;
+  });
   return {
     forms: {
       'smtp-settings': async (form: HTMLFormElement) => {
         const values: Record<string, unknown> = Object.fromEntries(new FormData(form));
         for (const name of ['enabled', 'digest_enabled', 'clear_password']) values[name] = Boolean(values[name]);
+        values.verify_tls = (form.elements.namedItem('verify_tls') as HTMLInputElement).checked;
         for (const name of ['port', 'timeout_seconds']) values[name] = Number(values[name]);
         await api(endpoint + '/settings', 'PUT', values);
         message('Email settings saved.');

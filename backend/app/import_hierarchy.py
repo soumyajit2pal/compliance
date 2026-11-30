@@ -109,13 +109,18 @@ def project(rows):
         parents = ancestors(path)
         heading = heading_for(path)
         generated = location[0] == GENERATED_SHEET
+        number = source_number(path)
+        page_reference = data.get('source_page_reference', '')
+        if not page_reference and not generated:
+            page_reference = ' › '.join(part for part in (path[0], path[1], number) if part)
         if path[4] and not data.get('heading'):
             errors.append('Enter a Clause heading for this item.')
         projected[location] = ({
             **data,
             'clause_import_reference': data.get('clause_import_reference') or key_for(group, path),
             'parent_import_reference': references.get((group, parents[-1]), '') if parents else '',
-            'source_clause_reference': source_number(path),
+            'source_clause_reference': number,
+            'source_page_reference': page_reference,
             'heading': data.get('heading') or heading,
         }, errors, generated)
     return projected

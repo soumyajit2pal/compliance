@@ -115,7 +115,7 @@ def install(app, get_db, current, runtime):
         actor.require({'ADMIN'})
         result = settings.save(db, runtime, payload)
         audit(db, actor, 'system', settings.CODE, 'SMTP_SETTINGS_SAVED', new={
-            k: result[k] for k in ('enabled', 'host', 'port', 'transport', 'from_address',
+            k: result[k] for k in ('enabled', 'host', 'port', 'transport', 'verify_tls', 'from_address',
                                    'has_password', 'digest_enabled', 'digest_time')})
         db.info[NOTIFICATION_WAKE] = True
         return result

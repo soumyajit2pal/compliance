@@ -236,6 +236,10 @@ def entry_changes(event):
         if not after:
             after = {key: (event['new_value'] or '').strip('"')}
     changes = []
+    if event['entity_type'] == 'system' and event['action'] == 'SMTP_SETTINGS_SAVED':
+        setting = after.get('verify_tls')
+        if isinstance(setting, bool):
+            changes.append({'field': 'Verify TLS certificate and hostname', 'from': None, 'to': 'On' if setting else 'Off'})
     for key, label in ({**STATUS_FIELDS, **DATE_FIELDS}).items():
         if key not in after:
             continue

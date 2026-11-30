@@ -281,7 +281,12 @@ def smtp_send(message, cfg):
     client = None
     try:
         if transport != 'PLAIN':
-            context = ssl.create_default_context(cafile=cfg['ca_file'])
+            if cfg.get('verify_tls', True) is False:
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+            else:
+                context = ssl.create_default_context(cafile=cfg['ca_file'])
             context.minimum_version = ssl.TLSVersion.TLSv1_2
         stage = 'CONNECT'
         args = (cfg['host'], cfg['port'])
