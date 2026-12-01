@@ -2,7 +2,7 @@ import { referenceSelect } from '../ui/reference-options.ts';
 /** The guided editor reuses the existing native fields, lookup and governed save contracts. */
 import { state } from '../core/state.ts';
 import { timingEntries } from './obligation-summary.ts';
-import { esc,ref,field,input,select,fixedSelect,area,button,link,date,badge,options } from '../ui/components.ts';
+import { esc,ref,field,input,select,fixedSelect,area,button,link,date,options } from '../ui/components.ts';
 import { detailFields, note } from '../ui/widgets.ts';
 import { primaryBusinessOwnerFields } from './obligation-accountability.ts';
 import { splitBusinessAccountability } from '../core/obligation-accountability.ts';
@@ -51,6 +51,30 @@ export function syncTaskTiming(form: HTMLFormElement) {
   }
 }
 
+export function syncRequirementDetails(form: HTMLFormElement, clause) {
+  const reviewFields = form.querySelector('[data-requirement-review-fields]');
+  const missingFields = form.querySelector('[data-missing-requirement-fields]');
+  const suggestions = {
+    title: clause?.heading?.trim() || '',
+    internal_interpretation: clause?.interpretation_status === 'APPROVED'
+      ? clause.internal_interpretation?.trim() || '' : '',
+  };
+  for (const name of ['title', 'internal_interpretation'] as const) {
+    const control = form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement;
+    const lastSuggestion = control.dataset.clauseSuggestion || '';
+    if (form.dataset.setupNew === '1' && (!control.value.trim() || control.value === lastSuggestion)) {
+      const suggestion = suggestions[name];
+      control.value = suggestion.length >= control.minLength && suggestion.length <= control.maxLength ? suggestion : '';
+      control.dataset.clauseSuggestion = control.value;
+    }
+    const field = control.closest('.field');
+    const destination = control.value.trim().length < control.minLength ? missingFields : reviewFields;
+    if (field.parentElement !== destination) destination.append(field);
+  }
+  const details = reviewFields.closest('details');
+  details.hidden = !details.querySelector('.field');
+}
+
 export function renderSetupQuestions(value,c){
   const {row,ownerCard,primaryPeople,clauses,instruments,selectedInstrument,selectedEdition,reviewers,sourceMarkup,editing,showProcessOptions}=c;
   const accountability=splitBusinessAccountability(value.owners),additional=accountability.additional;
@@ -78,11 +102,15 @@ export function renderSetupQuestions(value,c){
         ${button('obl-browse-supporting-clauses', 'Browse supporting clauses', 'aria-haspopup="dialog"', 'small')}
         <ul class="supporting-clause-selections" data-obl-list="citations" aria-label="Selected supporting clauses">${selectedSupportingClauses(supportingIds, clauses)}</ul>
         <p class="obligation-empty muted">No supporting clauses selected.</p>`, supportingIds.length > 0)}`,
-    `<div class="form-grid">${field('Give this requirement a short name',input('title',value.title,'text','required minlength="3" maxlength="500"'),'','full')}
+    `<div class="form-grid">
       ${field('What needs to be done?',area('statement',value.statement,'required minlength="10" maxlength="20000"'),'','full')}
-      ${field('How will your bank carry this out?',area('internal_interpretation',value.internal_interpretation,'required minlength="10" maxlength="20000"'),'The bank’s approach is kept separately from the original clause.','full')}
-      ${field('What happens if this is missed?',area('breach_consequence',value.breach_consequence,'required minlength="10" maxlength="10000"'),'','full')}</div>
-      ${more('Classification details',`<div class="form-grid">${field('Category',referenceSelect('category_id','obligation_category',value.category_id,'required'))}${field('Regulatory domain',referenceSelect('primary_domain_id','regulatory_domain',value.primary_domain_id,'required'))}${field('Obligation criticality',fixedSelect('criticality',['CRITICAL','HIGH','MEDIUM','LOW'],value.criticality,'required'))}${field(editing?'Reason for this update':'Reason for recording this obligation',area('change_reason',value.change_reason||'Initial obligation capture','required minlength="5" maxlength="2000"'),'','full')}</div>`,!value.category_id||!value.primary_domain_id)}`,
+      ${field('Category',referenceSelect('category_id','obligation_category',value.category_id,'required'))}
+      ${field('Regulatory domain',referenceSelect('primary_domain_id','regulatory_domain',value.primary_domain_id,'required'),'Prefilled from the selected source.')}
+    </div><div class="form-grid" data-missing-requirement-fields></div>
+      ${more('Review details',`<div class="form-grid" data-requirement-review-fields>
+        ${field('Give this requirement a short name',input('title',value.title,'text','required minlength="3" maxlength="500"'),'Suggested from the primary clause heading when available.','full')}
+        ${field('How will your bank carry this out?',area('internal_interpretation',value.internal_interpretation,'required minlength="10" maxlength="20000"'),'Review and adapt any suggested interpretation to this task.','full')}
+      </div>${editing ? `<div class="form-grid">${field('Reason for this update',area('change_reason',value.change_reason||'Draft obligation updated','required minlength="5" maxlength="2000"'),'','full')}</div>` : input('change_reason','Initial obligation capture','hidden')}`)}`,
     rows('applicability','Department assessments','Add department',value.applicability,'Choose the legal entity, department or sub-department, decision and reason. Product or customer limits are available within each assessment.')+
       more('Linked processes (optional)',
         rows('processes','Existing bank processes','Link an existing process',value.processes,'Link a process when it helps track which obligations to review after a change.')+
@@ -95,7 +123,10 @@ export function renderSetupQuestions(value,c){
       <div data-task-timing="EVENT" hidden>${field('What triggers the task?',input('task_trigger',value.task_trigger||'','text','maxlength="500" disabled'),'For example, before opening each new account.')}</div>
       <div data-task-timing="ONE_TIME" hidden>${field('Due date',input('task_due_date',value.task_due_date||'','date','disabled'),'Enter a deadline on or after the effective start if the task has one.')}</div>${field('Effective from',input('effective_from',value.effective_from,'date','required'))}${field('Next obligation review',input('next_review_date',value.next_review_date,'date','required'))}</div>
       ${more('End date and additional requirements',`<div class="form-grid">${field('End date (first day it no longer applies)',input('effective_to',value.effective_to||'','date'),'Leave blank if there is no end date.','full')}</div><div class="obligation-flags">${requirementFlags}</div>`)}`,
-    `<div data-obl-review></div><section class="obligation-editor-group"><h3>Independent review and approval</h3><div class="form-grid">${field('Compliance reviewer',select('compliance_reviewer_user_id',reviewers,value.compliance_reviewer_user_id,'full_name','required'),'Reviews the requirement and assessments before owners accept their responsibilities.')}${field('Independent final approver',select('wizard_final_approver',[],'','full_name','','Choose an independent Approver'),'Must be independent of the author, reviewer and named owners. Required when sending for review.')}${field('Message to reviewers',area('wizard_submission_comments','Please review this requirement, its owners and department assessments.','minlength="5" maxlength="10000"'),'','full')}</div><p data-setup-approver-status role="status"></p>${button('obl-setup-retry-approvers','Retry approver lookup','data-setup-approver-retry hidden','small')}</section><p class="obligation-review-handoff">After you send: Compliance review → named owner acceptance → independent final approval. Sending does not approve or activate this obligation.</p>`,
+    `<div data-obl-review></div><section class="obligation-editor-group"><h3>Consequence and criticality</h3><div class="form-grid">
+      ${field('What happens if this is missed?',area('breach_consequence',value.breach_consequence,'rows="2" required minlength="10" maxlength="10000"'),'Use one specific sentence. For example, a credit file could proceed without evidence of approval.','full')}
+      ${field('Obligation criticality',fixedSelect('criticality',['CRITICAL','HIGH','MEDIUM','LOW'],value.criticality,'required'))}
+      </div></section><section class="obligation-editor-group"><h3>Independent review and approval</h3><div class="form-grid">${field('Compliance reviewer',select('compliance_reviewer_user_id',reviewers,value.compliance_reviewer_user_id,'full_name','required'),'Reviews the requirement and assessments before owners accept their responsibilities.')}${field('Independent final approver',select('wizard_final_approver',[],'','full_name','','Choose an independent Approver'),'Must be independent of the author, reviewer and named owners. Required when sending for review.')}${field('Message to reviewers',area('wizard_submission_comments','Please review this requirement, its owners and department assessments.','minlength="5" maxlength="10000"'),'','full')}</div><p data-setup-approver-status role="status"></p>${button('obl-setup-retry-approvers','Retry approver lookup','data-setup-approver-retry hidden','small')}</section><p class="obligation-review-handoff">After you send: Compliance review → named owner acceptance → independent final approval. Sending does not approve or activate this obligation.</p>`,
   ];
 }
 
@@ -111,7 +142,7 @@ export function renderSetupReview(value,clauses){
   const row=(label,body,index)=>`<div class="obligation-guided-review-row"><h3>${esc(label)}</h3><div>${body}</div>${edit(index)}</div>`;
   const decisions=value.applicability.map(scope=>`<li><strong>${esc(ref('organisational_unit',scope.org_unit_id))}</strong> · ${esc(assessmentLabel(scope.applicability_status))}<small>${esc(ref('legal_entity',scope.legal_entity_id))}</small><p>${esc(scope.basis)}</p>${scope.conditions?`<p>${esc(scope.conditions)}</p>`:''}${scope.process_id?`<small>Limited to ${esc(ref('process',scope.process_id))}</small>`:''}<small>Assessment review: ${date(scope.next_review_date)}</small></li>`).join('');
   const missing=[!value.owners.some(owner=>owner.owner_role==='REGULATORY'&&owner.primary_owner_flag)?'Add a primary Regulatory owner.':'',!primary?'Choose a primary Business owner.':'',!value.applicability.length?'Add at least one department assessment.':''].filter(Boolean);
-  return `${interpretationNotice}<div class="obligation-guided-review">${row('Rule',esc(clause?.instrument_title||'Not selected')+`<small>${esc(clause?.heading||clause?.name||'')} · Edition ${esc(clause?.version_number||'')}</small>`,setupSectionSteps.source)}${row('Requirement',`<strong>${esc(value.title)}</strong><p>${esc(value.statement)}</p>${more('Bank’s approach, consequence and classification',detailFields([['Bank’s approach',esc(value.internal_interpretation)],['If missed',esc(value.breach_consequence)],['Category',esc(ref('obligation_category',value.category_id))],['Domain',esc(ref('regulatory_domain',value.primary_domain_id))],['Obligation criticality',badge(value.criticality)],['Change reason',esc(value.change_reason)]]))}`,setupSectionSteps.requirement)}${row('Departments',decisions?`<ul class="obligation-review-list">${decisions}</ul>`:'No department assessments added.',setupSectionSteps.applicability)}${value.processes.length?row('Linked processes',`<ul class="obligation-review-list">${value.processes.map(process=>`<li>${esc(ref('process',process.process_id))}<small>${esc(processRelationshipLabel(process.relevance_type))} · ${esc(process.criticality)} criticality</small></li>`).join('')}</ul>`,setupSectionSteps.processes):''}${row('People',`<p><strong>${esc(ref('organisational_unit',value.business_owner_unit_id))}</strong> · lead business department</p><p>${primary?esc(ref('user',primary.user_id)):'Not assigned'} · primary Business owner</p>${more('All named responsibilities',`<ul class="obligation-review-list">${value.owners.filter(owner=>owner!==primary).map(owner=>`<li>${esc(ref('user',owner.user_id))}<small>${esc(ownerRoles[owner.owner_role])}${owner.primary_owner_flag?' · Primary':''} · ${esc(ref('organisational_unit',owner.org_unit_id))}</small></li>`).join('')}</ul>`)}`,setupSectionSteps.owners)}${row('Evidence & dates',`<p>${esc(value.evidence_standard)}</p><small>${timingEntries(value).map(([,detail])=>detail).join(' · ')} · Effective from ${date(value.effective_from)}${value.effective_to?' · Ends before '+date(value.effective_to):''}</small><small>Next obligation review: ${date(value.next_review_date)}</small>${['testing','certification','reporting','retention'].some(key=>value[key+'_required_flag'])?'<small>Also required: '+esc(['testing','certification','reporting','retention'].filter(key=>value[key+'_required_flag']).join(', '))+'</small>':''}`,setupSectionSteps.evidence)}</div>${missing.length?`<div class="note warn obligation-send-readiness"><div><strong>Complete these before sending</strong><ul>${missing.map(text=>'<li>'+esc(text)+'</li>').join('')}</ul><p>A complete metadata Draft can still be saved before assigning every owner.</p></div></div>`:''}`;
+  return `${interpretationNotice}<div class="obligation-guided-review">${row('Rule',esc(clause?.instrument_title||'Not selected')+`<small>${esc(clause?.heading||clause?.name||'')} · Edition ${esc(clause?.version_number||'')}</small>`,setupSectionSteps.source)}${row('Requirement',`<strong>${esc(value.title)}</strong><p>${esc(value.statement)}</p>${more('Bank’s approach and classification',detailFields([['Bank’s approach',esc(value.internal_interpretation)],['Category',esc(ref('obligation_category',value.category_id))],['Domain',esc(ref('regulatory_domain',value.primary_domain_id))]]))}`,setupSectionSteps.requirement)}${row('Departments',decisions?`<ul class="obligation-review-list">${decisions}</ul>`:'No department assessments added.',setupSectionSteps.applicability)}${value.processes.length?row('Linked processes',`<ul class="obligation-review-list">${value.processes.map(process=>`<li>${esc(ref('process',process.process_id))}<small>${esc(processRelationshipLabel(process.relevance_type))} · ${esc(process.criticality)} criticality</small></li>`).join('')}</ul>`,setupSectionSteps.processes):''}${row('People',`<p><strong>${esc(ref('organisational_unit',value.business_owner_unit_id))}</strong> · lead business department</p><p>${primary?esc(ref('user',primary.user_id)):'Not assigned'} · primary Business owner</p>${more('All named responsibilities',`<ul class="obligation-review-list">${value.owners.filter(owner=>owner!==primary).map(owner=>`<li>${esc(ref('user',owner.user_id))}<small>${esc(ownerRoles[owner.owner_role])}${owner.primary_owner_flag?' · Primary':''} · ${esc(ref('organisational_unit',owner.org_unit_id))}</small></li>`).join('')}</ul>`)}`,setupSectionSteps.owners)}${row('Evidence & dates',`<p>${esc(value.evidence_standard)}</p><small>${timingEntries(value).map(([,detail])=>detail).join(' · ')} · Effective from ${date(value.effective_from)}${value.effective_to?' · Ends before '+date(value.effective_to):''}</small><small>Next obligation review: ${date(value.next_review_date)}</small>${['testing','certification','reporting','retention'].some(key=>value[key+'_required_flag'])?'<small>Also required: '+esc(['testing','certification','reporting','retention'].filter(key=>value[key+'_required_flag']).join(', '))+'</small>':''}`,setupSectionSteps.evidence)}</div>${missing.length?`<div class="note warn obligation-send-readiness"><div><strong>Complete these before sending</strong><ul>${missing.map(text=>'<li>'+esc(text)+'</li>').join('')}</ul><p>A complete metadata Draft can still be saved before assigning every owner.</p></div></div>`:''}`;
 }
 
 export function refreshScopeProcessLimits(form:HTMLFormElement){

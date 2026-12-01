@@ -1,11 +1,11 @@
 /** Plain-language preparation questions; indices also resolve existing edit-section links. */
 export const obligationSetupSteps = [
   {label:'Rule',title:'Which rule is this based on?',hint:'Choose an approved document and clause. You can save a Draft while the bank interpretation is pending.'},
-  {label:'Requirement',title:'What must your team do?',hint:'Describe one clear task, how your bank will carry it out and the consequence of missing it.'},
+  {label:'Requirement',title:'What must your team do?',hint:'Describe one clear task and choose its category. You can review details carried forward from the selected clause.'},
   {label:'Departments',title:'Which departments does this apply to?',hint:'Record a separate decision and reason for each department. These decisions still need approval.'},
   {label:'People',title:'Who will take responsibility?',hint:'Choose the lead business department and its primary owner, then name the people who check or support the work.'},
   {label:'Evidence & dates',title:'What records and dates are needed?',hint:'Describe the evidence, when the task is carried out and the dates for this obligation.'},
-  {label:'Check & send',title:'Ready to send for review?',hint:'Check the summary and choose an independent Compliance reviewer and final approver.'},
+  {label:'Check & send',title:'Ready to send for review?',hint:'Check the summary, record the consequence and confirm criticality. Choose an independent Compliance reviewer and final approver.'},
 ];
 
 export const obligationGroupingGuide: { heading: string; entries: [string, string][] } = {

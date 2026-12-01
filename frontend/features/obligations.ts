@@ -8,7 +8,7 @@ import { detailPolicy,sectionSteps,ownerRoles,stageLabel,statusLabel,obligationR
 import { renderObligationDetail } from './obligation-detail.ts';
 import { splitBusinessAccountability } from '../core/obligation-accountability.ts';
 import { obligationSetupSteps,assessmentChoices } from '../core/obligation-setup.ts';
-import { renderSetupQuestions,renderSetupReview,refreshScopeProcessLimits,refreshDepartmentFields,setupDepartmentCard,syncTaskTiming } from './obligation-setup.ts';
+import { renderSetupQuestions,renderSetupReview,refreshScopeProcessLimits,refreshDepartmentFields,setupDepartmentCard,syncTaskTiming,syncRequirementDetails } from './obligation-setup.ts';
 import { primaryBusinessOwnerFields,refreshPrimaryBusinessOwner,primaryBusinessSelectionChanged,syncAdditionalOwnerRole,validateBusinessAccountability } from './obligation-accountability.ts';
 import { copyText } from '../ui/clipboard.ts';
 import { apiPageQuery,withoutPaging } from '../core/pagination.ts';
@@ -408,6 +408,7 @@ function refreshSetupRegulatoryOwner(form:HTMLFormElement,unit,choices){
 function setupMounted(){
   const form=document.querySelector<HTMLFormElement>('#obligation-editor');if(!form)return;
   syncTaskTiming(form);
+  syncRequirementDetails(form,(state.view.obligationClauses||[]).find(clause=>clause.id===form.elements['primary_clause_id'].value));
   refreshDepartmentFields(form);refreshScopeProcessLimits(form);updatePopupOwnerSummaries(form);
   if(Number(form.dataset.wizard)===setupSteps.length-1){form.querySelector('[data-obl-review]').innerHTML=renderSetupReview(readInput(form),state.view.obligationClauses);void refreshSetupApprovers(form);}
 }
@@ -558,6 +559,7 @@ export function installObligationEditorEvents(){
         const primary=form.elements['primary_clause_id'] as HTMLSelectElement;
         primary.innerHTML=options((state.view.obligationClauses||[]).filter(c=>c.instrument_id===target.value),'','name');primary.setCustomValidity('');
         form.elements['regulatory_owner_unit_id'].value='';form.elements['primary_domain_id'].value='';
+        syncRequirementDetails(form,null);
         const reviewer=form.elements['compliance_reviewer_user_id'] as HTMLSelectElement;reviewer.innerHTML=options([],'','full_name');reviewer.disabled=false;
         form.querySelector('[data-obl-source-context]').innerHTML=sourceContext(null,null);refreshSetupRegulatoryOwner(form,'',[]);
       }
@@ -567,6 +569,7 @@ export function installObligationEditorEvents(){
         });
         const revision=String(Number(form.dataset.sourceRevision||0)+1);form.dataset.sourceRevision=revision;
         const clause=(state.view.obligationClauses||[]).find(c=>c.id===target.value);
+        syncRequirementDetails(form,clause);
         const primary=target as unknown as HTMLSelectElement,reviewer=form.elements['compliance_reviewer_user_id'] as HTMLSelectElement;
         reviewer.innerHTML=options([],'','full_name');form.elements['regulatory_owner_unit_id'].value='';
         form.querySelector('[data-obl-source-context]').innerHTML=sourceContext(null,null);

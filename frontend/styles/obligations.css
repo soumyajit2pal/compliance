@@ -98,6 +98,7 @@
 .obligation-extra-details { margin-top:22px; padding-top:18px; border-top:1px solid var(--line); min-width:0; }
 .obligation-extra-details>summary { color:var(--primary-dark); font-size:14px; font-weight:600; cursor:pointer; min-height:30px; }
 .obligation-extra-details>div { margin-top:18px; min-width:0; }
+.obligation-wizard .field textarea[name=breach_consequence] { min-height:72px; }
 .obligation-control-owners { padding-top:2px; }
 .obligation-department-edit { border:1px solid var(--plum-line); border-radius:10px; margin:0 0 14px; background:var(--white,#fff); }
 .obligation-department-edit>summary { padding:16px 18px; color:var(--primary-dark); cursor:pointer; overflow-wrap:anywhere; }
