@@ -78,7 +78,7 @@ export const empty = (heading, text) =>
     <p>${esc(text)}</p>
   </div>`;
 let fieldSequence = 0;
-export const field = (label, control, help = '', css = '') => {
+export const field = (label, control, help = '', css = '', labelAction = '') => {
   if (control.startsWith('<label')) return `<div class="field ${css}">${control}</div>`;
   const id = 'field-' + ++fieldSequence;
   const hint = id + '-hint';
@@ -91,7 +91,9 @@ export const field = (label, control, help = '', css = '') => {
       /<(input|select|textarea)\b/,
       `<$1 id="${id}"${help ? ` aria-describedby="${hint}"` : ''}`,
     );
-  return `<div class="field ${css}"><label for="${id}">${esc(label)}${required ? '<span aria-hidden="true">*</span>' : ''}</label>${control}${help ? `<small class="field-hint" id="${hint}">${esc(help)}</small>` : ''}</div>`;
+  const labelMarkup = `<label for="${id}">${esc(label)}${required ? '<span aria-hidden="true">*</span>' : ''}</label>`;
+  const labelRow = labelAction ? `<div class="field-label-row">${labelMarkup}${labelAction}</div>` : labelMarkup;
+  return `<div class="field ${css}">${labelRow}${control}${help ? `<small class="field-hint" id="${hint}">${esc(help)}</small>` : ''}</div>`;
 };
 export const input = (name, value = '', type = 'text', extra = '') => {
   const explicit = /aria-label="([^"]*)"/.exec(extra);

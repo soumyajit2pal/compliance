@@ -15,7 +15,7 @@ import { masterImportButtons, masterImportHandlers } from './master-import.ts';
 import { templateUploadModal } from '../ui/template-upload.ts';
 import { panel, table, tablePanel, tabs, note, searchForm, detailFields, pagedCollection } from '../ui/widgets.ts';
 
-const otherLookups = ['frequency', 'evidence_type', 'confidentiality_class', 'process', 'legal_entity', 'product', 'channel', 'customer_segment', 'geography', 'system', 'taxonomy_scheme', 'control_type', 'execution_mode', 'obligation_nature', 'role'];
+const otherLookups = ['frequency', 'evidence_type', 'confidentiality_class', 'legal_entity', 'product', 'channel', 'customer_segment', 'geography', 'system', 'taxonomy_scheme', 'control_type', 'execution_mode', 'obligation_nature', 'role'];
 const organisationImportPath = '/admin/organisation-import';
 const organisationTemplateUrl = '/api' + organisationImportPath + '/template';
 const availableNow = (row) => row.active_flag &&

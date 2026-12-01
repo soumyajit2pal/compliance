@@ -26,12 +26,10 @@ BUSINESS_FIELDS = {
     'channel_id': BusinessField('Channel', ('Obligation applicability', 'Product'), 'channel'),
     'customer_segment_id': BusinessField('Customer segment', ('Obligation applicability', 'Product'), 'customer_segment'),
     'geography_id': BusinessField('Geography', ('Obligation applicability',), 'geography'),
-    'process_id': BusinessField('Process', ('Obligation applicability', 'Obligation process mapping'), 'process'),
     'materiality': BusinessField('Materiality', ('Regulatory instrument',), fixed=('CRITICAL','HIGH','MEDIUM','LOW')),
-    'criticality': BusinessField('Criticality', ('Obligation','Process'), fixed=('CRITICAL','HIGH','MEDIUM','LOW')),
+    'criticality': BusinessField('Criticality', ('Obligation',), fixed=('CRITICAL','HIGH','MEDIUM','LOW')),
     'coverage_type': BusinessField('Coverage', ('Obligation link',), fixed=('FULL','PARTIAL','COMPENSATING')),
     'applicability_status': BusinessField('Applicability', ('Obligation applicability',), fixed=('APPLICABLE','PARTIALLY_APPLICABLE','NOT_APPLICABLE')),
-    'relevance_type': BusinessField('How this process relates to the obligation', ('Obligation process mapping',), fixed=('PRIMARY','DIRECT','INDIRECT','SUPPORTING')),
     'priority': BusinessField('Priority', ('Compliance work assignment',), fixed=('CRITICAL','HIGH','MEDIUM','LOW')),
     'action_type': BusinessField('Type of work', ('Compliance work assignment',), fixed=('IMPLEMENTATION','PERIODIC_REVIEW','CORRECTIVE','FOLLOW_UP')),
 }

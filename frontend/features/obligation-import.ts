@@ -8,7 +8,7 @@ import { heading } from '../ui/layout.ts';
 import { panel,table,tablePanel,note,detailFields } from '../ui/widgets.ts';
 import { modal,close } from '../ui/dialog.ts';
 import { templateUploadModal } from '../ui/template-upload.ts';
-import { obligationSummary,ownershipSummary,applicabilitySummary,processSummary } from './obligation-summary.ts';
+import { obligationSummary,ownershipSummary,applicabilitySummary } from './obligation-summary.ts';
 
 const excelTemplate = '/api/obligation-import-template';
 
@@ -28,18 +28,17 @@ export async function obligationImportsPage(query){
       panel('Import reconciliation',detailFields([['Status',badge(b.record_status.replace(/^OBL_/,''))],['Source system',esc(notes.source_system)],['Atomic obligation groups',esc(data.obligation_count)],
         ['Source rows',esc(b.source_count)],['Loaded source rows',esc(b.loaded_count)],['Correction / not loaded rows',esc(b.rejected_count)],['Pending source rows',esc(b.pending_count)]]))+
       note('Only complete, valid groups load into Draft. Source file, sheet, row and legacy references are retained. Loading does not approve ownership, applicability or obligation activation.')+
-      tablePanel(table(['Sheet / row','Import reference','Readiness','Findings','Loaded obligation'],data.rows.map(r=>[
+      tablePanel(table(['Sheet / row','Import reference','Readiness','Findings','Loaded obligation'],data.rows.filter(r=>r.sheet_name!=='Processes').map(r=>[
         esc(r.sheet_name)+' · '+r.row_number,esc(r.profile.reference),badge(r.validation_status),
         ((r.profile.errors||[]).map(error=>`<p>${esc(error)}</p>`).join('')||'No structural findings')+
-          `<details><summary>Original row values</summary>${detailFields(Object.entries(JSON.parse(r.source_payload)).map(([key,value])=>[esc(key.replaceAll('_',' ')),esc(value??'—')]))}</details>`,
+          `<details><summary>Original row values</summary>${detailFields(Object.entries(JSON.parse(r.source_payload)).filter(([key])=>!['process','process id','process limit'].includes(key.replaceAll('_',' ').replace(/\*\s*$/, '').trim().toLowerCase())).map(([key,value])=>[esc(key.replaceAll('_',' ')),esc(value??'—')]))}</details>`,
         r.target_entity_id?link('obligations/'+r.target_entity_id,'Open Draft obligation')+'<small>'+esc(r.profile.target_code)+'</small>':'—',
       ]),{pageKey:'obligation-import-rows'}))+
       data.rows.filter(r=>r.sheet_name==='Obligations'&&r.profile.normalised).map(r=>{
         const p=r.profile.normalised;
         return panel('Mapped obligation · '+r.profile.reference,`<details><summary>Review requirement, source, owners and applicability</summary>${obligationSummary(p)}
           <p>${link('clauses?clause='+p.primary_clause_id,'Open exact primary source clause','text-link')}</p>
-          ${ownershipSummary(p.owners)}${applicabilitySummary(p.applicability)}
-          <h3>Linked processes (optional)</h3>${p.processes.length?processSummary(p.processes):'<p class="muted">No processes linked.</p>'}</details>`);
+          ${ownershipSummary(p.owners)}${applicabilitySummary(p.applicability)}</details>`);
       }).join('');
   }
   const columnOptionsUrl = '/obligation-imports?' + apiPageQuery(query, 'obligation-imports');
@@ -47,7 +46,7 @@ export async function obligationImportsPage(query){
   return link('obligations','← Obligation register','back-link')+
     heading('Import obligations','Use approved regulatory clauses; load owned, assessed requirements into Draft.',
       `<a class="btn" href="${excelTemplate}" download>Download Excel template</a>`+(has('AUTHOR')?button('obl-import-new','Upload obligations','','primary'):''))+
-    note('Use one import reference per obligation across Obligations, Owners and Applicability. A Check owner row is optional. Leave Processes blank or omit the sheet when no processes are linked. Fill Process limit on Applicability only if the assessment applies to a specific process. An independent Reviewer validates the import before the uploader loads ready Drafts.')+
+    note('Use one import reference per obligation across Obligations, Owners and Applicability. A Check owner row is optional. For Applies to some activities, record the activities included and excluded on Applicability. An independent Reviewer validates the import before the uploader loads ready Drafts.')+
     tablePanel(table(['Source workbook','Date','Status','Source rows','Loaded','Not loaded'],result.items.map(b=>[
       link('obligations/imports?batch='+b.id,b.source_file),dateTime(b.uploaded_at),badge(b.record_status.replace(/^OBL_/,'')),esc(b.source_count),esc(b.loaded_count),esc(b.rejected_count),
     ]),{pageKey: 'obligation-imports', pagination: result.pagination, columnOptionsUrl}));

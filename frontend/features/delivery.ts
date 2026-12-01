@@ -141,6 +141,7 @@ const reason=()=>field('Reason / review notes',area('reason','','required minlen
 const cancellableWork=(status)=>['OPEN','IN_PROGRESS','PENDING_VALIDATION'].includes(status);
 const details=(d)=>detailFields([
   ['Requirement',esc(d.obligation.statement),true],['What proof is needed?',esc(d.action.evidence_requirement),true],
+  ...(d.covered_activities?[['Covered activities and limits',esc(d.covered_activities),true]]:[]),
   ['Exact source edition',workReferenceLink(d,'repository/'+d.source.id+'?version='+d.source.version_id,d.source.title+' · '+d.source.version_number)],
 ])+`<details class="delivery-metadata"><summary>Responsibilities and retained dates</summary>`+detailFields([
   ['Obligation',workReferenceLink(d,'obligations/'+d.obligation.id,d.obligation.code)],
@@ -226,6 +227,7 @@ async function assignmentPage(query){
         <dl class="form-grid">
           <div><dt>What needs to be done</dt><dd>${esc(defaults.description)}</dd></div>
           <div><dt>Proof needed</dt><dd>${esc(defaults.evidence_requirement)}</dd></div>
+          ${defaults.covered_activities?`<div><dt>Covered activities and limits</dt><dd>${esc(defaults.covered_activities)}</dd></div>`:''}
         </dl>
         <details ${hasCustomInstructions?'open':''}>
           <summary>Adjust instructions for this assignment</summary>
@@ -402,7 +404,7 @@ async function actionDetail(identifier,query=new URLSearchParams()){
     ${controlPanel?`<div id="delivery-linked-checks" tabindex="-1">${controlPanel}</div>`:''}
     <div id="delivery-evidence" tabindex="-1">${proofPanel}</div>${earlyReviewHistory(d.early_review?.history)}
     </div><aside>${panel('Requirement and dates',details(d))}</aside></div>`+
-    `<details class="delivery-records" ${showAssignedDecisions?'open':''}><summary>${selectedExtension?'Retained validation and history':'Deadline extensions, retained validation and history'}</summary>${selectedExtension?'':extensionPanel}<div id="delivery-validation-results" tabindex="-1">${panel('Retained bank process results',note(a.retained_validation_required_flag?'A PASS result recorded by an independent person and accepted by the named reviewer is required before completion.':'Use this area when a retained bank testing or certification process supplies a result.')+table(['Reference / procedure','Result','Review','Original'],validation)+(p.can_validate&&phase.key!=='CANCELLATION_PENDING'&&['OPEN','IN_PROGRESS','PENDING_VALIDATION'].includes(a.record_status)?button('delivery-validation','Record retained result','','small'):''))}</div>${panel('Submissions',table(['Submission','Outcome','Submitted by','Date'],d.submissions.map(s=>[esc(s.submission_number),esc(s.result_notes),esc(ref('user',s.submitted_by)),dateTime(s.submitted_at)])))}${panel('Recorded changes',recordedChanges)}</details></div>`;
+    `<details class="delivery-records" ${showAssignedDecisions?'open':''}><summary>${selectedExtension?'Retained validation and history':'Deadline extensions, retained validation and history'}</summary>${selectedExtension?'':extensionPanel}<div id="delivery-validation-results" tabindex="-1">${panel('Testing and certification results',note(a.retained_validation_required_flag?'A PASS result recorded by an independent person and accepted by the named reviewer is required before completion.':'Use this area when a retained bank testing or certification process supplies a result.')+table(['Reference / procedure','Result','Review','Original'],validation)+(p.can_validate&&phase.key!=='CANCELLATION_PENDING'&&['OPEN','IN_PROGRESS','PENDING_VALIDATION'].includes(a.record_status)?button('delivery-validation','Record retained result','','small'):''))}</div>${panel('Submissions',table(['Submission','Outcome','Submitted by','Date'],d.submissions.map(s=>[esc(s.submission_number),esc(s.result_notes),esc(ref('user',s.submitted_by)),dateTime(s.submitted_at)])))}${panel('Recorded changes',recordedChanges)}</details></div>`;
 }
 
 export async function libraryPage(){
@@ -609,7 +611,7 @@ export function deliveryHandlers({render}){
       state.view.deliveryDecision={kind:'work',choice};
       const cancelled=choice==='CANCEL';
       const description=cancelled?`<p>Work reference ${esc(d().action.code)}</p>`+note('The owner will be notified. Proof, history and the cancellation reason are retained.'):
-        note(choice==='COMPLETE'?'Every proof item in the latest submission must be accepted. Required retained-process results must also pass independent review.':'The decision and reason will remain in history.');
+        note(choice==='COMPLETE'?'Every proof item in the latest submission must be accepted. Required testing or certification results must also pass independent review.':'The decision and reason will remain in history.');
       modal(title(choice)+' this assignment',description+reason(),'delivery-decision-form',workflowSubmit(cancelled?'Cancel assignment':'Record decision',choice),'',trigger);
     },
     'delivery-extension':async(_data,trigger)=>{const a=d().action;const rows=await api('/actions/'+a.id+'/extension-approvers');modal(extensionAction,field('Proposed internal target date',input('due_date','','date',required),'The proposed date must stay within any approved regulatory deadline.')+field('Independent final approver',select('approver_id',rows,'','full_name',required))+reason()+note('Your current target applies until Compliance reviews the request and a separate approver approves it.'),'delivery-extension-form','Send request','',trigger);},

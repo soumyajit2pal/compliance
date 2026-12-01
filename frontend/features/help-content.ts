@@ -1,6 +1,6 @@
 import { clauseRelationshipTypes } from '../core/clause-relationships.ts';
 import { notificationRelationshipTypes } from '../core/notification-relationships.ts';
-import { obligationGroupingGuide } from '../core/obligation-setup.ts';
+import { obligationGroupingGuide, assessmentActivitiesLabel, assessmentActivitiesExample } from '../core/obligation-setup.ts';
 
 export type HelpLink = { label: string; path: string; permissions: string[]; role?: string };
 type Step = [title: string, description: string];
@@ -149,6 +149,25 @@ export const helpTopics: HelpTopic[] = [
       {label: 'Applicability', path: 'obligations?view=applicability', permissions: ['obligations', 'applicability']},
       {label: 'Accountability', path: 'obligations?view=accountability', permissions: ['obligations', 'accountability']},
       {label: 'Regulatory domain and department guide', path: 'help?topic=regulatory-domains', permissions: []},
+      {label: 'Record which department activities are covered', path: 'help?topic=department-activity-scope', permissions: []},
+    ],
+  },
+  {
+    id: 'department-activity-scope', title: 'Record which department activities are covered', icon: 'target',
+    summary: 'Describe the activity directly on the department assessment. For example, a rule may cover online account opening within Retail Banking.',
+    audience: 'Regulatory Authors, Business Owners and Compliance reviewers',
+    steps: [
+      ['Add the department assessment', 'In **Add obligation** or **Edit Draft**, open **Departments** and select **Add department**. Choose the bank or legal entity and the department or sub-department.'],
+      ['Choose the decision and give the reason', 'Under **Does this department need to follow the requirement?**, choose **Applies to some activities** when only part of the department’s work is covered. Under **Why have you made this decision?**, explain why the requirement covers that part of the department’s work.'],
+      ['Describe the boundary', 'In **'+assessmentActivitiesLabel+'**, name the activities inside and outside the assessment. For example, **'+assessmentActivitiesExample+'**'],
+      ['Review the scope before sending', 'Check **Departments** on **Check & send**. After approval, open **Where it applies** on the obligation to read the approved assessment. **Assign work** and the resulting work item show the assessment text under **Covered activities and limits** when it is recorded.'],
+    ],
+    outcome: 'The approved department wording stays with the obligation revision. Use **Create revision** when a change affects which activities the requirement covers.',
+    example: 'If the rule requires **identity checks for online account opening**, choose **Retail Banking → Applies to some activities**. For the reason, enter “Retail Banking handles online applications and the rule covers identity verification for those applications.” Then state that online applications are included and branch applications are outside this assessment.',
+    keywords: 'process mapping linked processes process limit scope applicable partially applicable included excluded activities online application',
+    links: [
+      {label: 'Obligations', path: 'obligations', permissions: ['obligations']},
+      {label: 'Obligation setup steps', path: 'help?topic=obligations', permissions: []},
     ],
   },
   {

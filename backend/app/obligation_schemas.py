@@ -2,6 +2,7 @@
 from datetime import date
 from typing import Literal
 from pydantic import Field,model_validator
+from pydantic.json_schema import SkipJsonSchema
 from .schemas import Input
 
 Criticality=Literal['CRITICAL','HIGH','MEDIUM','LOW']
@@ -21,13 +22,13 @@ class Applicability(Input):
     legal_entity_id:str
     org_unit_id:str
     product_id:str|None=None
-    process_id:str|None=None
+    process_id:SkipJsonSchema[str|None]=None
     channel_id:str|None=None
     customer_segment_id:str|None=None
     geography_id:str|None=None
     applicability_status:Literal['APPLICABLE','PARTIALLY_APPLICABLE','NOT_APPLICABLE']
     basis:str=Field(min_length=10,max_length=10000)
-    conditions:str|None=Field(default=None,max_length=10000)
+    conditions:str|None=Field(default=None,max_length=20000)
     next_review_date:date
 
     @model_validator(mode='after')
@@ -76,7 +77,7 @@ class ObligationInput(Input):
     supporting_clause_ids:list[str]=Field(default_factory=list,max_length=100)
     owners:list[Owner]=Field(default_factory=list,max_length=100)
     applicability:list[Applicability]=Field(default_factory=list,max_length=100)
-    processes:list[ProcessMap]=Field(default_factory=list,max_length=100)
+    processes:SkipJsonSchema[list[ProcessMap]]=Field(default_factory=list,max_length=100)
     expected_revision:int|None=Field(default=None,ge=1)
     change_reason:str=Field(default='Initial obligation capture',min_length=5,max_length=2000)
 
@@ -88,12 +89,15 @@ class ObligationInput(Input):
             raise ValueError('Review dates must be on or after the effective start.')
         if len(set(self.supporting_clause_ids))!=len(self.supporting_clause_ids) or self.primary_clause_id in self.supporting_clause_ids:
             raise ValueError('Each source clause may be linked once; keep the primary source separate.')
-        if len({p.process_id for p in self.processes})!=len(self.processes):raise ValueError('Map each process once.')
         keys=[(o.owner_role,o.user_id,o.org_unit_id) for o in self.owners]
         if len(set(keys))!=len(keys):raise ValueError('Do not repeat the same owner assignment.')
-        dims=[(a.legal_entity_id,a.org_unit_id,a.product_id,a.process_id,a.channel_id,a.customer_segment_id,a.geography_id) for a in self.applicability]
-        if len(set(dims))!=len(dims):raise ValueError('Assess each applicability scope once.')
+        self.validate_assessment_scopes()
         return self
+
+    def validate_assessment_scopes(self):
+        dims=[(a.legal_entity_id,a.org_unit_id,a.product_id,a.process_id,a.channel_id,a.customer_segment_id,a.geography_id,
+               ' '.join((a.conditions or '').casefold().split()) if a.applicability_status!='APPLICABLE' else '') for a in self.applicability]
+        if len(set(dims))!=len(dims):raise ValueError('Assess each applicability scope once.')
 
 
 class Submission(Input):

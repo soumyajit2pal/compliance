@@ -304,7 +304,8 @@ body {
   line-height: 1.5;
 }
 .relationship-guidance span { display: block; margin-top: 4px; }
-.field > label span {
+.field > label span,
+.field-label-row > label span {
   color: #a34537;
 }
 .check-label input {
@@ -2086,6 +2087,12 @@ pre {
   display: flex;
   flex-wrap: wrap;
   gap: 12px 24px;
+}
+.clause-requirement-option,
+.clause-requirement-option .check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .clause-source-hierarchy :is(.clause-heading-parts, .clause-number-parts) {
   display: grid;

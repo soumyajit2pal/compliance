@@ -184,6 +184,7 @@ def install(app, get_db, current, configuration_reader=configuration):
     def catalogue(db=Depends(get_db),actor=Depends(current)):
         actor.require({'ADMIN'})
         revision, data = configuration_reader(db)
+        supported_forms=forms()
         t=m.audit_log.c
         recent=[]
         for event in db.execute(sa.select(t.event_at,t.actor_name,t.reason,t.new_value).where(
@@ -193,16 +194,19 @@ def install(app, get_db, current, configuration_reader=configuration):
             key,kind=item['key'],item['kind']
             if kind=='presentation' and key not in BUSINESS_FIELDS:
                 continue
+            if kind=='fields' and item['value'].get('form') not in supported_forms:
+                continue
             label=BUSINESS_FIELDS[key].label if kind=='presentation' else item['value']['label']
             recent.append({**{k:event[k] for k in ('event_at','actor_name','reason')},
                            'revision':item['revision'],'kind':kind,'key':key,'label':label})
         presentation={k:v for k,v in data['presentation'].items() if k in BUSINESS_FIELDS}
-        return {'revision':revision,'lists':data['lists'],'fields':data['fields'],'presentation':presentation,
+        fields={key:field for key,field in data['fields'].items() if field['form'] in supported_forms}
+        return {'revision':revision,'lists':data['lists'],'fields':fields,'presentation':presentation,
                 'business_fields':{key:field._asdict() for key,field in BUSINESS_FIELDS.items()},
                 'uses':BUSINESS_USES,
                 'sources':{key:field.source for key,field in BUSINESS_FIELDS.items() if field.source},
                 'codes':{key:field.fixed for key,field in BUSINESS_FIELDS.items() if field.fixed},
-                'forms':forms(),'recent':recent}
+                'forms':supported_forms,'recent':recent}
 
     @app.post('/api/admin/dropdowns/preview')
     def preview(change:Change,db=Depends(get_db),actor=Depends(current)):

@@ -11,7 +11,7 @@ DEST = ROOT / 'backend/app/dropdown_catalogue.json'
 # Runtime names produced by a parametrised helper, a repeated row or the master schema.
 DYNAMIC = {
     'ui/dropdown-fields.ts': {"'custom.'+key": ''},
-    'features/masters.ts': {'f.name': 'unit_type criticality parent_org_unit_id parent_regulator_id parent_process_id parent_domain_id scheme_id owner_unit_id domain_owner_unit_id channel_id customer_segment_id'},
+    'features/masters.ts': {'f.name': 'unit_type criticality parent_org_unit_id parent_regulator_id parent_domain_id scheme_id owner_unit_id domain_owner_unit_id channel_id customer_segment_id'},
     'features/obligations.ts': {"key(name+'_id')": 'product_id channel_id customer_segment_id geography_id', 'name': ''},
     'features/delivery.ts': {'key': ''},
     'features/workflow-administration.ts': {'name': 'owner_user_id approver_id recipient_id'},
@@ -19,7 +19,6 @@ DYNAMIC = {
     'src/components/obligation-workspace.tsx': {
         'name': 'department assessment role response legal_entity owner assignment_approval assessment_approval',
     },
-    'features/obligation-setup.ts': {"'wizard_scope_process_'+index": 'wizard_scope_process'},
 }
 def collect():
     found = defaultdict(set)

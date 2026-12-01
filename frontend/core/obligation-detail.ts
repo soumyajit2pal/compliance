@@ -1,13 +1,6 @@
 /** Presentation policy only. The API remains authoritative for all decisions and activation. */
 import { setupSectionSteps } from './obligation-setup.ts';
 export const ownerRoles = {REGULATORY:'Regulatory owner',BUSINESS:'Business owner',CONTROL:'Check owner',EVIDENCE:'Evidence owner',DATA:'Data owner',COMPLIANCE_REVIEWER:'Compliance reviewer'};
-export const processRelationshipChoices = [
-  {id:'PRIMARY',name:'Primary — main process for this obligation'},
-  {id:'DIRECT',name:'Direct — performs the required activity'},
-  {id:'INDIRECT',name:'Indirect — affected through another process'},
-  {id:'SUPPORTING',name:'Supporting — helps fulfil the requirement'},
-];
-export const processRelationshipLabel = value => processRelationshipChoices.find(row=>row.id===value)?.name || stageLabel(value);
 const grants = {REGULATORY:'AUTHOR',BUSINESS:'BUSINESS_OWNER',CONTROL:'CONTROL_OWNER',EVIDENCE:'EVIDENCE_OWNER',DATA:'BUSINESS_OWNER',COMPLIANCE_REVIEWER:'REVIEWER'};
 export const sectionSteps = setupSectionSteps;
 export const detailTabs = ['overview','owners','applicability','sources','history'];
@@ -68,7 +61,6 @@ const setupIssues = {
   SOURCE_PERIOD_MISMATCH:['Source dates','Do not cover the obligation start','sources'],
   MISSING_OR_UNAVAILABLE_CLAUSE:['Source clause','Unavailable','sources'],
   SOURCE_REASSESSMENT_REQUIRED:['Source changed','Reassessment required','sources'],
-  PROCESS_REASSESSMENT_REQUIRED:['Process changed','Reassessment required','sources'],
   PRODUCT_REASSESSMENT_REQUIRED:['Product changed','Reassessment required','applicability'],
   REVIEW_OVERDUE:['Review date','Review overdue','applicability'],
 };
@@ -99,7 +91,6 @@ const activationMessages={
   SOURCE_PERIOD_MISMATCH:'The source edition must cover the obligation’s effective start date.',
   MISSING_OR_UNAVAILABLE_CLAUSE:'All cited source clauses must be available in your authorised area.',
   SOURCE_REASSESSMENT_REQUIRED:'The changed regulatory source requires reassessment.',
-  PROCESS_REASSESSMENT_REQUIRED:'The changed process requires reassessment.',
   PRODUCT_REASSESSMENT_REQUIRED:'The changed product requires reassessment.',
   REVIEW_OVERDUE:'The overdue obligation or applicability review must be completed.',
   content:'Content validation must be completed.',

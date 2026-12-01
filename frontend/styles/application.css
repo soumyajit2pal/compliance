@@ -262,7 +262,10 @@ html:has(> body.portal-mode) { scroll-padding-block-end: calc(5rem + env(safe-ar
 .portal-mode :is(.app-shell,.runtime-dialog) .btn.danger:hover { color: #772235; background: #ffe2e9; border-color: #9c4c5f; }
 .portal-mode :is(.app-shell,.runtime-dialog) .btn.soft, .portal-mode :is(.app-shell,.runtime-dialog) .btn.ghost { background: var(--selection); border-color: #e1d3ea; color: var(--primary); }
 .portal-mode :is(.app-shell,.runtime-dialog) .btn:disabled { opacity: .5; }
-.portal-mode .content .field > label, .portal-mode .runtime-dialog .field > label { display: block; margin-bottom: 8px; color: #514359; font-size: 12px; font-weight: 600; line-height: 1.5; }
+.portal-mode :is(.content, .runtime-dialog) .field > label { margin-bottom: 8px; }
+.portal-mode :is(.content, .runtime-dialog) .field > label,
+.portal-mode :is(.content, .runtime-dialog) .field-label-row > label { display: block; color: #514359; font-size: 12px; font-weight: 600; line-height: 1.5; }
+.field-label-row { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
 .portal-mode .field :is(input:not([type=checkbox]):not([type=radio]), select, textarea), .portal-mode .filter-select { min-height: 44px; border-color: var(--control-border); border-radius: 7px; background: #fff; color: var(--text); font-size: 13px; }
 .portal-mode .field textarea { min-height: 112px; line-height: 1.75; }
 .portal-mode .field :is(input[readonly], textarea[readonly]) { background: #f7f4fa; color: var(--muted); }

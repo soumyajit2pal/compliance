@@ -22,7 +22,7 @@ interface Row {
   org_unit_id?: string; department_name?: string; scope?: Record<string, string>;
   applicability_status?: string; approval_status?: string; basis?: string; conditions?: string;
   assessed_by?: string; assessor_name?: string; assessed_date?: string; next_review_date?: string;
-  legal_entity_id?: string; process_id?: string; product_id?: string; channel_id?: string;
+  legal_entity_id?: string; product_id?: string; channel_id?: string;
   customer_segment_id?: string; geography_id?: string; effective_from?: string; effective_to?: string;
   user_id?: string; owner_name?: string; owner_role?: string; primary_owner_flag?: number;
   validation_decision?: string; validation_task?: {workflow_status?: string; comments?: string};
@@ -201,13 +201,13 @@ function AssessmentRow({row, masters}: {row: Row; masters: Props['masters']}) {
   const gap = row.kind === 'MISSING_ASSESSMENT';
   const approval = assessmentApproval(row.approval_status);
   const decision = row.applicability_status === 'NOT_APPLICABLE' ? row.approval_status === 'APPROVED' ? 'Exclusion approved' : row.approval_status === 'REJECTED' ? 'Exclusion rejected' : row.approval_status === 'WITHDRAWN' ? 'Exclusion withdrawn' : 'Exclusion proposed' : applicabilityChoices.find(value => value.id === row.applicability_status)?.name || 'Not assessed';
-  const scope = [['process', 'process_id', 'Process'], ['product', 'product_id', 'Product'], ['channel', 'channel_id', 'Channel'], ['customer_segment', 'customer_segment_id', 'Customer segment'], ['geography', 'geography_id', 'Geography']] as const;
+  const scope = [['product', 'product_id', 'Product'], ['channel', 'channel_id', 'Channel'], ['customer_segment', 'customer_segment_id', 'Customer segment'], ['geography', 'geography_id', 'Geography']] as const;
   const work = scope.filter(([, key]) => row[key]).map(([master, key, label]) => label + ': ' + (row.scope?.[master] || reference(masters, master, row[key])));
   return <li className={'workspace-record' + (gap ? ' workspace-gap' : '') + (row.retained ? ' workspace-retained' : '')} data-workspace-row={row.id} data-kind={row.kind}>
     <div className="workspace-department"><span className="workspace-mobile-label">Department</span><strong>{department}</strong><small>{row.scope?.legal_entity || reference(masters, 'legal_entity', row.legal_entity_id, gap ? 'Scope not assessed' : 'Legal entity not recorded')}</small>{row.retained && <Badge label="Retained record" />}</div>
       <div className="workspace-assessment"><span className="workspace-mobile-label">Assessment</span><Badge label={decision} tone={gap || row.applicability_status === 'NOT_APPLICABLE' && row.approval_status !== 'APPROVED' ? 'amber' : row.applicability_status === 'APPLICABLE' ? 'green' : 'neutral'} />
         {gap ? <p>This department needs a current applicability assessment.</p> : <>
-          <p>{work.join(' · ') || 'No additional activity limits recorded.'}</p>
+          {(work.length > 0 || !row.conditions) && <p>{work.join(' · ') || 'No additional activity limits recorded.'}</p>}
           {row.conditions && <p className="workspace-limit">{row.conditions}</p>}
           <details><summary>Reason & assessment details</summary><dl>
             <Fact label={row.applicability_status === 'NOT_APPLICABLE' ? 'Reason for exclusion' : 'Reason'}>{row.basis || 'Not recorded'}</Fact>

@@ -167,6 +167,7 @@ function detailsPage(batch:Workspace,canChooseDepartments:boolean){
         ${unit===batch.active?'':'hidden'}>
       ${multiple?`<div class="assignment-tab-header"><h3>${esc(label(unit))}</h3>
         ${button('assignment-copy','Copy to other departments')}</div>`:''}
+      ${batch.departments.get(unit).defaults.covered_activities?`<dl class="delivery-assignment-context"><div><dt>Covered activities and limits</dt><dd>${esc(batch.departments.get(unit).defaults.covered_activities)}</dd></div></dl>`:''}
       ${departmentForm(batch,batch.departments.get(unit),index)}
     </section>`).join('')+
     `<div class="actions assignment-footer">${canChooseDepartments?button('assignment-edit-departments','Edit departments'):

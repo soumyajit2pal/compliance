@@ -131,7 +131,8 @@ export function renderHelp(_id, query = new URLSearchParams()) {
     body = `<div class="help-layout">${contents(index, current.code, tab, 'Roles')}${roleArticle(current)}</div>`;
   } else if (tab === 'troubleshooting') body = troubleshooting(selected);
   else {
-    const current = helpTopics.find(topic => topic.id === selected) || helpTopics[0];
+    const topicId = selected === 'process-mapping' ? 'department-activity-scope' : selected;
+    const current = helpTopics.find(topic => topic.id === topicId) || helpTopics[0];
     body = `${current === helpTopics[0] ? quickLinks() : ''}<div class="help-layout">${contents(helpTopics, current.id, tab, 'Guide contents')}${topicArticle(current)}</div>`;
   }
 

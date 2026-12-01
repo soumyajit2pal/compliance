@@ -1,6 +1,7 @@
 import { dialog } from '../core/dom.ts';
 import { compareSourceClauses } from '../core/clause-order.ts';
-import { area, esc, field, input, options, select, title } from '../ui/components.ts';
+import { area, esc, field, input, options, select } from '../ui/components.ts';
+import { dashboardInfo } from '../ui/dashboard-info.ts';
 import { modal } from '../ui/dialog.ts';
 import { sourceLocationField, updateSourceLocation } from './clause-source-location.ts';
 
@@ -11,7 +12,33 @@ export interface ClauseDraftTarget {
   clauses: Record<string, any>[];
 }
 
-const controlFlags = ['mandatory', 'conditional', 'reporting', 'disclosure', 'retention'];
+const clauseRequirements = [
+  {
+    key: 'mandatory', label: 'Mandatory',
+    when: 'The clause requires the bank to do something or prohibits an action. Clear this box for wording that only defines a term.',
+    example: '“The bank must verify the customer’s identity before opening an account.” Tick Mandatory.',
+  },
+  {
+    key: 'conditional', label: 'Conditional',
+    when: 'The requirement applies only when a stated event, threshold or situation occurs.',
+    example: '“If a complaint remains unresolved after 30 days, the bank must tell the customer its status.” Tick Mandatory, Conditional and Disclosure.',
+  },
+  {
+    key: 'reporting', label: 'Reporting',
+    when: 'The clause requires the bank to submit information to a regulator or another designated recipient.',
+    example: '“Submit a quarterly return to the regulator.” Tick Mandatory and Reporting.',
+  },
+  {
+    key: 'disclosure', label: 'Disclosure',
+    when: 'The clause requires the bank to communicate information to customers or publish it for the public.',
+    example: '“Show the borrower the annual percentage rate before signing.” Tick Mandatory and Disclosure.',
+  },
+  {
+    key: 'retention', label: 'Record retention',
+    when: 'The clause requires the bank to keep specified records, sometimes for a stated period.',
+    example: '“Keep customer verification records for five years.” Tick Mandatory and Record retention.',
+  },
+] as const;
 const hierarchyFields = [
   ['source_chapter', 'Chapter', 'Chapter I - Preliminary', 500],
   ['source_section', 'Section', 'C. Definitions', 500],
@@ -105,8 +132,16 @@ function parentOptions(target: ClauseDraftTarget, clauseId?: string, selected = 
 }
 
 export function clauseOptionalFields(clause: Record<string, any> = {}) {
+  const requirements = clauseRequirements.map(({ key, label, when, example }) => {
+    const name = key + '_flag';
+    const checked = clause[name] ?? (key === 'mandatory');
+    return `<div class="clause-requirement-option">
+      <label class="check-label"><input type="checkbox" name="${name}"${checked ? ' checked' : ''}> ${esc(label)}</label>
+      ${dashboardInfo(label, [['When to tick it', when], ['Example', example]])}
+    </div>`;
+  }).join('');
   return `${field('Bank’s internal interpretation', area('internal_interpretation', clause.internal_interpretation || '', 'maxlength="50000" rows="5"'), 'Record the bank’s explanation separately. You can complete it while the source edition is Draft.', 'full')}
-    <fieldset class="clause-control-flags full"><legend>Clause requirements</legend><div>${controlFlags.map((flag) => `<label class="check-label"><input type="checkbox" name="${flag}_flag" ${(clause[flag + '_flag'] ?? flag === 'mandatory') ? 'checked' : ''}>${esc(title(flag))}</label>`).join('')}</div></fieldset>`;
+    <fieldset class="clause-control-flags full"><legend>Clause requirements</legend><div>${requirements}</div></fieldset>`;
 }
 
 export function originalRegulatoryTextField(wording = '') {
@@ -183,8 +218,9 @@ export function clausePayload(form: HTMLFormElement) {
     delete values.parent_clause_id;
     delete values.source_clause_reference;
   }
-  for (const flag of controlFlags) {
-    values[flag + '_flag'] = Boolean(form.querySelector<HTMLInputElement>(`[name=${flag}_flag]`)?.checked);
+  for (const { key } of clauseRequirements) {
+    const name = key + '_flag';
+    values[name] = Boolean(form.querySelector<HTMLInputElement>(`[name=${name}]`)?.checked);
   }
   if (values.heading_only_flag) values.clause_text = values.source_clause_reference || values.heading;
   return values;

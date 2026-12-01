@@ -20,7 +20,7 @@ from .delivery_schemas import Decision,OUTCOME_MIN_LENGTH,OUTCOME_MAX_LENGTH
 OWNER_ROLES={'BUSINESS_OWNER','CONTROL_OWNER','EVIDENCE_OWNER','AUTHOR'}
 OPEN={'OPEN','IN_PROGRESS','PENDING_VALIDATION'}
 REASSIGNABLE={'OPEN','IN_PROGRESS'}
-BLOCKING={'UNAPPROVED_SOURCE','SOURCE_PERIOD_MISMATCH','SOURCE_REASSESSMENT_REQUIRED','PROCESS_REASSESSMENT_REQUIRED','PRODUCT_REASSESSMENT_REQUIRED','OBLIGATION_REASSESSMENT_REQUIRED','CONTENT_VALIDATION_PENDING','INVALID_OWNER_ACCESS','MISSING_OR_UNAVAILABLE_CLAUSE','MISSING_EVIDENCE_STANDARD','UNAPPROVED_NON_APPLICABILITY'}
+BLOCKING={'UNAPPROVED_SOURCE','SOURCE_PERIOD_MISMATCH','SOURCE_REASSESSMENT_REQUIRED','PRODUCT_REASSESSMENT_REQUIRED','OBLIGATION_REASSESSMENT_REQUIRED','CONTENT_VALIDATION_PENDING','INVALID_OWNER_ACCESS','MISSING_OR_UNAVAILABLE_CLAUSE','MISSING_EVIDENCE_STANDARD','UNAPPROVED_NON_APPLICABILITY'}
 def fail(condition,message,status=422):
     if not condition:raise HTTPException(status,message)
 def allrows(db,table,condition=None):
@@ -56,7 +56,7 @@ def require_reviewer(actor,a,o):
 def require_deliverable_obligation(db,actor,o,*,assigned_work=False):
     day=today();fail(o['record_status']=='ACTIVE' and o['approval_status']=='APPROVED' and o['effective_from']<=day and (not o['effective_to'] or o['effective_to']>day),'Use an effective Active approved obligation.',409)
     issues=set(obl.issues(db,actor,o,assigned_work=assigned_work))
-    fail(not (issues&BLOCKING) and not any(i.startswith('MISSING_') or i.endswith('_REASSESSMENT_REQUIRED') for i in issues),'Source, ownership, process or content reassessment is required before delivery can complete.',409)
+    fail(not (issues&BLOCKING) and not any(i.startswith('MISSING_') or i.endswith('_REASSESSMENT_REQUIRED') for i in issues),'Source, ownership, product or content reassessment is required before delivery can complete.',409)
 
 def applicable_work_scopes(db,o,day):
     return [scope for scope in obl.rows(db,m.obligation_applicability,o['id'])
@@ -203,14 +203,14 @@ def assignment_scopes(db,actor,obligation_id):
 def assignment_context(db,actor,obligation_id,unit,period_start=None):
     o=obl.read(db,actor,obligation_id)
     fail(can_assign(actor,o,unit),'Your role cannot assign this work.',403)
-    current_obligation(db,actor,o,unit)
+    scope=current_obligation(db,actor,o,unit)
     frequency=repo.one(db,m.frequency,o['frequency_id'])['code']
     period_from,period_to=suggested_reporting_period(frequency,today(),o['effective_from'])
     owner=next((record['user_id'] for record in obl.rows(db,m.obligation_owner,o['id'])
         if record['owner_role']=='BUSINESS' and record['org_unit_id']==unit
         and record['approval_status']=='APPROVED' and record['primary_owner_flag']),None)
     return {**assignment_defaults(db,actor,o,period_start or period_from),'title':o['title'],
-        'period_from':period_from,'period_to':period_to,
+        'period_from':period_from,'period_to':period_to,'covered_activities':obl.written_assessments(db,[scope])[0]['conditions'],
         'compliance_reviewer_user_id':o['compliance_reviewer_user_id'],'work_owner_user_id':owner,'priority':o['criticality'],
         'testing_or_certification_required':bool(o['testing_required_flag'] or o['certification_required_flag'])}
 
@@ -571,7 +571,11 @@ def detail(db,actor,identifier):
         'can_cancel':not request and actor.covers(o['regulatory_owner_unit_id'],{'APPROVER'}) and independent_canceller(actor,a) and a['record_status'] in OPEN,
         'can_administer_workflow':workflow_admin_covers(actor,a['owner_unit_id'],o['regulatory_owner_unit_id']),
     }
-    return {'action':{**a,'custom_answers':read_answers(db,'action',identifier)},'obligation':o,'return_reason':return_reason(db,a),'controls':control_context,'source':{'id':instrument['id'],'title':instrument['title'],'version_id':edition['id'],'version_number':edition['version_number'],'clause_id':o['primary_clause_id']},'evidence':evidence,'submissions':submissions,'evidence_decisions':decisions,'extensions':extensions,'extension_tasks':workflows,'validations':ordered_validations(db,identifier)[0],'regulatory_deadline':effective_deadline(db,actor,o,a['period_from'],action=a),'history':allrows(db,m.status_history,sa.and_(m.status_history.c.entity_type=='action',m.status_history.c.entity_id==identifier)),'audit':events,'replaces_assignment':replaced_assignment(db,actor,events),'cancellation_request':cancellation,'submission_readiness':readiness,'early_review':early,'permissions':permissions,'proof_request':proof_requests.summary(db,identifier)}
+    scope=m.obligation_applicability.c
+    assessment=db.execute(sa.select(scope.conditions,scope.process_id,scope.applicability_status).where(
+        scope.id==a['applicability_id'],scope.obligation_id==a['obligation_id'],scope.org_unit_id==a['owner_unit_id'])).mappings().one_or_none() if a['applicability_id'] else None
+    covered_activities=obl.written_assessments(db,[assessment])[0]['conditions'] if assessment else None
+    return {'action':{**a,'custom_answers':read_answers(db,'action',identifier)},'obligation':o,'covered_activities':covered_activities,'return_reason':return_reason(db,a),'controls':control_context,'source':{'id':instrument['id'],'title':instrument['title'],'version_id':edition['id'],'version_number':edition['version_number'],'clause_id':o['primary_clause_id']},'evidence':evidence,'submissions':submissions,'evidence_decisions':decisions,'extensions':extensions,'extension_tasks':workflows,'validations':ordered_validations(db,identifier)[0],'regulatory_deadline':effective_deadline(db,actor,o,a['period_from'],action=a),'history':allrows(db,m.status_history,sa.and_(m.status_history.c.entity_type=='action',m.status_history.c.entity_id==identifier)),'audit':events,'replaces_assignment':replaced_assignment(db,actor,events),'cancellation_request':cancellation,'submission_readiness':readiness,'early_review':early,'permissions':permissions,'proof_request':proof_requests.summary(db,identifier)}
 
 def listing(db,actor,filters=None):
     from . import delivery_early_review as early_review
@@ -707,7 +711,7 @@ def decide_work(db,actor,identifier,p,storage):
             if a['retained_validation_required_flag']:
                 checks,ranks=ordered_validations(db,a['id']);test=checks[-1] if checks else None
                 fail(all(ranks.get(v['id']) is not None for v in checks),'Retained validation is missing its transactional audit record.',409)
-                fail(test and test['decision']=='ACCEPT' and test['result']=='PASS' and test['reviewed_by']!=test['recorded_by'],'Required retained-process/testing/certification validation is missing, rejected or failed.',409)
+                fail(test and test['decision']=='ACCEPT' and test['result']=='PASS' and test['reviewed_by']!=test['recorded_by'],'Required testing or certification validation is missing, rejected or failed.',409)
                 doc=repo.one(db,m.document,test['document_id']);integrity(db,{'document_id':doc['id'],'file_hash':doc['file_hash']},storage)
             from . import controls
             controls.closure(db,actor,a,sub)
@@ -850,7 +854,7 @@ def decide_extension(db,actor,identifier,p):
 def record_validation(db,actor,identifier,p):
     a,o=read(db,actor,identifier,True);revision(a,p);actor.require({'AUTHOR'},o['regulatory_owner_unit_id']);fail(a['record_status'] in OPEN,'Closed work cannot receive a new closure validation.',409)
     require_work_not_on_hold(db,a)
-    doc=repo.one(db,m.document,p.document_id);fail(doc['uploaded_by']==actor.id,'Upload the retained-process result as its recorder before proposing validation.',403)
+    doc=repo.one(db,m.document,p.document_id);fail(doc['uploaded_by']==actor.id,'Upload the testing or certification result as its recorder before proposing validation.',403)
     identifier=new_id();db.execute(m.action_validation.insert().values(id=identifier,action_id=a['id'],reference=p.reference,procedure_text=p.procedure_text,result=p.result,document_id=p.document_id,recorded_by=actor.id,recorded_at=now()))
     audit(db,actor,'action_validation',identifier,'RECORDED',new=p.model_dump());notify(db,'action',a['id'],a['reviewer_user_id'],'RETAINED_VALIDATION_REQUIRED',identifier+':review');update(db,actor,a,{},'VALIDATION_RECORDED',p.reason);return {'id':identifier}
 
@@ -895,22 +899,49 @@ def tasks(db,actor):
                     'due_at':request['due_at'],'action_path':'actions/'+action['id']+'?cancellation='+request['id']})
     return result+early_review.tasks(db,actor)+proof.tasks(db,actor)
 
-def notification_context(db,actor,record):
-    kind=record['entity_type'];identifier=record['entity_id']
-    if kind=='action_extension':identifier=repo.one(db,m.due_date_history,identifier)['action_id']
-    a,o=read(db,actor,identifier)
-    if record['notification_type']=='ACTION_PROOF_READY':
-        return {'source_title':a['code']+' · '+a['description'],
-            'action_path':'actions/'+a['id'],'action_label':'Check uploaded proof'}
-    if record['notification_type']=='ACTION_EARLY_REVIEW_REQUESTED':
-        review=record['trigger_key'].split(':',1)[0]
-        return {'source_title':a['code']+' · '+a['description'],
-            'action_path':'actions/'+a['id']+'?early_review='+review,'action_label':'Open early review'}
-    if record['notification_type']=='ACTION_CANCELLATION_REQUESTED':
-        request=record['trigger_key'].split(':',1)[0]
-        return {'source_title':a['code']+' · '+a['description'],
-            'action_path':'actions/'+a['id']+'?cancellation='+request,'action_label':'Open cancellation request'}
-    return {'source_title':a['code']+' · '+a['description'],'action_path':'actions/'+a['id']+('?extension='+record['entity_id'] if kind=='action_extension' else ''),'action_label':'Open assigned work'}
+def mail_work_summary(db, action, obligation):
+    """Allow email facts only when all cited sources are Public or Internal."""
+    clause = m.regulatory_clause.c
+    version = m.instrument_version.c
+    instrument = m.regulatory_instrument.c
+    classification = m.confidentiality_class.c
+    citation = m.obligation_clause_map.c
+    rank = db.execute(sa.select(sa.func.max(classification.rank_number)).select_from(m.regulatory_clause)
+        .join(m.instrument_version, version.id == clause.instrument_version_id)
+        .join(m.regulatory_instrument, instrument.id == version.instrument_id)
+        .join(m.confidentiality_class, classification.id == instrument.confidentiality_class_id)
+        .where(sa.or_(clause.id == obligation['primary_clause_id'],
+            clause.id.in_(sa.select(citation.clause_id).where(citation.obligation_id == obligation['id']))))).scalar_one()
+    if rank is None or rank > 1:
+        return {}
+    return {key: action[key] for key in ('code', 'period_from', 'period_to', 'current_due_date')}
+
+
+def notification_context(db, actor, record, *, include_mail_details=False):
+    entity, identifier = record['entity_type'], record['entity_id']
+    action_id = repo.one(db, m.due_date_history, identifier)['action_id'] if entity == 'action_extension' else identifier
+    action, obligation = read(db, actor, action_id)
+    event = record['notification_type']
+    path = 'actions/' + action_id
+    context = {'source_title': action['code'] + ' · ' + action['description'],
+        'action_path': path, 'action_label': 'Open assigned work'}
+    if event == 'ACTION_PROOF_READY':
+        context['action_label'] = 'Check uploaded proof'
+    elif event == 'ACTION_EARLY_REVIEW_REQUESTED':
+        context.update(action_path=path + '?early_review=' + record['trigger_key'].split(':', 1)[0],
+                       action_label='Open early review')
+    elif event == 'ACTION_CANCELLATION_REQUESTED':
+        context.update(action_path=path + '?cancellation=' + record['trigger_key'].split(':', 1)[0],
+                       action_label='Open cancellation request')
+    elif entity == 'action_extension':
+        context['action_path'] = path + '?extension=' + identifier
+    if include_mail_details:
+        context['mail_work_summary'] = mail_work_summary(db, action, obligation)
+        if event == 'ACTION_ASSIGNED':
+            start = action['period_from']
+            context['mail_can_start_work'] = bool(action['record_status'] == 'OPEN'
+                and start and start <= today() and not pending_cancellation(db, action_id))
+    return context
 
 def assignees(db,actor,obligation_id,role,unit):
     o=obl.read(db,actor,obligation_id);fail(role in {'OWNER','BUSINESS_OWNER','REVIEWER','APPROVER','ESCALATION'},'Choose a delivery responsibility.')

@@ -287,9 +287,6 @@
   "parent_org_unit_id": [
     "features/masters.ts"
   ],
-  "parent_process_id": [
-    "features/masters.ts"
-  ],
   "parent_regulator_id": [
     "features/masters.ts"
   ],
@@ -304,9 +301,6 @@
   "priority": [
     "features/delivery-batch.ts",
     "features/delivery.ts"
-  ],
-  "process_id": [
-    "features/obligations.ts"
   ],
   "product_id": [
     "features/obligations.ts"
@@ -332,9 +326,6 @@
   ],
   "relationship_type": [
     "features/notification-families.ts"
-  ],
-  "relevance_type": [
-    "features/obligations.ts"
   ],
   "response": [
     "features/regulation-registers.ts",
@@ -435,9 +426,6 @@
   ],
   "wizard_primary_business_owner": [
     "features/obligation-accountability.ts"
-  ],
-  "wizard_scope_process": [
-    "features/obligation-setup.ts"
   ],
   "workflow_decision": [
     "features/audit-trail.ts"

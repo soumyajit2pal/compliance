@@ -70,12 +70,12 @@ def ownership(db,actor,filters,parents=None):
 
 def applicability(db,actor,filters,parents=None):
     actor.require(READ_ROLES);parents=obligation_parents(db,actor,filters) if parents is None else parents;rows=[]
-    names={key:{r['id']:r['name'] for r in db.execute(sa.select(getattr(m,key).c.id,getattr(m,key).c.name)).mappings()} for key in ['legal_entity','organisational_unit','product','process','channel','customer_segment','geography']}
+    names={key:{r['id']:r['name'] for r in db.execute(sa.select(getattr(m,key).c.id,getattr(m,key).c.name)).mappings()} for key in ['legal_entity','organisational_unit','product','channel','customer_segment','geography']}
     people={r['id']:r['full_name'] for r in db.execute(sa.select(m.user.c.id,m.user.c.full_name)).mappings()}
-    for row in selected(db,m.obligation_applicability,m.obligation_applicability.c.obligation_id,parents):
+    for row in obligations.written_assessments(db,selected(db,m.obligation_applicability,m.obligation_applicability.c.obligation_id,parents)):
         if row['approval_status']=='WITHDRAWN' and not retained(filters):continue
         row.update(parents[row['obligation_id']]);row['assessor_name']=people.get(row['assessed_by'])
-        row['scope']={key:names[key].get(row[field]) for key,field in [('legal_entity','legal_entity_id'),('organisational_unit','org_unit_id'),('product','product_id'),('process','process_id'),('channel','channel_id'),('customer_segment','customer_segment_id'),('geography','geography_id')] if row[field]}
+        row['scope']={key:names[key].get(row[field]) for key,field in [('legal_entity','legal_entity_id'),('organisational_unit','org_unit_id'),('product','product_id'),('channel','channel_id'),('customer_segment','customer_segment_id'),('geography','geography_id')] if row[field]}
         if matches(row,filters,{'assessment':'applicability_status','department':'org_unit_id','legal_entity':'legal_entity_id','approval':'approval_status'}):rows.append(row)
     return rows
 

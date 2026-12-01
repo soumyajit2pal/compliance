@@ -164,9 +164,6 @@ def normalise(db,raw,seen=None,*,source_attachment=None):
         if unit and owner and not actor_for(db,owner).covers(unit,{'BUSINESS_OWNER'}):errors.append('Invalid Business Owner for the mapped department')
         if ';' in statement or '\n' in statement or data.get('combined_obligation_flag','').lower() in {'1','true','yes'}:
             errors.append('Potential combined obligations: content owner must decompose and validate separate requirements')
-        if data.get('process_name'):
-            process=db.execute(sa.select(m.process.c.id).where(sa.or_(sa.func.upper(m.process.c.code)==data['process_name'].upper(),sa.func.upper(m.process.c.name)==data['process_name'].upper()),m.process.c.active_flag==1)).first()
-            if not process:errors.append('Invalid process name; standardise against the process master')
         identity=(data.get('instrument_reference','').upper(),data.get('clause_reference','').upper(),statement.casefold())
         if seen is not None:
             if identity in seen:errors.append('Duplicate obligation statement and regulatory source')

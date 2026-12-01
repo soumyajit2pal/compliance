@@ -2,7 +2,7 @@
 import {classificationName} from '../ui/dropdown-fields.ts';
 import { dateTime, esc,ref,title,badge,date,statusTag,link,localDate } from '../ui/components.ts';
 import { detailFields,table,recordCell } from '../ui/widgets.ts';
-import { ownerRoles,ownerResponse,assignmentApproval,statusLabel,processRelationshipLabel } from '../core/obligation-detail.ts';
+import { ownerRoles,ownerResponse,assignmentApproval,statusLabel } from '../core/obligation-detail.ts';
 
 /** One field definition feeds the reader, wizard review and import preview. */
 const narrativeFields=[['statement','Requirement','What needs to be done'],['internal_interpretation','Internal interpretation','Bank’s interpretation'],['evidence_standard','Evidence requirement','Evidence required'],['breach_consequence','Breach consequence','Breach consequence']];
@@ -54,14 +54,11 @@ export function ownershipSummary(rows,tableOptions={},context:any={}){
 
 export function applicabilitySummary(rows,tableOptions={},context:any={}){return table([...(context.register?['Obligation']:[]),'Scope','Assessment','Basis / limitations','Assessed by','Review / approval','Next review'],rows.map(a=>[
   ...(context.register?[registerObligation(a,context,'applicability')]:[]),
-  ['legal_entity','organisational_unit','product','process','channel','customer_segment','geography'].map((key,i)=>{
-    const name=['legal_entity_id','org_unit_id','product_id','process_id','channel_id','customer_segment_id','geography_id'][i];
-    return a[name]?`<small>${esc(key==='process'?'Process limit':title(key))}: ${esc(a.scope?.[key]||ref(key,a[name]))}</small>`:'';
+  ['legal_entity','organisational_unit','product','channel','customer_segment','geography'].map((key,i)=>{
+    const name=['legal_entity_id','org_unit_id','product_id','channel_id','customer_segment_id','geography_id'][i];
+    return a[name]?`<small>${esc(title(key))}: ${esc(a.scope?.[key]||ref(key,a[name]))}</small>`:'';
   }).join(''),badge(a.applicability_status),esc(a.basis)+(a.conditions?'<p>'+esc(a.conditions)+'</p>':''),
   a.assessed_by?esc(a.assessor_name||ref('user',a.assessed_by))+'<small>'+date(a.assessed_date)+'</small>':'Proposed assessment',
   statusTag(assignmentApproval(a.approval_status).label,assignmentApproval(a.approval_status).tone)+(a.reviewed_by?'<small>Reviewed by '+esc(ref('user',a.reviewed_by))+'</small>':'')+(a.approved_by?'<small>Approved by '+esc(ref('user',a.approved_by))+'</small>':''),date(a.next_review_date),
 ]),tableOptions);}
 
-export function processSummary(rows,tableOptions={}){return table(['Process','How this process relates to the obligation','Process criticality'],rows.map(p=>[
-  esc(ref('process',p.process_id)),esc(processRelationshipLabel(p.relevance_type)),badge(p.criticality),
-]),tableOptions);}

@@ -27,7 +27,7 @@ export class SearchableSelect {
   private readonly hint=document.createElement('small');
   private get presentation() {
     const key=(this.select.dataset.choiceKey || this.select.name || this.select.id)
-      .replace(/^(owners|applicability|processes|citations)\.\d+\./,'').replace(/^wizard_scope_process_\d+$/,'wizard_scope_process');
+      .replace(/^(owners|applicability|citations)\.\d+\./,'');
     return key==='demo-user' ? state.demoDropdown : (state.masters?.dropdown_configuration?.[0]?.presentation || state.identity?.dropdown_presentation)?.[key];
   }
   private caption(option?: HTMLOptionElement, useOptionLabel = false) {

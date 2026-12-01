@@ -4,11 +4,11 @@ import {customFieldGroup, captureCustom} from '../ui/dropdown-fields.ts';
 import { state } from '../core/state.ts';
 import { api } from '../core/api.ts';
 import { has,covered } from '../core/access.ts';
-import { detailPolicy,sectionSteps,ownerRoles,stageLabel,statusLabel,obligationReturnPath,processRelationshipChoices } from '../core/obligation-detail.ts';
+import { detailPolicy,sectionSteps,ownerRoles,stageLabel,statusLabel,obligationReturnPath } from '../core/obligation-detail.ts';
 import { renderObligationDetail } from './obligation-detail.ts';
 import { splitBusinessAccountability } from '../core/obligation-accountability.ts';
-import { obligationSetupSteps,assessmentChoices } from '../core/obligation-setup.ts';
-import { renderSetupQuestions,renderSetupReview,refreshScopeProcessLimits,refreshDepartmentFields,setupDepartmentCard,syncTaskTiming,syncRequirementDetails } from './obligation-setup.ts';
+import { obligationSetupSteps,assessmentChoices,assessmentActivitiesLabel,assessmentActivitiesExample } from '../core/obligation-setup.ts';
+import { renderSetupQuestions,renderSetupReview,refreshDepartmentFields,setupDepartmentCard,syncTaskTiming,syncRequirementDetails } from './obligation-setup.ts';
 import { primaryBusinessOwnerFields,refreshPrimaryBusinessOwner,primaryBusinessSelectionChanged,syncAdditionalOwnerRole,validateBusinessAccountability } from './obligation-accountability.ts';
 import { copyText } from '../ui/clipboard.ts';
 import { apiPageQuery,withoutPaging } from '../core/pagination.ts';
@@ -23,7 +23,7 @@ import { dashboardInfo } from '../ui/dashboard-info.ts';
 import { showWizardStep, validateWizardStep } from '../ui/wizard.ts';
 import { modal,close } from '../ui/dialog.ts';
 import { obligationImportsPage,obligationImportHandlers } from './obligation-import.ts';
-import { obligationSummary,ownershipSummary,applicabilitySummary,processSummary } from './obligation-summary.ts';
+import { obligationSummary,ownershipSummary,applicabilitySummary } from './obligation-summary.ts';
 import { obligationView } from '../core/obligation-workspace.ts';
 import { obligationWorkspacePage, workspaceTabs, workspaceHeading } from './obligation-workspace.ts';
 import { obligationExportHandlers } from './obligation-export.ts';
@@ -33,9 +33,16 @@ import { openSupportingClauseExplorer } from './supporting-clause-explorer.ts';
 import { clearUnavailableChoiceError, refreshSelectOptions } from '../ui/refresh-options.ts';
 
 const criticalities=['CRITICAL','HIGH','MEDIUM','LOW'];
+const assessmentReasonLabel = 'Why have you made this decision?';
+const assessmentReasonExamples = [
+  ['What to write', 'Explain what the department does and how that activity relates to the requirement. These examples use a monthly credit-file review.'],
+  ['Applies', 'IRM reviews a sample of credit files each month, records any missing documents and follows up on exceptions.'],
+  ['Applies in part', 'Retail Lending reviews retail loan files. IRM reviews corporate loan files. Under “'+assessmentActivitiesLabel+'”, enter “Retail loan files are included. Corporate loan files are excluded from this assessment.”'],
+  ['Does not apply', 'IT maintains the loan system and manages access. IRM carries out the credit-file reviews and follows up on exceptions.'],
+] as const;
 const roleCodes={REGULATORY:'AUTHOR',BUSINESS:'BUSINESS_OWNER',CONTROL:'CONTROL_OWNER',EVIDENCE:'EVIDENCE_OWNER',DATA:'BUSINESS_OWNER'};
 const roles=Object.keys(roleCodes);
-const issueNames={SOURCE_PERIOD_MISMATCH:'Source edition does not cover the obligation start',PENDING_BUSINESS_VALIDATION:'Owner confirmation pending',MISSING_REGULATORY_OWNER:'No primary regulatory owner',MISSING_BUSINESS_OWNER:'No primary business owner',MISSING_COMPLIANCE_REVIEWER_OWNER:'No Compliance reviewer',INVALID_OWNER_ACCESS:'Owner access requires review',MISSING_APPLICABILITY:'Applicability not assessed',CONTENT_VALIDATION_PENDING:'Content validation pending',MISSING_EVIDENCE_STANDARD:'No evidence requirement',UNAPPROVED_SOURCE:'Source approval required',SOURCE_REASSESSMENT_REQUIRED:'Source changed — reassessment required',PROCESS_REASSESSMENT_REQUIRED:'Process changed — reassessment required',PRODUCT_REASSESSMENT_REQUIRED:'Product changed — reassessment required',MISSING_OR_UNAVAILABLE_CLAUSE:'Source clause unavailable',PARTIAL_APPLICABILITY:'Partially applicable',UNAPPROVED_NON_APPLICABILITY:'Non-applicability awaiting approval',REVIEW_OVERDUE:'Review overdue',HIGH_CRITICAL:'High / critical'};
+const issueNames={SOURCE_PERIOD_MISMATCH:'Source edition does not cover the obligation start',PENDING_BUSINESS_VALIDATION:'Owner confirmation pending',MISSING_REGULATORY_OWNER:'No primary regulatory owner',MISSING_BUSINESS_OWNER:'No primary business owner',MISSING_COMPLIANCE_REVIEWER_OWNER:'No Compliance reviewer',INVALID_OWNER_ACCESS:'Owner access requires review',MISSING_APPLICABILITY:'Applicability not assessed',CONTENT_VALIDATION_PENDING:'Content validation pending',MISSING_EVIDENCE_STANDARD:'No evidence requirement',UNAPPROVED_SOURCE:'Source approval required',SOURCE_REASSESSMENT_REQUIRED:'Source changed — reassessment required',PRODUCT_REASSESSMENT_REQUIRED:'Product changed — reassessment required',MISSING_OR_UNAVAILABLE_CLAUSE:'Source clause unavailable',PARTIAL_APPLICABILITY:'Partially applicable',UNAPPROVED_NON_APPLICABILITY:'Non-applicability awaiting approval',REVIEW_OVERDUE:'Review overdue',HIGH_CRITICAL:'High / critical'};
 const coverageFinding='ACTIVE_WITHOUT_MAPPED_CONTROLS';
 const coverageLabel='Active obligations without linked checks';
 const exceptionCards = [
@@ -161,7 +168,7 @@ async function detailPage(identifier,query){
 
 function rowControls(kind,value:any={}){
   const index=++rowSequence;
-  const ctl=(key,markup,label=title(key),help='')=>field(label,markup.replace(/<(input|select|textarea)\b/,`<$1 data-obl-field="${esc(key)}"`),help);
+  const ctl=(key,markup,label=title(key),help='',labelAction='')=>field(label,markup.replace(/<(input|select|textarea)\b/,`<$1 data-obl-field="${esc(key)}"`),help,'',labelAction);
   const key=(name)=>kind+'.'+index+'.'+name;
   let fields='';
   if(kind==='owners'){
@@ -176,16 +183,12 @@ function rowControls(kind,value:any={}){
     fields=ctl('legal_entity_id',referenceSelect(key('legal_entity_id'),'legal_entity',value.legal_entity_id,'required'),'Which bank / legal entity?')+
       ctl('org_unit_id',referenceSelect(key('org_unit_id'),'organisational_unit',value.org_unit_id,'required',undefined,{format:'scope'}),'Department or sub-department')+
       ctl('applicability_status',select(key('applicability_status'),assessmentChoices,value.applicability_status||'APPLICABLE','name','required'),'Does this department need to follow the requirement?')+
-      ctl('basis',area(key('basis'),value.basis,'required minlength="10" maxlength="10000"'),'Why have you made this decision?')+
-      ctl('conditions',area(key('conditions'),value.conditions,'maxlength="10000"'),'Which activities are included, and which are excluded?')+
-      input(key('process_id'),value.process_id||'','hidden','data-obl-field="process_id"');
+      ctl('basis',area(key('basis'),value.basis,'required minlength="10" maxlength="10000"'),assessmentReasonLabel,'',dashboardInfo(assessmentReasonLabel,assessmentReasonExamples))+
+      ctl('conditions',area(key('conditions'),value.conditions,'maxlength="20000"'),assessmentActivitiesLabel,'Example. '+assessmentActivitiesExample);
     fields+='<details class="full obligation-extra-details"><summary>Product, channel, customer and review details</summary><div class="form-grid">'+
       ['product','channel','customer_segment','geography'].map(name=>ctl(name+'_id',referenceSelect(key(name+'_id'),name,value[name+'_id']),title(name))).join('')+ctl('next_review_date',input(key('next_review_date'),value.next_review_date||bankDateAfter(365),'date',`required ${value.setup_new?'data-setup-review-auto="1"':''}`),'Next department assessment review')+'</div></details>';
   }
-  if(kind==='processes')fields=ctl('process_id',referenceSelect(key('process_id'),'process',value.process_id,'required'),'Process')+
-    ctl('relevance_type',select(key('relevance_type'),processRelationshipChoices,value.relevance_type||'DIRECT','name','required'),'How this process relates to the obligation','For example, Customer onboarding is Direct when it performs the identity check required by the obligation.')+
-    `<details class="full obligation-extra-details"><summary>Process criticality</summary><div class="form-grid">${ctl('criticality',fixedSelect(key('criticality'),criticalities,value.criticality||'MEDIUM','required'),'Process criticality')}</div></details>`;
-  return `<fieldset class="obligation-form-row" data-obl-row="${kind}" ${value.setup_source_default?'data-setup-source-owner':''}><legend>${esc(({owners:'Additional owner assignment',applicability:'Department assessment',processes:'Process mapping'})[kind])}</legend><div class="form-grid">${fields}</div>${button('obl-remove-row','Remove row','','small')}</fieldset>`;
+  return `<fieldset class="obligation-form-row" data-obl-row="${kind}" ${value.setup_source_default?'data-setup-source-owner':''}><legend>${esc(({owners:'Additional owner assignment',applicability:'Department assessment'})[kind])}</legend><div class="form-grid">${fields}</div>${button('obl-remove-row','Remove row','','small')}</fieldset>`;
 }
 
 function popupOwnerRow(value:any={},open=false){
@@ -264,7 +267,7 @@ async function editor(identifier,query){
       option_status:c.interpretation_status==='APPROVED'?'':'Interpretation pending'}));
   if(!isCurrent())return "";
   state.view.obligationClauses=clauses;
-  let value:any={effective_from:localDate(),next_review_date:bankDateAfter(365),criticality:'MEDIUM',owners:[],applicability:[],processes:[],supporting_clause_ids:[]};
+  let value:any={effective_from:localDate(),next_review_date:bankDateAfter(365),criticality:'MEDIUM',owners:[],applicability:[],supporting_clause_ids:[]};
   const editing=Boolean(identifier&&identifier!=='new');
   let originalUnit='';
   if(editing){
@@ -301,7 +304,7 @@ async function editor(identifier,query){
       ${link('repository','Open Regulatory Library','text-link')}`, 'warn');
   const fields=renderSetupQuestions(value,{row:rowControls,ownerCard:owner=>popupOwnerRow(owner),primaryPeople,clauses,instruments,
     selectedInstrument:chosen?.instrument_id||librarySource?.instrument_id||'',selectedEdition:librarySource?.instrument_version_id,
-    reviewers,sourceMarkup,editing,showProcessOptions:editing&&query.get('section')==='processes'});
+    reviewers,sourceMarkup,editing});
   fields[1]+=customFieldGroup('obligation', editing ? state.view.obligation.obligation.custom_answers : {});
   const cancel=editing?'obligations/'+identifier:librarySource
     ? instrumentWorkspacePath(librarySource.instrument_id,librarySource.instrument_version_id) : 'obligations';
@@ -333,14 +336,12 @@ function prepareValidation(form:HTMLFormElement){
     const review=row.querySelector<HTMLInputElement>('[data-obl-field=next_review_date]');
     review.setCustomValidity(review.value&&review.value<start?'Assessment review must be on or after the effective start.':'');
   });
-  const processes=[...form.querySelectorAll<HTMLSelectElement>('[data-obl-row=processes] [data-obl-field=process_id]')];
-  processes.forEach(control=>control.setCustomValidity(control.value&&processes.some(other=>other!==control&&other.value===control.value)?'This process is already linked. Keep one mapping and use department limits for its scope.':''));
 }
 function moveObligationStep(form:HTMLFormElement,index:number){
   const current=Number(form.dataset.wizard);prepareValidation(form);
   if(index>current)for(let i=0;i<index;i++)if(!validateWizardStep(form,i))return false;
   showWizardStep(form,index,true);
-  refreshDepartmentFields(form);refreshScopeProcessLimits(form);
+  refreshDepartmentFields(form);
   if(index===setupSteps.length-1){
     form.querySelector('[data-obl-review]').innerHTML=renderSetupReview(readInput(form),state.view.obligationClauses);
     void refreshSetupApprovers(form);
@@ -409,7 +410,7 @@ function setupMounted(){
   const form=document.querySelector<HTMLFormElement>('#obligation-editor');if(!form)return;
   syncTaskTiming(form);
   syncRequirementDetails(form,(state.view.obligationClauses||[]).find(clause=>clause.id===form.elements['primary_clause_id'].value));
-  refreshDepartmentFields(form);refreshScopeProcessLimits(form);updatePopupOwnerSummaries(form);
+  refreshDepartmentFields(form);updatePopupOwnerSummaries(form);
   if(Number(form.dataset.wizard)===setupSteps.length-1){form.querySelector('[data-obl-review]').innerHTML=renderSetupReview(readInput(form),state.view.obligationClauses);void refreshSetupApprovers(form);}
 }
 async function openObligationSubmission(d=current()){
@@ -519,7 +520,6 @@ async function refreshSetupOptions(form: HTMLFormElement) {
       (form.elements.namedItem('wizard_final_approver') as HTMLSelectElement).disabled = false;
     }
     refreshDepartmentFields(form);
-    refreshScopeProcessLimits(form);
     updatePopupOwnerSummaries(form);
     validateBusinessAccountability(form);
     if (Number(form.dataset.wizard) === setupSteps.length - 1) {
@@ -541,7 +541,7 @@ function readInput(form){
   value.effective_to=value.effective_to||null;
   value.task_trigger=value.task_trigger?.trim()||null;
   value.task_due_date=value.task_due_date||null;
-  value.owners=readRows(form,'owners');value.applicability=readRows(form,'applicability');value.processes=readRows(form,'processes');value.supporting_clause_ids=supportingClauseIds(form);
+  value.owners=readRows(form,'owners');value.applicability=readRows(form,'applicability');value.supporting_clause_ids=supportingClauseIds(form);
   if(form.dataset.id)value.expected_revision=Number(form.dataset.revision);
   return value;
 }
@@ -606,11 +606,11 @@ export function installObligationEditorEvents(){
         finally{if(row.isConnected&&row.dataset.lookupRevision===version){user.disabled=false;validateBusinessAccountability(form);}}
       }
       if(form.id==='obligation-editor'){
+        if(target.hasAttribute('data-clause-requirement'))target.dataset.requirementEdited='1';
         if(row?.hasAttribute('data-setup-source-owner'))row.removeAttribute('data-setup-source-owner');
-        if(target.dataset.setupScopeProcess!==undefined){const scope=form.querySelector<HTMLElement>('[data-obl-row=applicability][data-scope-index="'+target.dataset.setupScopeProcess+'"]');if(scope)scope.querySelector<HTMLInputElement>('[data-obl-field=process_id]').value=target.value;}
         if(target.dataset.oblField==='next_review_date')target.dataset.setupReviewAuto='0';
         if(target.name==='next_review_date')form.querySelectorAll<HTMLInputElement>('[data-setup-review-auto="1"]').forEach(control=>control.value=target.value);
-        if(target.closest('[data-obl-row=applicability],[data-obl-row=processes]')){refreshDepartmentFields(form);refreshScopeProcessLimits(form);}
+        if(target.closest('[data-obl-row=applicability]'))refreshDepartmentFields(form);
         if(target.name==='compliance_reviewer_user_id'&&Number(form.dataset.wizard)===setupSteps.length-1)void refreshSetupApprovers(form);
       }
       validateBusinessAccountability(form);
@@ -647,13 +647,13 @@ export function obligationHandlers(context){
         else{target=form.querySelector('[data-other-owner-list]');markup=popupOwnerRow({},true);}
       }else if(kind==='applicability'){
         const value={legal_entity_id:active('legal_entity').length===1?active('legal_entity')[0].id:'',next_review_date:form.elements.next_review_date.value||bankDateAfter(365),setup_new:true};markup=setupDepartmentCard(rowControls(kind,value),value,true);
-      }else markup=rowControls(kind);
+      }
       target?.insertAdjacentHTML('beforeend',markup);
       if(kind==='owners')invalidateSetupReview(form);
       if(role==='CONTROL')target?.lastElementChild?.querySelector('[data-obl-field=org_unit_id]')?.dispatchEvent(new Event('change',{bubbles:true}));
-      validateBusinessAccountability(form);updatePopupOwnerSummaries(form);updateOwnershipApprovers(form);refreshDepartmentFields(form);refreshScopeProcessLimits(form);
+      validateBusinessAccountability(form);updatePopupOwnerSummaries(form);updateOwnershipApprovers(form);refreshDepartmentFields(form);
     },
-    'obl-remove-row':(_data,trigger)=>{const form=trigger.closest('form'),kind=trigger.closest('[data-obl-row]')?.dataset.oblRow;(trigger.closest('.obligation-owner-edit,.obligation-department-edit')||trigger.closest('[data-obl-row]'))?.remove();if(form){if(kind==='owners')invalidateSetupReview(form);validateBusinessAccountability(form);updatePopupOwnerSummaries(form);updateOwnershipApprovers(form);refreshDepartmentFields(form);refreshScopeProcessLimits(form);}},
+    'obl-remove-row':(_data,trigger)=>{const form=trigger.closest('form'),kind=trigger.closest('[data-obl-row]')?.dataset.oblRow;(trigger.closest('.obligation-owner-edit,.obligation-department-edit')||trigger.closest('[data-obl-row]'))?.remove();if(form){if(kind==='owners')invalidateSetupReview(form);validateBusinessAccountability(form);updatePopupOwnerSummaries(form);updateOwnershipApprovers(form);refreshDepartmentFields(form);}},
     'obl-setup-retry-approvers':(_data,trigger)=>refreshSetupApprovers(trigger.closest('form')),
     'obl-ownership-decision':({change,task,decision},trigger)=>{
       const proposal=current().owner_changes?.find(row=>row.id===change);if(!proposal)throw new Error('Refresh the ownership request before deciding.');

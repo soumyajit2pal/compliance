@@ -3,6 +3,7 @@
 All mutations use the continuing obligation's row lock and the caller transaction.
 Approved wording is revised into a new version, never edited in place.
 """
+from collections import Counter
 from datetime import timedelta
 import json
 import sqlalchemy as sa
@@ -11,7 +12,7 @@ from .bank_time import today
 from . import models as m,repository as repo,business_ids,team_workflow
 from .access import actor_for,READ_ROLES,REGULATORY_ROLES
 from .events import audit,history,notify,new_id,now,record_audit
-from .obligation_schemas import ObligationInput, PRIMARY_OWNER_ROLES, REQUIRED_OWNER_ROLES
+from .obligation_schemas import Applicability, ObligationInput, PRIMARY_OWNER_ROLES, REQUIRED_OWNER_ROLES
 
 ROLE={'REGULATORY':'AUTHOR','BUSINESS':'BUSINESS_OWNER','CONTROL':'CONTROL_OWNER',
       'EVIDENCE':'EVIDENCE_OWNER','DATA':'BUSINESS_OWNER','COMPLIANCE_REVIEWER':'REVIEWER'}
@@ -24,6 +25,44 @@ def rows(db,table,identifier,current=True):
     if current and 'approval_status' in table.c:query=query.where(table.c.approval_status!='WITHDRAWN')
     if current and table is m.obligation_owner:query=query.where(table.c.ended_by_change_id.is_(None))
     return [dict(r) for r in db.execute(query.order_by(table.c.created_at,table.c.id)).mappings()]
+
+
+def written_assessments(db, assessments, *, editable=False):
+    """Present any historical structured limit as written scope without changing its retained row."""
+    assessments=list(assessments)
+    identifiers=sorted({row['process_id'] for row in assessments if row.get('process_id')})
+    references=[]
+    for start in range(0,len(identifiers),900):
+        references.extend(db.execute(sa.select(m.process.c.id,m.process.c.name,m.process.c.code)
+            .where(m.process.c.id.in_(identifiers[start:start+900]))))
+    counts=Counter(name.casefold() for _,name,_ in references)
+    names={identifier:f'{name} ({code})' if counts[name.casefold()]>1 else name for identifier,name,code in references}
+    result=[]
+    for raw in assessments:
+        row=dict(raw)
+        legacy_id=row.pop('process_id',None)
+        if legacy_id:
+            if editable and legacy_id not in names:
+                raise HTTPException(422,'An earlier activity reference is unavailable. Describe the covered activities directly.')
+            name=names.get(legacy_id,'Previously recorded activity')
+            sentence=(f'This exclusion is limited to {name}.' if row['applicability_status']=='NOT_APPLICABLE' else f'Coverage is limited to {name}.')
+            row['conditions']='\n'.join(filter(None,(sentence,row.get('conditions'))))
+            if editable and row['applicability_status']=='APPLICABLE':
+                row['applicability_status']='PARTIALLY_APPLICABLE'
+        result.append(row)
+    return result
+
+
+def use_written_scope(db,payload):
+    """Accept earlier request shapes while writing only the current department scope."""
+    if any(row.process_id for row in payload.applicability):
+        try:
+            payload.applicability=[Applicability(**row) for row in written_assessments(
+                db,[a.model_dump() for a in payload.applicability],editable=True)]
+            payload.validate_assessment_scopes()
+        except ValueError as exc:
+            raise HTTPException(422,str(exc)) from exc
+    payload.processes=[]
 
 
 def source(db,actor,clause_id,*,assigned_work=False):
@@ -151,6 +190,7 @@ def require_valid_task_due_date(task_due_date,effective_from):
 
 
 def validate(db,actor,payload,retained=None,*,draft=False,reviewing=False,lead_transfer=False):
+    use_written_scope(db,payload)
     clause,version,instrument=source(db,actor,payload.primary_clause_id)
     retained = retained or {}
     previous_lead=retained.get('regulatory_owner_unit_id')
@@ -208,13 +248,12 @@ def validate(db,actor,payload,retained=None,*,draft=False,reviewing=False,lead_t
             raise HTTPException(422,'Choose at most one primary '+role.lower()+' owner.')
     for assessment in payload.applicability:
         repo.active(db,m.legal_entity,assessment.legal_entity_id);repo.active(db,m.organisational_unit,assessment.org_unit_id)
-        for field in ['product_id','process_id','channel_id','customer_segment_id','geography_id']:
+        for field in ['product_id','channel_id','customer_segment_id','geography_id']:
             identifier=getattr(assessment,field)
             if identifier:
                 reference=repo.active(db,getattr(m,field[:-3]),identifier)
                 if field=='product_id' and (reference['launch_date']>payload.effective_from or reference['retirement_date'] and reference['retirement_date']<=payload.effective_from):
                     raise HTTPException(422,'The product must be available during the obligation period.')
-    for process in payload.processes:repo.active(db,m.process,process.process_id)
     return instrument
 
 
@@ -239,12 +278,10 @@ def save_children(db,actor,row,payload):
     identifier=row['id'];period={'effective_from':payload.effective_from,'effective_to':payload.effective_to}
     save_owners(db,actor,row,payload)
     db.execute(m.obligation_applicability.update().where(m.obligation_applicability.c.obligation_id==identifier,m.obligation_applicability.c.approval_status.in_(PENDING)).values(approval_status='WITHDRAWN'))
-    for table in [m.obligation_clause_map,m.obligation_process_map]:db.execute(table.delete().where(table.c.obligation_id==identifier))
+    db.execute(m.obligation_clause_map.delete().where(m.obligation_clause_map.c.obligation_id==identifier))
     for assessment in payload.applicability:
         db.execute(m.obligation_applicability.insert().values(id=new_id(),obligation_id=identifier,**assessment.model_dump(),**period,
             assessed_by=actor.id,assessed_date=today(),created_by=actor.id))
-    for process in payload.processes:
-        db.execute(m.obligation_process_map.insert().values(id=new_id(),obligation_id=identifier,**process.model_dump(),**period))
     for clause_id in [payload.primary_clause_id,*payload.supporting_clause_ids]:
         db.execute(m.obligation_clause_map.insert().values(id=new_id(),obligation_id=identifier,clause_id=clause_id,
             link_type='PRIMARY' if clause_id==payload.primary_clause_id else 'SUPPORTING',**period))
@@ -290,8 +327,7 @@ def input_for(db,row):
     names=set(ObligationInput.model_fields)
     payload={k:v for k,v in row.items() if k in names}
     payload['owners']=[{k:r[k] for k in ['org_unit_id','user_id','owner_role','primary_owner_flag']} for r in rows(db,m.obligation_owner,row['id']) if r['user_id']]
-    payload['applicability']=[{k:r[k] for k in ['legal_entity_id','org_unit_id','product_id','process_id','channel_id','customer_segment_id','geography_id','applicability_status','basis','conditions','next_review_date']} for r in rows(db,m.obligation_applicability,row['id'])]
-    payload['processes']=[{k:r[k] for k in ['process_id','relevance_type','criticality']} for r in rows(db,m.obligation_process_map,row['id'])]
+    payload['applicability']=[{k:r[k] for k in ['legal_entity_id','org_unit_id','product_id','channel_id','customer_segment_id','geography_id','applicability_status','basis','conditions','next_review_date']} for r in written_assessments(db,rows(db,m.obligation_applicability,row['id']),editable=True)]
     payload['supporting_clause_ids']=[r['clause_id'] for r in rows(db,m.obligation_clause_map,row['id']) if r['link_type']!='PRIMARY']
     payload['expected_revision']=row['edit_revision']
     return payload
@@ -328,11 +364,9 @@ def issues(db,actor,row,eligibility=None,stage=None,*,assigned_work=False):
     if stage=='BUSINESS_VALIDATION':result.append('PENDING_BUSINESS_VALIDATION')
     anchor=row['approved_at'] or row['reviewed_at']
     if anchor:
-        processes={p['process_id'] for p in rows(db,m.obligation_process_map,row['id'])}|{a['process_id'] for a in apps if a['process_id']}
         products={a['product_id'] for a in apps if a['product_id']}
-        for kind,identifiers in [('process',processes),('product',products)]:
-            if identifiers and db.execute(sa.select(m.audit_log.c.id).where(m.audit_log.c.entity_type==kind,m.audit_log.c.entity_id.in_(identifiers),m.audit_log.c.event_at>anchor)).first():
-                result.append(kind.upper()+'_REASSESSMENT_REQUIRED')
+        if products and db.execute(sa.select(m.audit_log.c.id).where(m.audit_log.c.entity_type=='product',m.audit_log.c.entity_id.in_(products),m.audit_log.c.event_at>anchor)).first():
+            result.append('PRODUCT_REASSESSMENT_REQUIRED')
     return list(dict.fromkeys(result))
 
 
@@ -676,8 +710,8 @@ def detail(db,actor,identifier):
     from .dropdowns import read_answers
     row={**row,'custom_answers':read_answers(db,'obligation',identifier)}
     return {'obligation':row,'instrument':instrument,'clause':clause,'edition':edition,'citations':citations,
-        'owners':current_owners,'ownership_history':own,'applicability':rows(db,m.obligation_applicability,identifier),
-        'applicability_history':rows(db,m.obligation_applicability,identifier,False),'processes':rows(db,m.obligation_process_map,identifier),
+        'owners':current_owners,'ownership_history':own,'applicability':written_assessments(db,rows(db,m.obligation_applicability,identifier)),
+        'applicability_history':written_assessments(db,rows(db,m.obligation_applicability,identifier,False)),
         'versions':versions,'tasks':tasks,'preparer_ids':sorted(preparers[identifier]),'owner_changes':changes,'input':input_for(db,row),'issues':issues(db,actor,row),
         'history':[dict(r) for r in db.execute(sa.select(m.status_history).where(m.status_history.c.entity_type=='obligation',m.status_history.c.entity_id.in_(version_ids)).order_by(m.status_history.c.changed_at.desc())).mappings()],
         'audit':record_audit(db, (m.audit_log.c.entity_type=='obligation') & m.audit_log.c.entity_id.in_(version_ids), m.audit_log.c.event_at.desc())}
@@ -730,8 +764,6 @@ def notify_reassessment(db,actor,kind,identifier):
         affected=sa.select(m.compliance_obligation).join(m.obligation_clause_map,m.obligation_clause_map.c.obligation_id==m.compliance_obligation.c.id).join(
             m.regulatory_clause,m.regulatory_clause.c.id==m.obligation_clause_map.c.clause_id).join(
             m.instrument_version,m.instrument_version.c.id==m.regulatory_clause.c.instrument_version_id).where(m.instrument_version.c.instrument_id==identifier)
-    elif kind=='process':
-        affected=sa.select(m.compliance_obligation).where(m.compliance_obligation.c.id.in_(sa.select(m.obligation_process_map.c.obligation_id).where(m.obligation_process_map.c.process_id==identifier)))
     else:
         affected=sa.select(m.compliance_obligation).where(m.compliance_obligation.c.id.in_(sa.select(m.obligation_applicability.c.obligation_id).where(m.obligation_applicability.c.product_id==identifier)))
     for row in {r['id']:dict(r) for r in db.execute(affected.where(m.compliance_obligation.c.record_status=='ACTIVE')).mappings()}.values():

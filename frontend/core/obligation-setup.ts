@@ -26,9 +26,5 @@ export const assessmentChoices = [
   {id:'NOT_APPLICABLE',name:'Does not apply — exclusion proposed'},
 ];
 export const assessmentLabel=value=>assessmentChoices.find(row=>row.id===value)?.name || 'Not assessed';
-/** A scope selection is a limit, never an implied new mapping or department approval. */
-export function scopeProcessChoices(mapped,existing,lookup){
-  const ids=[...new Set(mapped.filter(Boolean))];
-  if(existing&&!ids.includes(existing))ids.push(existing);
-  return ids.map(id=>({id,name:lookup(id)+(id===existing&&!mapped.includes(id)?' · existing scope, not a linked process':'')}));
-}
+export const assessmentActivitiesLabel = 'Which activities are included, and which are excluded?';
+export const assessmentActivitiesExample = 'Online account applications are included. Applications submitted at a branch are excluded from this assessment.';

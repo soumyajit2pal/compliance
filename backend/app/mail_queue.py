@@ -2,7 +2,6 @@
 from datetime import datetime, timedelta
 from email.headerregistry import Address
 from email.message import EmailMessage
-from html import escape
 import logging
 import smtplib
 import ssl
@@ -16,6 +15,7 @@ from . import controls, mail_settings, migration_work, models as m, repository a
 from .access import actor_for
 from .employee_identity import blocked
 from .events import new_id, now
+from .mail_content import MailContent, bodies
 from .mail_diagnostics import SMTPFailure, error_code
 from .notification_context import resolve_notification
 from .task_queue import list_tasks
@@ -60,6 +60,50 @@ PENDING_EVENTS = {
 ACTION_REMINDERS = {
     'ACTION_ASSIGNED', 'ACTION_PERIOD_STARTED', 'ACTION_UPCOMING', 'ACTION_OVERDUE',
     'ACTION_CCO_ESCALATION', 'EVIDENCE_REVIEW_OVERDUE', 'REGULATORY_DELAY',
+}
+WORK_SUMMARY_EVENTS = {
+    'ACTION_ASSIGNED', 'ACTION_PERIOD_STARTED', 'ACTION_UPCOMING', 'ACTION_OVERDUE',
+    'ACTION_CCO_ESCALATION', 'ACTION_REVIEW_REQUIRED', 'EVIDENCE_REVIEW_OVERDUE', 'REGULATORY_DELAY',
+}
+EVENT_COPY = {
+    'ACTION_PERIOD_STARTED': MailContent('Reporting period started', 'Reminder',
+        'The reporting period is open. Check the work instructions and proof requirements.', 'Open work item'),
+    'ACTION_UPCOMING': MailContent('Compliance work due soon', 'Reminder',
+        'Check your progress and upload the required proof in the portal before the internal target date.', 'Open work item'),
+    'ACTION_OVERDUE': MailContent('Compliance work overdue', 'Reminder',
+        'The internal target date has passed. Open the work item to check progress and follow up.',
+        'Open work item', 'Overdue'),
+    'ACTION_CCO_ESCALATION': MailContent('Overdue compliance work escalated', 'Reminder',
+        'This work remains overdue. Open the assignment to check progress and follow up.', 'Open work item', 'Overdue'),
+    'REGULATORY_DELAY': MailContent('Regulatory deadline passed', 'Reminder',
+        'Open the work item to check the regulatory deadline and the current delivery status.', 'Open work item'),
+    'ACTION_REVIEW_REQUIRED': MailContent('Review submitted proof', 'Action required',
+        'The work owner has submitted the outcome and proof. Review the submission and decide whether to accept it or return it for correction.',
+        'Review submission', 'Awaiting independent review'),
+    'EVIDENCE_REVIEW_OVERDUE': MailContent('Proof review overdue', 'Reminder',
+        'The submission has been waiting for independent review. Open the work item to check the review and follow up.',
+        'Open work item'),
+    'ACTION_RETURN': MailContent('Compliance work returned for correction', 'Action required',
+        'Read the reviewer’s reason in the portal. Update the outcome or proof and send the work back for independent review.',
+        'Open work item'),
+    'ACTION_COMPLETE': MailContent('Compliance work completed', 'Workflow update',
+        'Open the work item to see the recorded outcome and independent decision.', 'Open work item'),
+    'ACTION_EARLY_REVIEW_REQUESTED': MailContent('Early review requested', 'Action required',
+        'Review the outcome and proof submitted so far and record the early review decision in the portal.', 'Open early review'),
+    'ACTION_CANCELLATION_REQUESTED': MailContent('Work cancellation requested', 'Action required',
+        'Read the cancellation reason and record your decision in the portal.', 'Open cancellation request'),
+    'ACTION_PROOF_REQUESTED': MailContent('Proof requested for compliance work', 'Action required',
+        'Open the proof request. If it is still open, follow the instructions and send the requested records to the work owner.', 'Provide proof'),
+    'ACTION_PROOF_READY': MailContent('Requested proof is ready', 'Action required',
+        'Open the work item to check the proof sent by the contributor.', 'Check uploaded proof'),
+    'REVIEW_ASSIGNED': MailContent('Compliance review assigned', 'Action required',
+        'Open the record to review the submission and record your decision.', 'Open Compliance review'),
+    'OBLIGATION_REVIEW_ASSIGNED': MailContent('Obligation review assigned', 'Action required',
+        'Review the proposed requirement, department assessments and named owners.', 'Review obligation'),
+    'OBLIGATION_OWNER_VALIDATION': MailContent('Confirm obligation ownership', 'Action required',
+        'Review your responsibilities and department scope, then record your response.', 'Open obligation'),
+    'APPROVAL_ASSIGNED': MailContent('Final approval assigned', 'Action required',
+        'Open the record to review the submission and the earlier decision before giving final approval.', 'Open final approval'),
 }
 
 
@@ -197,15 +241,47 @@ class SkipMail(Exception):
     """A bounded status code displayed in Notification jobs."""
 
 
+def event_content(kind, item):
+    if kind == 'ACTION_ASSIGNED':
+        title = event_label(kind)
+        if item.get('mail_can_start_work'):
+            return MailContent(title, 'Action required',
+                'Review the instructions and proof needed, then select Start work in the portal.',
+                'Start work', 'Ready to start')
+        return MailContent(title, 'Action required',
+            'Open the assignment to see the reporting period, instructions and current stage.', 'Open work item')
+    if kind in EVENT_COPY:
+        return EVENT_COPY[kind]
+    category = 'Action required' if kind in PENDING_EVENTS else 'Workflow update'
+    return MailContent(event_label(kind), category,
+        'Open the portal to see the update and any next steps.', item.get('action_label') or 'Open notification')
+
+
+def work_facts(summary):
+    if not summary:
+        return []
+    facts = [('Work reference', summary['code'])]
+    start, end, target = (summary[key] for key in ('period_from', 'period_to', 'current_due_date'))
+    if start and end:
+        period = f'{start:%d %b %Y}' if start == end else f'{start:%d %b %Y} to {end:%d %b %Y}'
+        facts.append(('Reporting period', period))
+    if target:
+        facts.append(('Internal target date', f'{target:%d %b %Y}'))
+    return facts
+
+
 def message_for(db, job, cfg, timestamp):
     """Resolve current access and pending decisions. Record content lives in the portal."""
     items = []
+    details = []
+    panel_title = 'Details'
     if job['kind'] == 'TEST':
         if timestamp - job['created_at'] > TEST_LIFETIME:
             raise SkipMail('EXPIRED')
         address = job['recipient_address']
-        title = 'Test email delivery'
-        summary = 'The compliance portal submitted this test message to the SMTP relay.'
+        content = MailContent('Test email delivery', 'Delivery test',
+            'If you received this message, your mailbox accepted the SMTP test. Open Notification jobs to see the delivery attempt.',
+            'View notification jobs')
         path = 'email-settings?tab=jobs'
     else:
         try:
@@ -222,14 +298,17 @@ def message_for(db, job, cfg, timestamp):
             tasks = [] if blocked(user) or user['must_change_password_flag'] or user['needs_department_selection_flag'] else decisions(db, actor)
             if not tasks:
                 raise SkipMail('NO_PENDING_DECISIONS')
-            title = 'Daily approval reminder'
-            summary = f'{len(tasks)} pending decision(s) as of {job["digest_day"]} (IST).'
+            count = len(tasks)
+            summary = 'Open My decisions to review the items waiting for you.'
+            if count > 50:
+                summary += f' The list below shows the first 50. Open the queue to see the remaining {count - 50}.'
+            content = MailContent('Daily approval reminder', 'Reminder', summary, 'Open My decisions')
+            details = [('Pending decisions', str(count)), ('As of (IST)', f'{job["digest_day"]:%d %b %Y}')]
+            panel_title = 'Decision summary'
             path = 'approvals'
             # Include links and categories. Titles, comments and attachments stay in the application.
             items = [(event_label(task.get('stage') or 'Decision'), task_path(task))
                      for task in sorted(tasks, key=lambda task: str(task.get('due_at') or '9999'))[:50]]
-            if len(tasks) > 50:
-                summary += f' Open My decisions to see the remaining {len(tasks) - 50}.'
         else:
             if timestamp - job['created_at'] > EVENT_LIFETIME:
                 raise SkipMail('EXPIRED')
@@ -237,7 +316,8 @@ def message_for(db, job, cfg, timestamp):
             own_access_notice = source['entity_type'] == 'user' and source['entity_id'] == actor.id
             if (blocked(user) or user['must_change_password_flag'] or user['needs_department_selection_flag']) and not own_access_notice:
                 raise SkipMail('ACCOUNT_UNAVAILABLE')
-            item = resolve_notification(db, actor, source, strict=True)
+            item = resolve_notification(db, actor, source, strict=True,
+                include_mail_details=source['notification_type'] in WORK_SUMMARY_EVENTS)
             if not item:
                 raise SkipMail('ACCESS_CHANGED')
             kind = item['notification_type']
@@ -255,8 +335,10 @@ def message_for(db, job, cfg, timestamp):
                 if (obligation['record_status'] != 'ACTIVE' or not obligation['next_review_date']
                         or obligation['next_review_date'] > controls.today() + timedelta(days=7)):
                     raise SkipMail('EVENT_OUTDATED')
-            title = event_label(kind)
-            summary = 'Open Compliance by Design to view this notification and any next steps.'
+            content = event_content(kind, item)
+            details = work_facts(item.get('mail_work_summary'))
+            if details:
+                panel_title = 'Work details'
             path = event_path(item)
 
     base = cfg['portal_url'].rstrip('/') + '/#'
@@ -264,13 +346,12 @@ def message_for(db, job, cfg, timestamp):
     msg = EmailMessage()
     msg['From'] = Address(display_name=cfg['from_name'], addr_spec=cfg['from_address'])
     msg['To'] = address
-    msg['Subject'] = '[Compliance by Design] ' + title
+    msg['Subject'] = f'[Compliance by Design] {content.category}: {content.title}'
     msg['Message-ID'] = f'<{job["id"]}@{cfg["from_address"].rsplit("@", 1)[1]}>'
-    msg.set_content('\n\n'.join([title, summary, *(f'{label} {base + link}' for label, link in items), url]))
-    links = ''.join(f'<li><a href="{escape(base + link, quote=True)}">{escape(label)}</a></li>' for label, link in items)
-    msg.add_alternative(f'<main><h1>{escape(title)}</h1><p>{escape(summary)}</p>'
-        + (f'<ul>{links}</ul>' if links else '')
-        + f'<p><a href="{escape(url, quote=True)}">Open Compliance by Design</a></p></main>', subtype='html')
+    plain, html = bodies(content, url, details=details,
+        items=[(label, base + link) for label, link in items], panel_title=panel_title)
+    msg.set_content(plain)
+    msg.add_alternative(html, subtype='html')
     return address, msg
 
 

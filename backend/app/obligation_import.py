@@ -69,8 +69,8 @@ def parse(filename,data):
         book=load_workbook(io.BytesIO(data),read_only=True,data_only=False,keep_links=False)
         result=[]
         try:
-            if 'Obligations' not in book.sheetnames or set(book.sheetnames)-set(SHEETS)-excel.GUIDANCE_SHEETS:raise ValueError('Use the template sheet names')
-            for name,allowed in SHEETS.items():
+            if 'Obligations' not in book.sheetnames or set(book.sheetnames)-set(excel.READ_SHEETS)-excel.GUIDANCE_SHEETS-excel.ARCHIVED_SHEETS:raise ValueError('Use the template sheet names')
+            for name,allowed in excel.READ_SHEETS.items():
                 if name not in book.sheetnames:continue
                 iterator=book[name].iter_rows();header=next(iterator,())
                 source_headers=[str(c.value or '').strip() for c in header]
@@ -129,7 +129,7 @@ def map_payload(db,group):
         mapped=convert(key,value)
         if mapped is not None:result[key]=mapped
     result['supporting_clause_ids']=[convert('primary_clause_id',v.strip()) for v in str(raw.get('supporting_clause_ids') or '').split(';') if v.strip()]
-    for name,target in [('Owners','owners'),('Applicability','applicability'),('Processes','processes')]:
+    for name,target in [('Owners','owners'),('Applicability','applicability')]:
         result[target]=[{key:convert(key,value,name) for key,value in row['raw'].items() if key!='import_reference' and value is not None and value!=''} for row in group if row['sheet']==name]
     result['change_reason']='Imported legacy obligation; source reference '+str(raw.get('legacy_reference') or raw.get('import_reference'))[:150]
     return ObligationInput(**result)
@@ -176,7 +176,7 @@ def stage(db,actor,filename,data,source_system,storage=None,replaces_batch_id=No
                 fingerprints.add(fingerprint)
             except (HTTPException,ValidationError,ValueError) as exc:errors.append(str(exc.detail) if isinstance(exc,HTTPException) else excel.validation_message(exc))
         parent=next((row for row in group if row['sheet']=='Obligations'),None)
-        profiles[reference]={'errors':errors,'normalised':payload.model_dump(mode='json') if payload and not errors else None,
+        profiles[reference]={'errors':errors,'normalised':payload.model_dump(mode='json',exclude={'processes':True,'applicability':{'__all__':{'process_id'}}}) if payload and not errors else None,
             'reference':reference,'legacy_reference':parent['raw'].get('legacy_reference') if parent else None}
     invalid=sum(bool(profiles[str(r['raw'].get('import_reference') or '').strip()]['errors']) for r in original)
     source_path=Path(filename)
@@ -209,7 +209,14 @@ def preview(db,actor,identifier,lock=False):
     require(actor);batch=repo.one(db,m.migration_batch,identifier,lock)
     if not batch['record_status'].startswith('OBL_'):raise HTTPException(404,'Not an obligation import.')
     rows=[dict(r) for r in db.execute(sa.select(m.migration_row).where(m.migration_row.c.batch_id==identifier).order_by(m.migration_row.c.sheet_name,m.migration_row.c.row_number)).mappings()]
-    for row in rows:row['profile']=json.loads(row['validation_errors'] or '{}')
+    for row in rows:
+        row['profile']=json.loads(row['validation_errors'] or '{}')
+        payload=row['profile'].get('normalised')
+        if not lock and payload:
+            payload.pop('processes',None)
+            assessments=payload.get('applicability',[])
+            if any('process_id' in assessment for assessment in assessments):
+                payload['applicability']=service.written_assessments(db,assessments)
     groups={row['profile'].get('reference') for row in rows if row['sheet_name']=='Obligations'}
     return {'batch':batch,'rows':rows,'obligation_count':len(groups),'ready_obligations':sum(row['sheet_name']=='Obligations' and row['validation_status']=='MIGRATION_READY' for row in rows)}
 

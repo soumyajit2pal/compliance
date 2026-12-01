@@ -30,7 +30,6 @@ ISSUE_LABELS = {
     'MISSING_EVIDENCE_STANDARD': 'No evidence requirement',
     'UNAPPROVED_SOURCE': 'Source approval required',
     'SOURCE_REASSESSMENT_REQUIRED': 'Source changed — reassessment required',
-    'PROCESS_REASSESSMENT_REQUIRED': 'Process changed — reassessment required',
     'PRODUCT_REASSESSMENT_REQUIRED': 'Product changed — reassessment required',
     'MISSING_OR_UNAVAILABLE_CLAUSE': 'Source clause unavailable',
     'PARTIAL_APPLICABILITY': 'Partially applicable',

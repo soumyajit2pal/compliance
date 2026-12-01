@@ -5,8 +5,11 @@ from . import clause_interpretations, migration_work, models as m, notification_
 from .user_access import current_access
 
 
-def resolve_notification(db, actor, item, *, strict=False):
+def resolve_notification(db, actor, item, *, strict=False, include_mail_details=False):
     item = dict(item)
+    if (item['notification_type']=='OBLIGATION_REASSESSMENT_REQUIRED'
+            and str(item.get('trigger_key') or '').startswith('process:')):
+        return None
     if item['entity_type']=='version':
         try:version,instrument=repo.read_version(db,actor,item['entity_id'])
         except HTTPException:
@@ -58,7 +61,7 @@ def resolve_notification(db, actor, item, *, strict=False):
                     action_label='Provide proof' if request['record_status']=='OPEN' else 'View proof request')
     elif item['entity_type'] in {'action','action_extension'}:
         from . import delivery
-        try:item.update(delivery.notification_context(db,actor,item))
+        try:item.update(delivery.notification_context(db,actor,item,include_mail_details=include_mail_details))
         except HTTPException:return None
     elif item['entity_type']=='migration':
         return migration_work.notification_context(db,actor,item)

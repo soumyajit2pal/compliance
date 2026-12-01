@@ -20,7 +20,7 @@ ROLE_LABELS={'REGULATORY':'Regulatory owner','BUSINESS':'Business owner','CONTRO
 LABELS={'BUSINESS_VALIDATION':'Owner acceptance','COMPLIANCE_REVIEW':'Compliance review','FINAL_APPROVAL':'Final approval','REVIEWED':'Awaiting final approval','IN_REVIEW':'In review','NOT_APPLICABLE':'Does not apply','PARTIALLY_APPLICABLE':'Applies in part','APPLICABLE':'Applies','NOT_STARTED':'Not requested yet','PROPOSED_BY_MAKER':'Proposed by author','REVIEW_ACCEPTED':'Review complete','ACCEPT':'Accepted','OBJECT':'Changes requested','PENDING':'Awaiting response','PRIMARY':'Main clause',
         'ACTIVE_WITHOUT_MAPPED_CONTROLS':'Active obligations without linked checks'}
 BASE=['Obligation reference','Revision','Obligation','Regulatory instrument','Source edition','Primary clause reference']
-APP_HEADERS=BASE+['Department','Legal entity','Decision','Assessment approval','Record type','Reason','Included activities & limitations','Process','Product','Channel','Customer segment','Geography','Assessed by','Assessment date','Next review','Effective from','Effective to (exclusive)']
+APP_HEADERS=BASE+['Department','Legal entity','Decision','Assessment approval','Record type','Reason','Included activities & limitations','Product','Channel','Customer segment','Geography','Assessed by','Assessment date','Next review','Effective from','Effective to (exclusive)']
 OWNER_HEADERS=BASE+['Department','Named owner','Owner role','Primary for role','Owner response','Assignment approval','Record type','Response comments','Effective from','Effective to (exclusive)']
 REGISTER_HEADERS=BASE+['Instrument title','Accountable department','Primary Business owner','Regulatory department','Compliance reviewer','Regulatory domain','Category','Frequency','Obligation nature','Record status','Approval status','Workflow stage','Criticality','Findings','Content validation','Effective from','Effective to (exclusive)','Next review','Requirement','Bank interpretation','Evidence requirement','Breach consequence','Testing required','Certification required','Reporting required','Retention required','Earlier references','Task trigger','Due date']
 
@@ -49,7 +49,7 @@ def reference_values(db,column,identifiers=None):
 
 def lookups(db):
     result={}
-    for key in ['organisational_unit','regulatory_domain','obligation_category','frequency','legal_entity','process','product','channel','customer_segment','geography','user']:
+    for key in ['organisational_unit','regulatory_domain','obligation_category','frequency','legal_entity','product','channel','customer_segment','geography','user']:
         table=getattr(m,key);column=table.c.full_name if key=='user' else table.c.name
         result[key]=reference_values(db,column)
     result['obligation_nature'] = dict(db.execute(sa.select(m.obligation_nature.c.code,m.obligation_nature.c.name)).all())
@@ -85,7 +85,7 @@ def applicability_values(rows,names):
         gap=row['kind']=='MISSING_ASSESSMENT';decision=label(row.get('applicability_status')) if not gap else 'Not assessed'
         if row.get('applicability_status')=='NOT_APPLICABLE':decision='Exclusion '+({'APPROVED':'approved','REJECTED':'rejected','WITHDRAWN':'withdrawn'}.get(row.get('approval_status'),'proposed'))
         result.append(DepartmentExportRow(base(row)+[row.get('department_name') or ref(names,'organisational_unit',row.get('org_unit_id')) or 'Department not specified',ref(names,'legal_entity',row.get('legal_entity_id')),decision,label(row.get('approval_status')),child_record(row),row.get('basis'),row.get('conditions'),
-            *[ref(names,key,row.get(key+'_id')) for key in ['process','product','channel','customer_segment','geography']],row.get('assessor_name') or ref(names,'user',row.get('assessed_by')),row.get('assessed_date'),row.get('next_review_date'),row.get('effective_from'),row.get('effective_to')],row.get('org_unit_id')))
+            *[ref(names,key,row.get(key+'_id')) for key in ['product','channel','customer_segment','geography']],row.get('assessor_name') or ref(names,'user',row.get('assessed_by')),row.get('assessed_date'),row.get('next_review_date'),row.get('effective_from'),row.get('effective_to')],row.get('org_unit_id')))
     return result
 
 
@@ -115,14 +115,6 @@ def related_sources(db,actor,parents):
     return 'Sources',headers,values
 
 
-def related_processes(db,parents,names):
-    values=[]
-    for row in registers.selected(db,m.obligation_process_map,m.obligation_process_map.c.obligation_id,parents):
-        o=parents[row['obligation_id']]['obligation']
-        values.append([o['code'],o['version_number'],ref(names,'process',row['process_id']),'Primary' if row['relevance_type']=='PRIMARY' else label(row['relevance_type']),label(row['criticality']),row['effective_from'],row['effective_to']])
-    return 'Processes',['Obligation reference','Revision','Process','Relationship','Criticality','Effective from','Effective to (exclusive)'],values
-
-
 def export_data(db,actor,view,filters,identifier=None,related=False):
     actor.require(REGULATORY_ROLES)
     names=lookups(db)
@@ -136,7 +128,7 @@ def export_data(db,actor,view,filters,identifier=None,related=False):
         datasets=[('Obligations',REGISTER_HEADERS,register_values(rows,parents,owners,names))]
         if related:
             assessments=workspace_rows(groups,'applicability',{},actor.id)
-            datasets.extend([('Applicability',APP_HEADERS,applicability_values(assessments,names)),('Accountability',OWNER_HEADERS,ownership_values(owners,names)),related_sources(db,actor,parents),related_processes(db,parents,names)])
+            datasets.extend([('Applicability',APP_HEADERS,applicability_values(assessments,names)),('Accountability',OWNER_HEADERS,ownership_values(owners,names)),related_sources(db,actor,parents)])
         return datasets,len(rows),names
     groups=registers.obligation_coverage(db,actor,{'history':filters.get('history','')},view)
     if identifier:groups=[group for group in groups if group['obligation']['id']==identifier]

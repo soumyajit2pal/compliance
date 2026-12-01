@@ -103,12 +103,6 @@ class Confidentiality(Record):
     rank_number: int = Field(ge=0, le=1000000)
 
 
-class Process(Record):
-    parent_process_id: str | None = None
-    owner_unit_id: str
-    criticality: Literal['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] = 'MEDIUM'
-
-
 class Product(Record):
     category:str=Field(min_length=1,max_length=100)
     owner_unit_id:str
@@ -137,7 +131,6 @@ DEFINITIONS = {
     'frequency': ('Frequency', Frequency, None, None),
     'evidence_type': ('Evidence type', Record, None, None),
     'confidentiality_class': ('Confidentiality class', Confidentiality, None, None),
-    'process': ('Process', Process, 'parent_process_id', None),
     'legal_entity': ('Legal entity', Record, None, None),
     'product': ('Product', Product, None, None),
     'channel': ('Channel', Record, None, None),
@@ -150,7 +143,7 @@ REFERENCES = {
     'parent_org_unit_id': 'organisational_unit', 'domain_owner_unit_id': 'organisational_unit',
     'owner_unit_id': 'organisational_unit', 'scheme_id': 'taxonomy_scheme',
     'parent_domain_id': 'regulatory_domain', 'parent_regulator_id': 'regulator',
-    'parent_process_id': 'process', 'customer_segment_id':'customer_segment','channel_id':'channel',
+    'customer_segment_id':'customer_segment','channel_id':'channel',
 }
 LABELS = {
     'active_flag': 'Active', 'creates_obligation_flag': 'Creates obligations',
@@ -158,7 +151,6 @@ LABELS = {
     'domain_owner_unit_id': 'Owning department', 'owner_unit_id': 'Owner organisation',
     'scheme_id': 'Taxonomy scheme', 'parent_org_unit_id': 'Parent organisation',
     'parent_domain_id': 'Parent domain', 'parent_regulator_id': 'Parent regulator',
-    'parent_process_id': 'Parent process',
 }
 
 
@@ -249,7 +241,7 @@ def validate_sub_department_conversion(db, identifier):
 PORTAL_REFERENCE_MASTERS = (
     'organisational_unit', 'regulator', 'regulatory_domain', 'instrument_type',
     'confidentiality_class', 'frequency', 'evidence_type', 'obligation_category',
-    'role', 'process', 'taxonomy_scheme', 'legal_entity', 'product', 'channel',
+    'role', 'taxonomy_scheme', 'legal_entity', 'product', 'channel',
     'customer_segment', 'geography', 'system', 'control_type', 'execution_mode', 'obligation_nature',
 )
 # A write to each of these tables advances the published revision in the same
@@ -360,7 +352,7 @@ def save(db, actor, key, payload, identifier=None):
                     new={level_field: levels[row['id']]}, reason=payload.reason)
     audit(db, actor, key, identifier, 'MASTER_UPDATED' if old else 'MASTER_CREATED',
         old=old, new=values, reason=payload.reason)
-    if old and key in {'process','product'} and any(old.get(k)!=v for k,v in values.items()):
+    if old and key=='product' and any(old.get(k)!=v for k,v in values.items()):
         from .obligations import notify_reassessment
         notify_reassessment(db,actor,key,identifier)
     refresh_dropdown_options(db, key)
