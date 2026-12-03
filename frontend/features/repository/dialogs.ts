@@ -9,6 +9,8 @@ import { localDate, field, input, select, fixedSelect, area } from '../../ui/com
 import { modal } from '../../ui/dialog.ts';
 import { domainGuidance, secondaryDomainPicker } from '../../ui/domains.ts';
 import { referenceSelect, referenceAssignee } from '../../ui/reference-options.ts';
+import { guidedField } from '../../ui/field-guidance.ts';
+import { instrumentGuidance as guidance } from './guidance.ts';
 
 export async function instrumentForm(edit = false) {
   const i = edit ? state.record.instrument : {};
@@ -26,10 +28,11 @@ export async function instrumentForm(edit = false) {
       </div>
       <div class="form-step">1 · Preserve the original source</div>
       <div class="grid">
-        ${field(
+        ${guidedField(
           'Owning department',
           referenceSelect('regulatory_owner_unit_id', 'organisational_unit', unit, edit ? 'disabled' : 'required', undefined, {format: 'hierarchy', authorScope: true}),
-        )}${field(
+          ...guidance.owner,
+        )}${guidedField(
           'Confidentiality',
           referenceSelect(
             'confidentiality_class_id',
@@ -38,6 +41,7 @@ export async function instrumentForm(edit = false) {
               state.masters.confidentiality_class.find((x) => x.code === 'INTERNAL')?.id,
             edit ? 'disabled' : 'required',
           ),
+          ...guidance.confidentiality,
         )}${field(
           'Original source document',
           input('source_file', '', 'file', `${edit ? '' : 'required'} ${documentAccept()}`),
@@ -52,7 +56,7 @@ export async function instrumentForm(edit = false) {
           input('title', i.title || '', 'text', 'required maxlength="500"'),
           'Use the source’s official title.',
           'full',
-        )}${field(
+        )}${guidedField(
           'Official reference number',
           input(
             'official_reference_number',
@@ -60,6 +64,7 @@ export async function instrumentForm(edit = false) {
             'text',
             'maxlength="150"',
           ),
+          ...guidance.reference,
           'Record it exactly as issued, when available.',
         )}${field('Short title', input('short_title', i.short_title || ''))}${field(
           'Regulator',
@@ -77,7 +82,7 @@ export async function instrumentForm(edit = false) {
             i.instrument_type_id,
             'required',
           ),
-        )}${field(
+        )}${guidedField(
           'Regulatory domain',
           referenceSelect(
             'primary_domain_id',
@@ -87,12 +92,13 @@ export async function instrumentForm(edit = false) {
             undefined, {format: 'domain'},
           ) +
             `<div data-domain-guidance role="status" aria-live="polite">${domainGuidance(state.masters.regulatory_domain.find((d) => d.id === i.primary_domain_id))}</div>`,
+          ...guidance.domain,
           'The primary domain is part of the permanent instrument ID and stays fixed after registration. Add other affected domains below.',
         )}${secondaryDomainPicker(
           state.masters.regulatory_domain,
           (state.record.secondary_domains || []).map((domain) => domain.id),
           i.primary_domain_id,
-        )}${field(
+        )}${guidedField(
           'Interpretation contact',
           select(
             'interpretation_owner_user_id',
@@ -101,17 +107,20 @@ export async function instrumentForm(edit = false) {
             'full_name',
             referenceAssignee('AUTHOR', 'regulatory_owner_unit_id'),
           ),
+          ...guidance.contact,
           'Optional. Any Author scoped to the department can propose interpretations.',
         )}${field(
           'Issue date',
           input('issue_date', i.issue_date || localDate(), 'date', 'required'),
-        )}${field(
+        )}${guidedField(
           'Effective date',
           input('effective_date', i.effective_date || localDate(), 'date', 'required'),
-        )}${field(
+          ...guidance.effective,
+        )}${guidedField(
           'Applicability date, if different',
           input('applicability_date', i.applicability_date || '', 'date'),
-        )}${field(
+          ...guidance.applicability,
+        )}${guidedField(
           'Materiality',
           fixedSelect(
             'materiality',
@@ -119,6 +128,7 @@ export async function instrumentForm(edit = false) {
             i.materiality || 'MEDIUM',
             'required',
           ),
+          ...guidance.materiality,
         )}${field(
           'Keywords',
           area('keywords', i.keywords || ''),

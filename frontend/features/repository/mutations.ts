@@ -32,6 +32,8 @@ import { workflowSubmit } from '../../ui/workflow-actions.ts';
 import { referenceSelect, referenceAssignee } from '../../ui/reference-options.ts';
 import { missingInterpretations, missingInterpretationLinks } from './workflow.ts';
 import { interpretationHandlers } from './interpretations.ts';
+import { guidedField, guidanceInfo } from '../../ui/field-guidance.ts';
+import { instrumentGuidance as guidance } from './guidance.ts';
 
 function nextSourceVersion(versions) {
   const highestMajor = versions.reduce((highest, version) => {
@@ -81,14 +83,20 @@ function openSourceVersionForm(edit = false) {
       : 'The existing approved source and clauses remain available. This edition needs a source, change summary and independent approval.'}</div>
       <div class="grid">
         ${field('Version number', input('version_number', version ? versionLabel(version.version_number) : nextSourceVersion(state.record.versions), 'text', 'required maxlength="30" pattern="[0-9]+\\.[0-9]+"'), 'Use major.minor notation, such as 2.0.')}
-        ${field('Version date', input('version_date', version?.version_date || localDate(), 'date', 'required'))}
-        ${field('Effective from', input('effective_from', version?.effective_from || localDate(), 'date', 'required'))}
-        ${initial ? '<input type="hidden" name="supersedes_version_id" value="">' : field('Supersedes version', select('supersedes_version_id', approvedVersions, version?.supersedes_version_id || instrument.current_version_id, 'name', 'required'))}
+        ${guidedField('Version date', input('version_date', version?.version_date || localDate(), 'date', 'required'),
+          'Record the publication or revision date printed on this source edition.', 'Use 10 January if the revised edition is dated 10 January and takes effect on 1 February.')}
+        ${guidedField('Effective from', input('effective_from', version?.effective_from || localDate(), 'date', 'required'), ...guidance.effective)}
+        ${initial ? '<input type="hidden" name="supersedes_version_id" value="">' : guidedField('Supersedes version', select('supersedes_version_id', approvedVersions, version?.supersedes_version_id || instrument.current_version_id, 'name', 'required'),
+          'Choose the approved edition this new edition replaces within the same instrument.', 'Select 1.0 when registering its replacement, version 2.0.')}
         ${sourceName ? `<div class="field full"><label>Current source document</label><p>${esc(sourceName)}</p></div>` : ''}
         ${edit ? '' : '<div class="field full"><label class="check-label"><input type="checkbox" name="reuse_source_document"> Use the source document from the selected edition</label><p class="hint" data-predecessor-source></p></div>'}
         ${field(edit ? 'Replacement source document (optional)' : 'New source document', input('source_file', '', 'file', `${edit ? '' : 'required'} ${documentAccept()}`), edit ? 'Leave empty to retain the source document. ' + documentHint() : documentHint(), 'full')}
-        ${field('Change summary', area('change_summary', version?.change_summary || '', 'required minlength="5" maxlength="10000"'), 'Explain the source edition and any corrections.', 'full')}
-        ${edit ? '' : `<fieldset class="source-version-carry full"><legend>Carry forward clauses</legend>
+        ${guidedField('Change summary', area('change_summary', version?.change_summary || '', 'required minlength="5" maxlength="10000"'),
+          'Summarise the source changes a reviewer should check against the earlier edition.', 'Version 2.0 replaces the customer notice in Annex A and updates the reporting frequency in paragraph 12.',
+          'Explain the source edition and any corrections.', 'full')}
+        ${edit ? '' : `<fieldset class="source-version-carry full" aria-labelledby="source-version-carry-title"><legend><span id="source-version-carry-title">Carry forward clauses</span> ${guidanceInfo('Carry forward clauses',
+          'Select the earlier clauses you want to copy into this Draft edition. Check the wording and locations in the new source before submitting.',
+          'Carry forward an unchanged definitions chapter. For an amended clause, update the copied wording and source page to match the new edition.')}</legend>
           <p class="small muted">Select clauses to bring into this Draft. Clearing a parent also clears its children. Check the wording and page references against the source before submitting. If you upload a replacement source, enter the bank’s interpretation in the new Draft.</p>
           <div data-carry-choices></div><p class="small muted" data-carry-count aria-live="polite"></p></fieldset>`}
       </div>
@@ -190,14 +198,16 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
             <div class="grid">
               ${field('Title', area('title', i.title || '', 'rows="2" required maxlength="500"'), '', 'full')}
               ${field('Short title', input('short_title', i.short_title || '', 'text', 'maxlength="250"'))}
-              ${field('Official reference number', input('official_reference_number', i.official_reference_number || '', 'text', 'maxlength="150"'))}
-              ${field('Materiality', select('materiality', ['CRITICAL','HIGH','MEDIUM','LOW'].map((id) => ({id,name:title(id)})), i.materiality, 'name', 'required'))}
-              ${field('Applicability date', input('applicability_date', i.applicability_date || '', 'date'))}
-              ${field('Regulatory owner department', referenceSelect('regulatory_owner_unit_id', 'organisational_unit', i.regulatory_owner_unit_id, 'required', undefined, {format: 'hierarchy', authorScope: true}))}
-              ${field('Interpretation contact', select('interpretation_owner_user_id', authorCandidates, i.interpretation_owner_user_id, 'full_name', referenceAssignee('AUTHOR', 'regulatory_owner_unit_id')), 'Optional. Any Author scoped to the department can propose interpretations.')}
+              ${guidedField('Official reference number', input('official_reference_number', i.official_reference_number || '', 'text', 'maxlength="150"'), ...guidance.reference)}
+              ${guidedField('Materiality', select('materiality', ['CRITICAL','HIGH','MEDIUM','LOW'].map((id) => ({id,name:title(id)})), i.materiality, 'name', 'required'), ...guidance.materiality)}
+              ${guidedField('Applicability date', input('applicability_date', i.applicability_date || '', 'date'), ...guidance.applicability)}
+              ${guidedField('Regulatory owner department', referenceSelect('regulatory_owner_unit_id', 'organisational_unit', i.regulatory_owner_unit_id, 'required', undefined, {format: 'hierarchy', authorScope: true}), ...guidance.owner)}
+              ${guidedField('Interpretation contact', select('interpretation_owner_user_id', authorCandidates, i.interpretation_owner_user_id, 'full_name', referenceAssignee('AUTHOR', 'regulatory_owner_unit_id')), ...guidance.contact, 'Optional. Any Author scoped to the department can propose interpretations.')}
               ${field('Keywords', area('keywords', i.keywords || ''), 'Search terms used to find this instrument.', 'full')}
               ${secondaryDomainPicker(state.masters.regulatory_domain, (state.record.secondary_domains || []).map((domain) => domain.id), i.primary_domain_id)}
-              ${field('Reason for correction', area('reason', '', 'required minlength="10" maxlength="10000"'), 'Explain why the approved register metadata is incorrect.', 'full')}
+              ${guidedField('Reason for correction', area('reason', '', 'required minlength="10" maxlength="10000"'),
+                'Identify the incorrect register value and cite what supports the correction.', 'The circular header shows reference RBI/2026-27/12. The register entry omitted its final digit.',
+                'Explain why the approved register metadata is incorrect.', 'full')}
               ${field('Compliance reviewer', select('reviewer_id', reviewers, '', 'full_name', 'required ' + referenceAssignee('REVIEWER', '', true, i.regulatory_owner_unit_id)))}
               ${field('Final approver', select('approver_id', approvers, '', 'full_name', 'required ' + referenceAssignee('APPROVER', '', true, i.regulatory_owner_unit_id)))}
             </div>
@@ -237,7 +247,9 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
         if (missing.length && exception !== 'true') throw new Error('Add the bank interpretations or open the exception request.');
         const exceptionFields = missing.length ? `<p>These clauses will require a separate bank interpretation approval.</p>
           ${missingInterpretationLinks(state.record, v, missing)}
-          ${field('Reason for requesting an exception', area('interpretation_exception_reason', '', 'required minlength="10" maxlength="10000"'))}
+          ${guidedField('Reason for requesting an exception', area('interpretation_exception_reason', '', 'required minlength="10" maxlength="10000"'),
+            'Explain why the source needs review now while some bank interpretations are incomplete. Identify the affected clauses and follow-up.',
+            'The circular’s start date is imminent. Clauses 8 and 9 await input from Legal and will be submitted for interpretation review separately.')}
           <label class="check-label"><input type="checkbox" name="confirm_interpretation_exception" required>I confirm these interpretations are pending and request approval of the source edition with this exception.</label>` : '';
         const preparers = [v.created_by, state.identity.user.id, ...(v.preparer_ids || [])];
         const [reviewers, approvers] = await Promise.all([
@@ -252,8 +264,14 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
         }
         modal(
           missing.length ? 'Request interpretation exception' : 'Submit for Compliance review',
-          `${field('Compliance reviewer', select('reviewer_id', reviewers, '', 'full_name', 'required'), 'This person receives the first task in My decisions.')}
-          ${field('Final approver', select('approver_id', approvers, '', 'full_name', 'required'), 'Choose a different person. Their task opens after the reviewer records their review.')}
+          `${guidedField('Compliance reviewer', select('reviewer_id', reviewers, '', 'full_name', 'required'),
+            'Choose an eligible independent reviewer to check the source and its recorded clauses before approval.',
+            'Assign a reviewer who did not prepare this edition to compare the clause wording and references with the original PDF.',
+            'This person receives the first task in My decisions.')}
+          ${guidedField('Final approver', select('approver_id', approvers, '', 'full_name', 'required'),
+            'Choose the separate approver who makes the final decision after Compliance review.',
+            'If Asha reviews the draft edition, choose another eligible person to decide whether to approve it.',
+            'Choose a different person. Their task opens after the reviewer records their review.')}
           ${field('Submission notes', area('comments', '', 'required minlength="3"'))}${exceptionFields}`,
           'submit-version',
           missing.length ? 'Send exception for review' : 'Send to Compliance reviewer',

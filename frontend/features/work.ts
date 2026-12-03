@@ -20,6 +20,7 @@ import { icon } from '../ui/icons.ts';
 import { heading, pageHelp } from '../ui/layout.ts';
 import { note, tabs, table, tablePanel, person, searchForm, recordCell, pagedCollection } from '../ui/widgets.ts';
 import { rbiWorkflowPage } from './rbi-workflow.ts';
+import { workCutoverBadge, workCutoverNextStep } from './work-cutover.ts';
 
 export async function tasksPage(page, query = new URLSearchParams()) {
   const queue=query.get('queue')||'';
@@ -67,12 +68,15 @@ export async function tasksPage(page, query = new URLSearchParams()) {
       task.stage === 'CANCELLATION_PENDING' ? 'View cancellation status' : 'Provide proof','btn small');
     if (task.workflow_kind === 'ACTION_EARLY_REVIEW') return workflowLink(taskPath(task), 'Open early review');
     if (task.workflow_kind === 'ACTION_CANCELLATION') return workflowLink(taskPath(task), 'Review cancellation request');
+    if (task.workflow_kind === 'ACTION_EXTENSION') return workflowLink(taskPath(task),
+      task.stage==='FINAL_APPROVAL'?'Decide target date change':'Review target date change');
+    const cutoverStep = !task.cancellation_pending && workCutoverNextStep(task.cutover);
+    if (task.workflow_kind === 'ACTION' && cutoverStep) return task.kind === 'DECISION'
+      ? workflowLink(taskPath(task), cutoverStep)
+      : link(taskPath(task), cutoverStep, 'btn small');
     if (task.workflow_kind === 'ACTION') return task.kind === 'DECISION'
       ? workflowLink(taskPath(task), 'Open independent review')
       : link(taskPath(task),task.cancellation_pending?'View cancellation status':task.return_reason?'Correct and resubmit':task.work_record_status==='OPEN'?'Open work to start':task.work_record_status==='IN_PROGRESS'?'Record outcome and proof':'Open assigned work','btn small');
-    if (task.workflow_kind === 'MIGRATION_IMPORT') return task.kind === 'DECISION'
-      ? workflowLink(taskPath(task), 'Open import review')
-      : link(taskPath(task), 'Open ready import', 'btn small');
     if (page !== 'approvals') return task.kind === 'DECISION'
       ? workflowLink(taskPath(task), 'Open assigned work')
       : link(taskPath(task), 'Open assigned work', 'btn small');
@@ -128,11 +132,11 @@ export async function tasksPage(page, query = new URLSearchParams()) {
         ],
         rows.map((t) => [
           recordCell(
-            ['OBLIGATION','OWNERSHIP_CHANGE','ACTION','ACTION_PROOF','ACTION_EXTENSION','ACTION_CANCELLATION','ACTION_EARLY_REVIEW','CONTROL','LEAVE_DELEGATION','MIGRATION_IMPORT'].includes(t.workflow_kind)?t.code:sources.get(t.instrument_id)?.code || t.kind,
-            ['OBLIGATION','OWNERSHIP_CHANGE','ACTION','ACTION_PROOF','ACTION_EXTENSION','ACTION_CANCELLATION','ACTION_EARLY_REVIEW','CONTROL','LEAVE_DELEGATION','MIGRATION_IMPORT'].includes(t.workflow_kind)?t.title:sources.get(t.instrument_id)?.title || t.title,
+            ['OBLIGATION','OWNERSHIP_CHANGE','ACTION','ACTION_PROOF','ACTION_EXTENSION','ACTION_CANCELLATION','ACTION_EARLY_REVIEW','CONTROL','LEAVE_DELEGATION'].includes(t.workflow_kind)?t.code:sources.get(t.instrument_id)?.code || t.kind,
+            ['OBLIGATION','OWNERSHIP_CHANGE','ACTION','ACTION_PROOF','ACTION_EXTENSION','ACTION_CANCELLATION','ACTION_EARLY_REVIEW','CONTROL','LEAVE_DELEGATION'].includes(t.workflow_kind)?t.title:sources.get(t.instrument_id)?.title || t.title,
             taskPath(t),
           )+(t.return_reason?`<small class="portal-overdue">Returned: ${esc(t.return_reason)}</small>`:''),
-          t.workflow_kind==='ACTION'?workTaskStage(t):badge(t.kind === 'DRAFT' ? 'DRAFT' : t.stage || 'DECISION'),
+          (t.workflow_kind==='ACTION'?workTaskStage(t):badge(t.kind === 'DRAFT' ? 'DRAFT' : t.stage || 'DECISION'))+' '+workCutoverBadge(t.cutover),
           t.shared ? 'Shared Reviewer queue' : person(state.identity.user.full_name),
           esc(ref('organisational_unit', t.department_id||sources.get(t.instrument_id)?.regulatory_owner_unit_id)),
           date(t.due_at) +
@@ -169,7 +173,7 @@ export async function notificationsPage(_id, query = new URLSearchParams()) {
       pagedCollection(rows
         .map(
           (r) =>
-            `<div class="notification-item ${r.read_at ? '' : 'unread'}"><div class="notification-icon">${icon('bell')}</div><div class="grow"><h3>${esc(({EMPLOYEE_DEPARTMENT_APPROVAL_REQUIRED: 'Employee department review required', EMPLOYEE_DEPARTMENT_APPROVED: 'Employee department approved — sign in again', EMPLOYEE_DEPARTMENT_REJECTED: 'Employee department request rejected', LDAP_DEPARTMENT_APPROVAL_REQUIRED: 'LDAP department approval required', LDAP_DEPARTMENT_APPROVED: 'LDAP department approved — sign in again', LDAP_DEPARTMENT_REJECTED: 'LDAP department request rejected', LDAP_PROFILE_CONFIRMATION_PENDING: 'LDAP profile confirmation pending', ACCESS_APPROVAL_REQUIRED: 'Access approval or role assignment required', ACCESS_ROLES_ASSIGNED: 'User roles assigned', LDAP_PROFILE_CONFIRMED: 'LDAP profile confirmed', USER_ACCESS_UPDATED: 'User access updated', ACTION_PROOF_REQUESTED: 'Proof requested', ACTION_PROOF_READY: 'Proof ready for you to check', ACTION_PROOF_WITHDRAWN: 'Proof request withdrawn'})[r.notification_type] || title(r.notification_type))}</h3><p>${esc(r.source_title || 'Historical workflow update')}</p>${r.message ? `<p>${esc(r.message)}</p><span class="tag neutral">Current status: ${esc(r.access_status_label)}</span>` : ''}<small>${dateTime(r.triggered_at)}${r.version_number ? ' · Version ' + esc(versionLabel(r.version_number)) : ''}</small>${r.action_path ? link(r.action_path, r.action_label + ' →', 'text-link') : r.instrument_id ? link('repository/' + r.instrument_id + (r.entity_type === 'metadata_correction' ? '?tab=workflow&correction=' + r.entity_id : '?version=' + r.entity_id + '&tab=workflow'), r.entity_type === 'metadata_correction' ? 'Open correction request →' : 'Open source version →', 'text-link') : ''}</div>${!r.read_at ? button('read-notification', 'Mark read', `data-id="${r.id}"`, 'small') : ''}</div>`,
+            `<div class="notification-item ${r.read_at ? '' : 'unread'}"><div class="notification-icon">${icon('bell')}</div><div class="grow"><h3>${esc(({EMPLOYEE_DEPARTMENT_APPROVAL_REQUIRED: 'Employee department review required', EMPLOYEE_DEPARTMENT_APPROVED: 'Employee department approved — sign in again', EMPLOYEE_DEPARTMENT_REJECTED: 'Employee department request rejected', LDAP_DEPARTMENT_APPROVAL_REQUIRED: 'LDAP department approval required', LDAP_DEPARTMENT_APPROVED: 'LDAP department approved — sign in again', LDAP_DEPARTMENT_REJECTED: 'LDAP department request rejected', LDAP_PROFILE_CONFIRMATION_PENDING: 'LDAP profile confirmation pending', ACCESS_APPROVAL_REQUIRED: 'Access approval or role assignment required', ACCESS_ROLES_ASSIGNED: 'User roles assigned', LDAP_PROFILE_CONFIRMED: 'LDAP profile confirmed', USER_ACCESS_UPDATED: 'User access updated', ACTION_PROOF_REQUESTED: 'Proof requested', ACTION_PROOF_READY: 'Proof ready for you to check', ACTION_PROOF_WITHDRAWN: 'Proof request withdrawn', OBLIGATION_CLAUSE_SUPERSESSION: 'Reassess obligations for a superseded clause'})[r.notification_type] || title(r.notification_type))}</h3><p>${esc(r.source_title || 'Historical workflow update')}</p>${r.message ? `<p>${esc(r.message)}</p>` : ''}${r.access_status_label ? `<span class="tag neutral">Current status: ${esc(r.access_status_label)}</span>` : ''}<small>${dateTime(r.triggered_at)}${r.version_number ? ' · Version ' + esc(versionLabel(r.version_number)) : ''}</small>${r.action_path ? link(r.action_path, r.action_label + ' →', 'text-link') : r.instrument_id ? link('repository/' + r.instrument_id + (r.entity_type === 'metadata_correction' ? '?tab=workflow&correction=' + r.entity_id : '?version=' + r.entity_id + '&tab=workflow'), r.entity_type === 'metadata_correction' ? 'Open correction request →' : 'Open source version →', 'text-link') : ''}</div>${!r.read_at ? button('read-notification', 'Mark read', `data-id="${r.id}"`, 'small') : ''}</div>`,
         ),{pageKey:'notifications',label:'notifications',empty:
         `<div class="empty">${icon('check')}<h3>You’re all caught up</h3><p>There are no ${tab === 'unread' ? 'unread ' : ''}notifications.</p></div>`}),
     )

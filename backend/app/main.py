@@ -22,7 +22,7 @@ from .table_filters import column_choices, column_query, fields, filter_rows, la
 from .config import ROOT
 from .storage import prepare_storage, stored_path
 from .logging_config import configure_logging, request_id as logging_request_id, client_ip as logging_client_ip, client_ip_from_scope, database_error_code
-from . import models as m,schemas as s,repository as repo,migration_service as migration
+from . import models as m,schemas as s,repository as repo,migration_service as migration,migration_work
 from . import authentication as auth
 from .login_encryption import load_material, public_login_key, consume_challenge, encrypted_login_credentials
 from .access import actor_for,READ_ROLES,REGULATORY_ROLES,DISCUSS_ROLES
@@ -77,7 +77,7 @@ def menu(actor):
     if actor.roles & READ_ROLES:common[1:1]=[('repository','Regulatory library'),('notification-families','Notification families'),('clauses','Clauses / Para'),('clause-relationships','Clause / Para relationships'),('obligations','Obligations'),('applicability','Applicability'),('accountability','Accountability')]
     if any(g['role_code'] in {'AUTHOR','REVIEWER'} and g['global_scope_flag'] for g in actor.grants):common.append(('migration','Import existing regulatory records'))
     if 'ADMIN' in actor.roles:common.extend([('masters','Reference masters'),('dropdowns','Dropdowns'),('users','Users and access'),('ldap','LDAP settings'),('employee-api','Employee profile API'),('email-settings','Email settings'),('upload-settings','Upload settings')])
-    if actor.roles & READ_ROLES:common.extend([('controls','Checks and procedures'),('control-mappings','Obligation links'),('actions','Assigned actions'),('evidence','Evidence vault'),('delegations','Delegation'),('team','Team overview'),('library','Compliance library')])
+    if actor.roles & READ_ROLES:common.extend([('controls','Checks and procedures'),('control-mappings','Obligation links'),('actions','Assigned actions'),('evidence','Evidence vault'),('delegations','Delegation'),('team','Operational dashboard'),('library','Compliance library')])
     common.append(('approval-workflow-log','Approval Workflow Log'))
     if 'ADMIN' in actor.roles:common.append(('audit-trail','Audit Log'))
     if 'WORKFLOW_ADMIN' in actor.roles and not actor.delegation:common.append(('workflow-administration','Workflow Administration'))
@@ -713,7 +713,8 @@ def create_app(settings=None,engine=None):
         db.execute(m.notification.update().where(m.notification.c.id==identifier,m.notification.c.recipient_user_id==actor.id).values(read_at=now()));return {'ok':True}
 
     @app.post('/api/migration')
-    async def stage_source(file:UploadFile=File(...),source_system:str=Form(...),source_files:list[UploadFile]|None=File(default=None),db=Depends(get_db),actor=Depends(current)):
+    async def stage_source(file:UploadFile=File(...),source_system:str=Form(...),source_files:list[UploadFile]|None=File(default=None),
+            replaces_batch_id:str|None=Form(default=None,max_length=36),db=Depends(get_db),actor=Depends(current)):
         if not source_system.strip() or len(source_system)>100:raise HTTPException(422,'Enter a source system name up to 100 characters.')
         migration.require_migration(actor,{'AUTHOR'})
         limits,_=upload_policy.configuration(db)
@@ -727,18 +728,25 @@ def create_app(settings=None,engine=None):
             content=await upload_policy.read_upload(source,limits.source_mib);total+=len(content)
             if total>upload_policy.MAX_BUNDLE_MIB*upload_policy.MIB:raise HTTPException(413,'The workbook and source files must total at most 100 MiB.')
             attachments.append((source.filename,content))
-        return migration.stage(db,actor,filename,data,source_system,cfg.storage,attachments)
+        return migration.stage(db,actor,filename,data,source_system,cfg.storage,attachments,replaces_batch_id)
     @app.get('/api/migration')
     def batches(q:str='',paging=Depends(page_query),columns=Depends(column_query),db=Depends(get_db),actor=Depends(current)):
         migration.require_migration(actor)
-        rows=[dict(r) for r in db.execute(sa.select(m.migration_batch).where(~m.migration_batch.c.record_status.like('OBL_%')).order_by(m.migration_batch.c.uploaded_at.desc(),m.migration_batch.c.id)).mappings()]
+        table = m.migration_batch.c
+        rows=[dict(r) for r in db.execute(sa.select(m.migration_batch).where(migration_work.regulatory_batch(),
+            table.record_status != migration_work.DISCARDED,
+            sa.or_(table.record_status != migration_work.REPLACEMENT_PENDING, table.uploaded_by == actor.id))
+            .order_by(table.uploaded_at.desc(), table.id)).mappings()]
+        for row in rows:
+            row['active_source_count'] = row['loaded_count'] + row['pending_count']
         if paging['page'] is None and paging['page_size'] is None and not columns.options_for:return rows
         summary={key:sum(row[key] or 0 for row in rows) for key in ('source_count','loaded_count','pending_count')}
+        summary['source_count'] = sum(row['active_source_count'] for row in rows)
         summary['batches']=len(rows)
         matched=[row for row in rows if q.casefold() in json.dumps(jsonable_encoder(row),ensure_ascii=False).casefold()]
         projections={
-            'source_batch':fields('code'),'source_file':fields('source_file'),'source_rows':fields('source_count'),
-            'loaded':fields('loaded_count'),'pending':fields('pending_count'),'actions':lambda row:'Source profile',
+            'source_batch':fields('code'),'source_file':fields('source_file'),'source_rows':fields('active_source_count'),
+            'loaded':fields('loaded_count'),'saved':fields('loaded_count'),'pending':fields('pending_count'),'actions':lambda row:'Source profile',
         }
         matched=filter_rows(matched,columns,projections)
         if columns.options_for:
@@ -762,25 +770,25 @@ def create_app(settings=None,engine=None):
         migration.require_migration(actor,{'AUTHOR'})
         source_batch=repo.one(db,m.migration_batch,identifier,lock=True)
         if not combined_import.manifest(source_batch):raise HTTPException(422,'Refresh preview is available for combined imports.')
+        migration.require_active_batch(source_batch)
         return combined_import.reprofile(db,actor,source_batch,cfg.storage)
+    @app.post('/api/migration/{identifier}/discard')
+    def discard_import(identifier:str,payload:s.MigrationDiscardInput,db=Depends(get_db),actor=Depends(current)):
+        from . import import_discard
+        migration.require_migration(actor,{'AUTHOR'})
+        return import_discard.discard(db,actor,identifier,payload,cfg.storage)
     @app.get('/api/migration/{identifier}/report.csv')
     def migration_report(identifier:str,db=Depends(get_db),actor=Depends(current)):
         content=migration.profiling_csv(db,migration.batch_detail(db,actor,identifier))
         audit(db,actor,'migration',identifier,'PROFILE_REPORT_EXPORTED')
         return Response(content,media_type='text/csv',headers={'Content-Disposition':'attachment; filename="migration-profile.csv"'})
     @app.post('/api/migration/{identifier}/validate')
-    def validate(identifier:str,db=Depends(get_db),actor=Depends(current)):return migration.validate_content(db,actor,identifier,cfg.storage)
+    def retired_import_review(identifier:str,actor=Depends(current)):
+        migration.require_migration(actor)
+        raise HTTPException(410,'Save the workbook as Drafts, then submit the source editions for review in Regulatory Library.')
     @app.post('/api/migration/{identifier}/load')
     def load(identifier:str,payload:s.MigrationLoadInput|None=None,db=Depends(get_db),actor=Depends(current)):
         return migration.load_batch(db,actor,identifier,cfg.storage,payload)
-    @app.get('/api/migration/{identifier}/family-assignees')
-    def import_family_assignees(identifier:str,db=Depends(get_db),actor=Depends(current)):
-        from . import combined_import, combined_family_links
-        migration.require_migration(actor,{'AUTHOR'})
-        batch=repo.one(db,m.migration_batch,identifier)
-        if not combined_import.manifest(batch) or batch['uploaded_by']!=actor.id:
-            raise HTTPException(404,'The notification proposal assignments are unavailable.')
-        return combined_family_links.assignees(db,actor,combined_import.batch_rows(db,identifier))
     @app.get('/api/migration-template')
     def template(format:str='csv',db=Depends(get_db),actor=Depends(current)):
         migration.require_migration(actor)

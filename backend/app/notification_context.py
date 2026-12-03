@@ -1,7 +1,7 @@
 """Authorised record links for in-app notifications and outbound mail."""
 from fastapi import HTTPException
 
-from . import clause_interpretations, migration_work, models as m, notification_families as families, repository as repo
+from . import clause_interpretations, models as m, notification_families as families, repository as repo
 from .user_access import current_access
 
 
@@ -38,6 +38,9 @@ def resolve_notification(db, actor, item, *, strict=False, include_mail_details=
             instrument,_=families.proposal_context(db,actor,kind,proposal)
         except HTTPException:return None
         item.update(source_title=instrument['title'],action_path='notification-families/'+instrument['id']+'?proposal='+item['entity_id'],action_label='Open notification decision')
+    elif item['entity_type']=='clause_supersession':
+        from .clause_reassessment_notifications import notification_context
+        return notification_context(db,actor,item,strict=strict)
     elif item['entity_type']=='obligation':
         from . import obligations
         try:record=obligations.read(db,actor,item['entity_id'])
@@ -64,7 +67,7 @@ def resolve_notification(db, actor, item, *, strict=False, include_mail_details=
         try:item.update(delivery.notification_context(db,actor,item,include_mail_details=include_mail_details))
         except HTTPException:return None
     elif item['entity_type']=='migration':
-        return migration_work.notification_context(db,actor,item)
+        return None
     elif item['entity_type']=='user':
         if 'ADMIN' not in actor.roles and item['entity_id']!=actor.id:return None
         target=repo.one(db,m.user,item['entity_id']);access=current_access(db,target['id'])

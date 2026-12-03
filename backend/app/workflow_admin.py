@@ -15,6 +15,7 @@ from .mail_admin import requeue_job
 from .mail_queue import EVENT_LIFETIME
 from .schemas import Decision
 from .obligation_schemas import ObligationDecision
+from .organisation_labels import unit_label
 
 PATH = '/api/workflow-administration'
 CLOSED = {'COMPLETED', 'CANCELLED'}
@@ -237,9 +238,12 @@ def cancel(db, actor, identifier, payload):
             obl.record(db, row['id'], True)
         for item in sorted((identifier, replacement_id)):
             repo.one(db, m.action, item, True)
-        replacement, _ = d.read(db, actor, replacement_id, administrative=True)
+        replacement, replacement_obligation = d.read(db, actor, replacement_id, administrative=True)
         d.fail(replacement['record_status'] in d.OPEN and not d.pending_cancellation(db, replacement_id),
                'Choose a replacement that is active and free of a cancellation hold.', 409)
+        action, obligation = d.read(db, actor, identifier, administrative=True)
+        d.require_cutover_replacement(db, actor, action, obligation, replacement_obligation,
+            replacement['owner_unit_id'], replacement['period_from'], replacement['period_to'], existing_id=replacement_id)
         replacements = replacement_events(db, replacement_id)
         linked = [json.loads(event['new_value'] or '{}') for event in replacements]
         existing = [json.loads(event['new_value'] or '{}') for event in replacement_events(db, identifier)]
@@ -405,13 +409,14 @@ def work_summary(db, actor, identifier):
 
     active = current in d.OPEN and not cancellation
     can_route_review = role_for_lead and not actor.parties & {action['created_by'], owner_id}
-    lead_department = repo.one(db, m.organisational_unit, obligation['regulatory_owner_unit_id'])['name']
+    lead_department = unit_label(obligation['regulatory_owner_unit_id'], actor.units)
     if current in d.OPEN and not role_for_lead and (tasks or active_early or current == 'PENDING_VALIDATION'):
         blockers.append(f'Ask a Workflow Administrator scoped to {lead_department} to route the independent review or decision.')
     if active and can_route_review and any(req['approval_status'] == 'IN_REVIEW' for req in pending_extensions):
         blockers.append('Resolve the pending internal target review before replacing the work reviewer. You can reassign the target review separately.')
     operations = {
-        'period': active and not pending_extensions and d.untouched_assignment(db, action),
+        'period': active and not pending_extensions and obligation['record_status']=='ACTIVE'
+                  and d.untouched_assignment(db, action) and not d.retains_cutover_period(db, identifier),
         'owner': active and bool(reviewer_id) and current in d.REASSIGNABLE and reviewer_id not in actor.parties,
         'target': active and current in d.REASSIGNABLE and not pending_extensions and not reviewer.get('problem')
                   and reviewer_id not in actor.parties,
@@ -425,7 +430,7 @@ def work_summary(db, actor, identifier):
         **{key: action[key] for key in ('id', 'code', 'edit_revision', 'period_from', 'period_to', 'current_due_date')},
         'title': obligation['title'],
         'stage': stage, 'next_step': next_step, 'waiting': waiting, 'owner': owner, 'reviewer': reviewer,
-        'department': repo.one(db, m.organisational_unit, action['owner_unit_id'])['name'],
+        'department': unit_label(action['owner_unit_id'], actor.units),
         'regulatory_department': lead_department,
         'blockers': blockers, 'tasks': tasks, 'operations': operations, 'jobs': mail_jobs(db, action),
         'work_path': f'actions/{identifier}' if can_open(lambda: d.read(db, actor, identifier)) else None,

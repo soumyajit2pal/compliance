@@ -1,4 +1,5 @@
 import { state } from '../core/state.ts';
+import { organisationUnitLabel } from '../core/hierarchy.ts';
 import { icon } from './icons.ts';
 export { date, dateTime, localDate } from '../core/bank-time.ts';
 
@@ -8,10 +9,6 @@ export const esc = (value) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 const checkLabels = new Map([
-  ['IMPORT_CONTENT_REVIEW', 'Import content review'],
-  ['IMPORT_DRAFT_LOAD', 'Import ready to load'],
-  ['IMPORT_CONTENT_REVIEW_REQUIRED', 'Import content review required'],
-  ['IMPORT_READY_TO_LOAD', 'Validated import ready to load'],
   ['CONTROL', 'Check'],
   ['CONTROL_REVIEW', 'Check Review Requested'],
   ['CONTROL_RETURN', 'Check Returned for Revision'],
@@ -54,17 +51,19 @@ const badgeTones = new Map([
 export const statusTag = (label, tone = 'neutral') => `<span class="tag badge ${['green', 'amber', 'red', 'blue', 'purple', 'neutral'].includes(tone) ? tone : 'neutral'}">${esc(label)}</span>`;
 export const badge = (value) => statusTag(title(value), badgeTones.get(value) ??
   (/PENDING|IN_REVIEW|REVIEWED|REVIEW_REQUIRED|AWAITING/.test(value) ? 'amber' : 'neutral'));
-export const ref = (name, id) =>
-  state.masters?.[name]?.find((r) => r.id === id)?.name ||
-  state.masters?.[name]?.find((r) => r.id === id)?.full_name ||
-  id ||
-  '—';
-export const organisationScopeLabel = (id) => {
-  const unit = state.masters?.organisational_unit?.find(row => row.id === id);
-  return unit?.unit_type === 'SUB_DEPARTMENT'
-    ? `${ref('organisational_unit', unit.parent_org_unit_id)} / ${unit.name}`
-    : unit?.name || id || '—';
+export const organisationScopeLabel = (id, fallback = id || '—') => {
+  const units = state.masters?.organisational_unit || [];
+  const unit = units.find(row => row.id === id);
+  return organisationUnitLabel(unit, units.find(row => row.id === unit?.parent_org_unit_id)) || fallback;
 };
+export const ref = (name, id) => {
+  if (name === 'organisational_unit') return organisationScopeLabel(id);
+  const item = state.masters?.[name]?.find(row => row.id === id);
+  return item?.name || item?.full_name || id || '—';
+};
+export const businessDepartmentNames = (row) =>
+  (row.business_department_ids ?? (row.business_owner_unit_id?[row.business_owner_unit_id]:[]))
+    .map(unit=>ref('organisational_unit',unit));
 const actionLabel = (label, symbol) => symbol ? `${icon(symbol)}<span>${esc(label)}</span>` : esc(label);
 export const link = (url, label, css = '', symbol = '') =>
   /* HTML */ `<a class="${css.replace(/\bbutton\b/, 'btn')}" href="#${url}">${actionLabel(label, symbol)}</a>`;
@@ -106,7 +105,7 @@ export const options = (rows, value = '', label = 'name', blank = 'Select…') =
   (rows || [])
     .map(
       (r) =>
-        /* HTML */ `<option value="${esc(r.id)}" data-search="${esc([r.code, r.name, r.full_name, r.username, r.team_name].filter(Boolean).join(' '))}" ${r.id === value ? 'selected' : ''}>
+        /* HTML */ `<option value="${esc(r.id)}" data-search="${esc([r.code, r.name, r.full_name, r.username, r.team_name].filter(Boolean).join(' '))}" ${r.id === value ? 'selected' : ''} ${r.option_hidden ? 'hidden' : ''}>
           ${esc(r[label] || r.full_name || r.code)}${r.option_status !== undefined
             ? r.option_status
               ? ' · ' + esc(r.option_status)

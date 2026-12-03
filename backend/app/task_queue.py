@@ -1,7 +1,7 @@
 """Current actionable tasks shared by the portal and notification scheduler."""
 import sqlalchemy as sa
 
-from . import clause_interpretations, migration_work, models as m, notification_families as families, repository as repo, team_workflow
+from . import clause_interpretations, models as m, notification_families as families, repository as repo, team_workflow
 from .access import READ_ROLES
 
 
@@ -34,7 +34,6 @@ def list_tasks(db, actor):
                 'title':'Metadata correction · '+task['stage'].replace('_',' ').title()})
     result.extend(clause_interpretations.tasks(db, actor, visible))
     result.extend(families.proposal_tasks(db,actor))
-    result.extend(migration_work.tasks(db,actor))
     from . import obligations
     result.extend(obligations.tasks(db,actor))
     from . import delivery

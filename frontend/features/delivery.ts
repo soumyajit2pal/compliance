@@ -5,26 +5,28 @@ import {customFieldGroup,customDetails,captureCustom} from '../ui/dropdown-field
 import {workContext,workReferenceLink} from './work-context.ts';
 import { dateTime } from '../ui/components.ts';
 /** Actual authenticated Week 5 workflow. No browser-owned business state. */
-import { api,throwApiError,apiHeaders } from '../core/api.ts';
+import { api } from '../core/api.ts';
 import { state } from '../core/state.ts';
 import { has } from '../core/access.ts';
-import { esc,title,ref,badge,date,link,button,field,input,select,fixedSelect,area,message,organisationScopeLabel } from '../ui/components.ts';
+import { esc,title,ref,badge,date,localDate,link,button,field,input,select,fixedSelect,area,message,organisationScopeLabel } from '../ui/components.ts';
 import { heading,canNavigate } from '../ui/layout.ts';
 import { panel,note,table,tablePanel,detailFields,tabs } from '../ui/widgets.ts';
 import { activityDate, activityLabel, activityReference, activityStatus, recordActivity } from '../ui/record-activity.ts';
 import { modal,close } from '../ui/dialog.ts';
 import { actionTrackerPage,trackerMonthChange,trackerBack } from './action-tracker.ts';
-import {reportView} from '../core/navigation.ts';
 import { dashboardTiles } from '../ui/dashboard.ts';
-import { ccoOverview, departmentOverview, extensionMeasures, extensionOverview, reportInsights, reportRecords, reportTiles } from './report-dashboard.ts';
 import { activeObligationOptions } from './action-assignment-options.ts';
+import { bankDateAfter } from '../core/bank-time.ts';
 import { deliveryPhase } from '../core/delivery-progress.ts';
 import { workProgress } from './delivery-progress.ts';
+import { workCutoverLabel } from './work-cutover.ts';
+import { periodSplitHelpPath, periodSplitInfo, periodSplitTitle } from '../core/period-split-guidance.ts';
+import { dashboardInfo } from '../ui/dashboard-info.ts';
+import { guidedField } from '../ui/field-guidance.ts';
 import {assignmentWorkspace, assignmentWorkspaceHandlers} from './delivery-batch.ts';
-import {assignmentRoles, assignmentPeople, assignmentDateField, assignmentDateErrors, checkAssignmentDates,
+import {assignmentRoles, assignmentPeople, assignmentDateField, assignmentDateErrors, assignmentField, checkAssignmentDates,
   assignmentChecks, assignmentValidationNotice, inputDate, workDescriptionAttributes} from './delivery-assignment-fields.ts';
 
-const choices=(values)=>values.map(id=>({id,name:title(id)}));
 const values=(form)=>Object.fromEntries(new FormData(form)) as Record<string,any>;
 const required='required';
 const extensionAction='Request deadline extension';
@@ -67,7 +69,9 @@ function outcomeEditor(action,readiness,notes){
   const earlyDisabled=early&&Boolean(issue||early.blockers.length);
   return panel('Record outcome and proof',`<p>${esc(action.evidence_requirement)}</p>
     <form id="delivery-result">
-      ${field('What was done?',area('notes',notes,'required aria-describedby="delivery-outcome-hint delivery-outcome-feedback"'))}
+      ${guidedField('What was done?',area('notes',notes,'required aria-describedby="delivery-outcome-hint delivery-outcome-feedback"'),
+        'Record the actual outcome for this reporting period and identify the proof and any exceptions.',
+        'Reviewed all 34 January entries. Item 218 remained open and is recorded in the attached exception log.')}
       <p id="delivery-outcome-hint" class="field-hint">State the outcome, any exceptions and how the proof supports it.</p>
       <p id="delivery-outcome-feedback" class="field-hint" aria-live="polite">${esc(issue)}</p>
       ${confirmation?'<p><label class="check-label"><input type="checkbox" name="full_period_confirmed"> My outcome and proof cover the full reporting period</label></p>':''}
@@ -79,7 +83,7 @@ function outcomeEditor(action,readiness,notes){
       ${early?`<p id="delivery-early-review-help" class="field-hint">${esc(early.blockers[0]||'Send the proof available so far. You can keep recording work during early review.')}</p>`:''}
       <div id="delivery-submission-feedback" class="delivery-submission-feedback" aria-live="polite">${submissionFeedback(blockers)}</div>
     </form>
-    <div class="actions mt24">${button('delivery-proof','Add proof','','small')}${button('delivery-reuse','Reuse existing proof','','small')}${button('delivery-extension',extensionAction,'','small')}</div>`);
+    <div class="actions mt24">${button('delivery-proof','Add proof','','small')}${button('delivery-reuse','Reuse existing proof','','small')}</div>`);
 }
 function proofRequestPanel(d){
   const request=d.proof_request;
@@ -116,14 +120,27 @@ function proofUploadDialog(action,corrections,formId){
   modal('Add proof',`<p>${esc(action.evidence_requirement)}</p><p>Period ${date(action.period_from)} – ${date(action.period_to)} is inherited from this work.</p>
     <div class="form-grid">${field('Proof title',input('title','','text','required minlength="3" maxlength="500"'))}
     ${field('File',input('file','','file',documentAccept()),documentHint('evidence_mib')+' You can also provide an approved repository reference.')}
-    ${field('Source system',input('source_system','','text','required maxlength="250"'))}
-    ${field('Source record / reference',input('source_record','','text','required maxlength="250"'))}
-    ${field('Classification',referenceSelect('confidentiality_class_id','confidentiality_class','',required))}
-    ${field('Retain until',input('retention_end_date','','date',required))}</div>
+    ${guidedField('Source system',input('source_system','','text','required maxlength="250"'),
+      'Enter the system or controlled record collection where the original proof was produced.',
+      'Use Core Banking for an exception report exported from the core banking system.')}
+    ${guidedField('Source record / reference',input('source_record','','text','required maxlength="250"'),
+      'Give the identifier that lets the reviewer trace the proof back to its original record.',
+      'Enter the reconciliation run reference RECON-JAN-014 or the controlled file reference on the signed checklist.')}
+    ${proofClassification()}
+    ${guidedField('Retain until',input('retention_end_date','','date',required),
+      'Enter the date through which the bank must keep the proof under its retention policy. It must cover the reporting period and today.',
+      'If bank policy requires January 2026 proof to be kept through 31 January 2031, enter 31 January 2031.')}</div>
     <details><summary>Existing repository or corrected proof</summary><div class="form-grid">
-    ${field('Repository HTTPS reference',input('repository_uri','','url'))}
-    ${field('Source record SHA-256',input('file_hash','','text','pattern="[a-fA-F0-9]{64}"'),'Required for an external repository.')}
-    ${corrections.length?field('Corrects this original proof',select('supersedes_evidence_id',corrections.map(e=>({id:e.id,name:e.code+' · '+e.title})))):''}
+    ${guidedField('Repository HTTPS reference',input('repository_uri','','url'),
+      'Point to the exact original evidence in an approved repository that the reviewer can access.',
+      'Link the saved January reconciliation report in the bank’s records repository.')}
+    ${guidedField('Source record SHA-256',input('file_hash','','text','pattern="[a-fA-F0-9]{64}"'),
+      'Enter the 64-character SHA-256 fingerprint of the exact original file in the repository.',
+      'Copy the checksum recorded for the January report’s original PDF from the approved repository.',
+      'Required for an external repository.')}
+    ${corrections.length?guidedField('Corrects this original proof',select('supersedes_evidence_id',corrections.map(e=>({id:e.id,name:e.code+' · '+e.title}))),
+      'Choose the earlier proof this item corrects. The portal preserves both records so reviewers can trace the correction.',
+      'Link a corrected January exception report to the earlier upload that omitted one branch.') : ''}
     </div></details>`,formId,'Save proof');
 }
 
@@ -137,7 +154,12 @@ function proofFormData(form,action){
   return body;
 }
 
-const reason=()=>field('Reason / review notes',area('reason','','required minlength="10" maxlength="10000"'));
+const proofClassification=()=>guidedField('Classification',referenceSelect('confidentiality_class_id','confidentiality_class','',required),
+  'Choose the bank’s information classification for this evidence based on what it contains. Classification affects access to the record.',
+  'Use the approved classification for a report that includes customer account details.');
+const reason=(label='Reason / review notes',context='Explain what you checked or why this workflow action is needed. Include a relevant source or work reference.',
+  example='The January reconciliation covers all 34 entries. Item 218 remains outstanding and is recorded in the exception log.')=>
+  guidedField(label,area('reason','','required minlength="10" maxlength="10000"'),context,example);
 const cancellableWork=(status)=>['OPEN','IN_PROGRESS','PENDING_VALIDATION'].includes(status);
 const details=(d)=>detailFields([
   ['Requirement',esc(d.obligation.statement),true],['What proof is needed?',esc(d.action.evidence_requirement),true],
@@ -166,14 +188,28 @@ async function assignmentPage(query){
   if(copy&&!copy.permissions.can_copy_assignment)throw new Error('Your role cannot copy this work assignment.');
   const original=copy?.action;
   const cancel=original?'actions/'+original.id:'actions';
-  const pageTitle=original?'Copy as new assignment':'Assign work';
   const sameObligation=Boolean(identifier&&original?.obligation_id===identifier);
   const canReplace=original&&cancellableWork(original.record_status);
-  const lineage=original?note('Copying '+esc(original.code)+'. Review the new scope and dates before assigning.'):'';
+  const isSuccessor=Boolean(canReplace&&identifier&&original.cutover?.replacement_obligation_id===identifier);
+  const split=isSuccessor&&original.cutover.status==='PERIOD_SPLIT'?copy.cutover_split:null;
+  const splitReplacement=Boolean(split?.can_assign_replacement);
+  const cutoverReplacement=isSuccessor&&(original.cutover.status==='REPLACEMENT_NEEDED'||splitReplacement);
+  const pageTitle=splitReplacement?'Assign post-cutover work':cutoverReplacement?'Create replacement assignment':original?'Copy as new assignment':'Assign work';
+  const lineage=original?note('Original work '+esc(original.code)+'. Review the new scope and dates before assigning.'):'';
+  if(isSuccessor&&copy.cutover_replacement)return heading(pageTitle,'A linked replacement already exists.')+
+    link('actions/'+copy.cutover_replacement.id,'Open replacement work','btn');
+  if(isSuccessor&&copy.cutover_replacement_blocker)return heading(pageTitle,copy.cutover_replacement_blocker)+
+    link(cancel,'Back to original assignment','btn');
+  if(split&&!splitReplacement)return heading('Assign post-cutover work','Review the period split on the original assignment.')+
+    link(cancel,'Back to original assignment','btn');
+  if(splitReplacement&&unit&&unit!==original.owner_unit_id)return heading(pageTitle,'Use the original work scope for the post-cutover portion.')+
+    link(cancel,'Back to original assignment','btn');
   if(!identifier||!unit){
     const selected=identifier?await api('/actions/assignment-scopes?'+new URLSearchParams({obligation_id:identifier})):null;
     const obls=identifier?[]:await activeObligationOptions(api);
-    const units=selected?.unit_ids||[];
+    const availableUnits=selected?.unit_ids||[];
+    const units=cutoverReplacement&&(splitReplacement||availableUnits.includes(original.owner_unit_id))
+      ? availableUnits.filter(unitId=>unitId===original.owner_unit_id):availableUnits;
     if(!identifier&&!obls.length)return heading(pageTitle,'Work must start from an approved obligation.')+
       panel('No active approved obligations available',note('No Active, approved obligations are available in your authorised scope.')+
         link('obligations','Open obligations','btn')+' '+link(cancel,'Back to work','btn'));
@@ -183,25 +219,28 @@ async function assignmentPage(query){
         changeObligation+' '+link(cancel,'Back to work','text-link'));
     const obligation=identifier?input('obligation',identifier,'hidden')+field('Approved obligation',`<p>${esc(selected.title)}</p>`):
       field('Approved obligation',select('obligation',obls.map(o=>({id:o.id,name:o.code+' · '+o.title})),original?.obligation_id||'','name',required));
-    const department=identifier?field('Work scope',referenceSelect('department','organisational_unit',
-      sameObligation?original.owner_unit_id:'',required,undefined,{only:units,format:'scope'})):'';
+    const department=identifier?guidedField('Work scope',referenceSelect('department','organisational_unit',
+      (sameObligation||cutoverReplacement)&&units.includes(original.owner_unit_id)?original.owner_unit_id:'',required,undefined,{only:units}),
+      'Choose the department or sub-department that will carry out this assignment under its approved applicability.',
+      'Choose Deposit Operations when it is responsible for the monthly reconciliation.'):'';
     return heading(pageTitle,'Choose the approved obligation and the department or sub-department it applies to.')+lineage+
       panel('Where does this work belong?',`<form id="delivery-choose" class="form-grid">
         ${copyId?input('copy',copyId,'hidden'):''}${obligation}${department}
         <div class="full actions"><button class="btn primary" type="submit">Continue</button>
-        ${identifier?changeObligation:''}
+        ${identifier&&!cutoverReplacement?changeObligation:''}
         ${link(cancel,'Back to work','text-link')}</div></form>`);
   }
   const copied=sameObligation?original:null;
+  const reportingPeriod=splitReplacement?{period_from:split.later_period.from,period_to:split.later_period.to}:cutoverReplacement?original:copied;
   const [defaults,[owners,reviewers,escalations],mappings]=await Promise.all([
     api('/actions/assignment-defaults?'+new URLSearchParams({obligation_id:identifier,unit_id:unit,
-      ...(copied?.period_from?{period_from:inputDate(copied.period_from)}:{})})),
+      ...(reportingPeriod?.period_from?{period_from:inputDate(reportingPeriod.period_from)}:{})})),
     assignmentRoles(identifier,unit,['OWNER','REVIEWER','ESCALATION']),
     api('/action-control-options?'+new URLSearchParams({obligation_id:identifier,department:unit})),
   ]);
   const sameScope=sameObligation&&original.owner_unit_id===unit;
-  const periodStart=inputDate(copied?copied.period_from:defaults.period_from);
-  const periodEnd=inputDate(copied?copied.period_to:defaults.period_to);
+  const periodStart=inputDate(reportingPeriod?reportingPeriod.period_from:defaults.period_from);
+  const periodEnd=inputDate(reportingPeriod?reportingPeriod.period_to:defaults.period_to);
   const due=inputDate(defaults.due_date||copied?.current_due_date);
   const regulatoryDue=inputDate(defaults.regulatory_due_date);
   const sourceRegulatoryDue=inputDate(defaults.source_regulatory_due_date??defaults.regulatory_due_date);
@@ -213,10 +252,10 @@ async function assignmentPage(query){
   const legacyScopeNote=sameScope?original.control_scope_reason:'';
   state.view.deliveryAssignment={id:identifier,unit,originalId:canReplace?original.id:null,defaults};
   const actions=link('obligations/'+identifier,'View approved requirement','btn')+
-    (original?link('actions/new?'+new URLSearchParams({copy:copyId}),'Change obligation or department','btn'):'');
+    (original&&!cutoverReplacement?link('actions/new?'+new URLSearchParams({copy:copyId}),'Change obligation or department','btn'):'');
   return heading(pageTitle,defaults.title+' · '+organisationScopeLabel(unit),actions)+lineage+
     panel('Work and responsibility',`<form id="delivery-assign" class="form-grid">
-      ${canReplace?`<fieldset class="full delivery-copy-purpose" aria-describedby="copy-purpose-help">
+      ${cutoverReplacement?input('copy_purpose','replace','hidden')+`<div class="full">${note(splitReplacement?'This assignment covers the post-cutover dates recorded by Compliance. The original assignment retains the split review and its proof.':'This assignment uses the replacement obligation’s instructions and links back to the original work. Once assigned, use Request cancellation if the original is obsolete.')}</div>`:canReplace?`<fieldset class="full delivery-copy-purpose" aria-describedby="copy-purpose-help">
         <legend>Purpose of this copy</legend>
         <label><input type="radio" name="copy_purpose" value="additional" checked> Create additional work and keep the original</label>
         <label><input type="radio" name="copy_purpose" value="replace"> Replace an assignment created in error</label>
@@ -232,26 +271,26 @@ async function assignmentPage(query){
         <details ${hasCustomInstructions?'open':''}>
           <summary>Adjust instructions for this assignment</summary>
           <div class="form-grid">
-            ${field('Work instructions',area('description',description,workDescriptionAttributes))}
-            ${field('Proof instructions',area('evidence_requirement',proof,'required minlength="10" maxlength="10000"'))}
+            ${assignmentField('Work instructions',area('description',description,workDescriptionAttributes))}
+            ${assignmentField('Proof instructions',area('evidence_requirement',proof,'required minlength="10" maxlength="10000"'))}
           </div>
         </details>
       </section>
-      ${assignmentPeople(identifier,unit,owners,reviewers,{owner_user_id:copied?.owner_user_id||'',reviewer_user_id:copied?.reviewer_user_id||defaults.compliance_reviewer_user_id})}
-      ${field('Escalate to',select('escalation_user_id',escalations,copied?.escalation_user_id||'','full_name',required+' '+referenceAssignee('ESCALATION','',false,unit,identifier)))}
-      ${field('Type of work',fixedSelect('action_type',['IMPLEMENTATION','PERIODIC_REVIEW','CORRECTIVE','FOLLOW_UP'],original?.action_type||'IMPLEMENTATION',required))}
-      ${field('Priority',fixedSelect('priority',['CRITICAL','HIGH','MEDIUM','LOW'],copied?.priority||defaults.priority,required))}
-      ${field('Evidence type',referenceSelect('evidence_type_id','evidence_type',copied?.evidence_type_id||'',required))}
+      ${assignmentPeople(identifier,unit,owners,reviewers,{owner_user_id:copied?.owner_user_id||defaults.work_owner_user_id||'',reviewer_user_id:copied?.reviewer_user_id||defaults.compliance_reviewer_user_id})}
+      ${assignmentField('Escalate to',select('escalation_user_id',escalations,copied?.escalation_user_id||'','full_name',required+' '+referenceAssignee('ESCALATION','',false,unit,identifier)))}
+      ${assignmentField('Type of work',fixedSelect('action_type',['IMPLEMENTATION','PERIODIC_REVIEW','CORRECTIVE','FOLLOW_UP'],original?.action_type||'IMPLEMENTATION',required))}
+      ${assignmentField('Priority',fixedSelect('priority',['CRITICAL','HIGH','MEDIUM','LOW'],copied?.priority||defaults.priority,required))}
+      ${assignmentField('Evidence type',referenceSelect('evidence_type_id','evidence_type',copied?.evidence_type_id||'',required))}
       <fieldset class="full delivery-dates" data-source-regulatory-due="${esc(sourceRegulatoryDue)}"
         data-expired-period-cutoff="${esc(inputDate(defaults.expired_period_cutoff))}"
         data-task-due="${esc(inputDate(defaults.task_due_date))}" data-copied-target="${esc(inputDate(copied?.current_due_date))}">
         <legend>Reporting period and target</legend>
         <div class="form-grid">
-          ${field('Period starts',input('period_from',periodStart,'date',required))}
-          ${assignmentDateField('Period ends','period_to',periodEnd,periodStart,regulatoryDue,periodError)}
+          ${assignmentField('Period starts',input('period_from',periodStart,'date',cutoverReplacement?'readonly':required))}
+          ${assignmentDateField('Period ends','period_to',periodEnd,periodStart,regulatoryDue,periodError,'delivery',false,cutoverReplacement)}
           ${assignmentDateField('Internal target date','due_date',due,periodEnd,regulatoryDue,targetError)}
         </div>
-        ${!copied&&periodStart&&periodEnd?'<p class="muted">The obligation’s frequency suggests this period. You can edit either date.</p>':''}
+        ${!reportingPeriod&&periodStart&&periodEnd?'<p class="muted">The obligation’s frequency suggests this period. You can edit either date.</p>':''}
         <p class="muted">The internal target can be the same day as the period end or later.</p>
         ${defaults.task_due_date?`<p class="muted">Obligation due date <strong>${date(defaults.task_due_date)}</strong></p>`:''}
         <p class="muted" data-assignment-deadline ${regulatoryDue?'':'hidden'}>Approved regulatory deadline <strong>${date(sourceRegulatoryDue)}</strong></p>
@@ -285,6 +324,45 @@ function cancellationPanel(request){
   return panel(request.can_decide?'Decide cancellation request':'Cancellation awaiting approval',
     `<p>Approver <strong>${esc(request.approver_name)}</strong></p><p>Reason for cancellation</p>
     <p class="delivery-outcome">${esc(request.reason)}</p>${decisions}`);
+}
+
+const periodText=(period)=>`${date(period.from)} – ${date(period.to)}`;
+
+function cutoverPanel(detail) {
+  const {action,permissions,cutover_split:split,cutover_replacement:linked,cutover_replacement_blocker:blocker}=detail;
+  const change = action.cutover;
+  if(split){
+    const review=split.review;
+    const decision=review?`<p><strong>Reviewed by ${esc(review.reviewer_name)}</strong> · ${dateTime(review.reviewed_at)}</p>`+
+      detailFields([['Earlier period basis',esc(review.earlier_basis)],['Post-cutover basis',esc(review.later_basis)],
+        ['Post-cutover assignment',review.replacement_required?'Required':'No additional assignment required']]):
+      '<p>Compliance reviews what was required during each period before new work is assigned.</p>';
+    const actions=(split.can_review?button('delivery-split-review','Record split review','','primary'):
+      split.can_revise_review?button('delivery-split-review','Revise split review','data-revise="true"','btn'):'')+
+      (split.replacement?link('actions/'+split.replacement.id,'Open post-cutover work '+split.replacement.code,'btn'):
+        split.can_assign_replacement&&change?.replacement_obligation_id
+          ?link('actions/new?'+new URLSearchParams({copy:action.id,obligation:change.replacement_obligation_id}),'Assign post-cutover work','btn primary'):'');
+    return panel(change?'Review period split':'Period split review',
+      detailFields([['Before the clause change',periodText(split.earlier_period)],['From the clause change',periodText(split.later_period)]])+
+      decision+(split.assignment_blocker?note(esc(split.assignment_blocker),'warn'):'')+
+      `<div class="actions">${actions}${link(periodSplitHelpPath,'See the period split example','text-link')}</div>`,
+      {cls:'delivery-cutover',explanation:periodSplitInfo});
+  }
+  const label = workCutoverLabel(change);
+  if (!label) return linked?panel('Replacement work',
+    link('actions/'+linked.id,'Open replacement work '+linked.code,'btn'),{cls:'delivery-cutover'}):'';
+  const guidance = {
+    PRE_CUTOVER: 'Continue the original assignment if the transition terms still require this period. The Compliance reviewer confirms the basis when completing it. If the period was waived, request cancellation and record the reason.',
+    REPLACEMENT_NEEDED: 'Assign this period under the replacement obligation. If the original assignment is obsolete, request its cancellation after creating the replacement.',
+    PERIOD_SPLIT: 'Ask Compliance to confirm what was required before the change and what needs a new assignment from the effective date. Keep the original assignment and its proof for review.',
+  }[change.status];
+  const replacement = linked?link('actions/'+linked.id,'Open replacement work '+linked.code,'btn'):
+    !blocker&&change.status === 'REPLACEMENT_NEEDED' && change.replacement_obligation_id && permissions.can_copy_assignment
+    ? link('actions/new?' + new URLSearchParams({copy: action.id, obligation: change.replacement_obligation_id}), 'Create replacement assignment', 'btn primary') : '';
+  return panel(label, (change.effective_from ? `<p>Clause change effective <strong>${esc(date(change.effective_from))}</strong></p>` : '') +
+    `<p>${esc(linked?'Linked replacement work has been assigned. Review whether the original should be cancelled.':guidance)}</p>`+
+    (blocker?note(esc(blocker),'warn'):'')+(replacement ? `<div class="actions">${replacement}</div>` : ''),
+    {cls:'delivery-cutover',explanation:change.status==='PERIOD_SPLIT'?periodSplitInfo:''});
 }
 
 function earlyReviewPanel(detail){
@@ -325,9 +403,10 @@ async function actionDetail(identifier,query=new URLSearchParams()){
   const back=trackerBack(query);
   const d=await api('/actions/'+identifier);state.view.delivery=d;
   const a=d.action,p=d.permissions,pending=a.record_status==='PENDING_VALIDATION';
+  const requiresCutoverDecision=['REPLACEMENT_NEEDED','PERIOD_SPLIT'].includes(a.cutover?.status);
   const phase=deliveryPhase({...a,cancellation_pending:Boolean(d.cancellation_request),
     early_review_pending:d.early_review?.history.some(review=>review.record_status==='OPEN')});
-  const editable=a.record_status==='IN_PROGRESS'&&phase.key!=='CANCELLATION_PENDING';
+  const editable=a.record_status==='IN_PROGRESS'&&phase.key!=='CANCELLATION_PENDING'&&!requiresCutoverDecision;
   const latest=d.submissions.at(-1),proof=latest?JSON.parse(latest.evidence_snapshot):[];
   const evidence=d.evidence.map(e=>{
     const item=proof.find(x=>x.evidence_id===e.id),decision=item&&d.evidence_decisions.find(x=>x.submission_id===latest.id&&x.evidence_link_id===item.link_id);
@@ -338,6 +417,7 @@ async function actionDetail(identifier,query=new URLSearchParams()){
   const assignedExtensions = new Set(state.work.filter(task=>task.workflow_kind==='ACTION_EXTENSION').map(task=>task.extension_id));
   const selectedExtension=d.extensions.find(e=>e.id===query.get('extension'));
   const extensionRows=selectedExtension?[selectedExtension,...d.extensions.filter(e=>e.id!==selectedExtension.id)]:d.extensions;
+  const hasOpenExtension=extensionRows.some(request=>['DRAFT','IN_REVIEW','REVIEWED'].includes(request.approval_status));
   const extensions=extensionRows.map(e=>{
     const named=assignedExtensions.has(e.id);
     return [date(e.previous_due_date)+' → '+date(e.revised_due_date),esc(e.reason),badge(e.approval_status),dateTime(e.applied_at),named?workflowButton('delivery-extension-review','Review request','OPEN',`data-id="${esc(e.id)}" data-stage="${esc(e.approval_status)}"`):''];
@@ -347,15 +427,15 @@ async function actionDetail(identifier,query=new URLSearchParams()){
   const showAssignedDecisions = d.extensions.some(e=>assignedExtensions.has(e.id)) ||
     (p.can_review && d.validations.some(v=>v.decision==='PENDING'));
   const validation=d.validations.map(v=>[esc(v.reference)+`<small>${esc(v.procedure_text)}</small>`,badge(v.result),badge(v.decision),`<a class="text-link" href="/api/documents/${esc(v.document_id)}">Read result</a>`+(p.can_review&&v.decision==='PENDING'?workflowButton('delivery-validation-review','Review result','OPEN',`data-id="${esc(v.id)}"`):'')]);
-  const needsWorkReview=p.can_review&&pending;
+  const needsWorkReview=p.can_review&&pending&&!requiresCutoverDecision;
   const workReview=needsWorkReview?panel('Review and decide',
     `<p>Check the submitted outcome and every proof item, then record a decision with reasons.</p><div class="delivery-outcome">${esc(latest?.result_notes)}</div>`+
-    workflowActionGroup(workflowButton('delivery-decide','Complete this period','COMPLETE','data-choice="COMPLETE"')+
+    workflowActionGroup((p.can_complete===false?'':workflowButton('delivery-decide','Complete this period','COMPLETE','data-choice="COMPLETE"'))+
       workflowButton('delivery-decide','Return for correction','RETURN','data-choice="RETURN"')),{cls:'delivery-work-review'}):'';
   const assignmentActions=(p.can_reassign_work?button('delivery-reassign-work','Reassign work','','primary'):'')+
     (p.can_edit_assignment?button('delivery-edit-assignment','Edit assignment','',p.can_reassign_work?'btn':'primary','edit'):'')+
     (p.can_copy_assignment?link('actions/new?'+new URLSearchParams({copy:a.id}),'Copy as new assignment','btn'):'')+
-    (p.can_work&&a.record_status==='OPEN'&&!d.cancellation_request?button('delivery-extension',extensionAction,'','btn'):'')+
+    (p.can_work&&cancellableWork(a.record_status)&&!d.cancellation_request&&!hasOpenExtension?button('delivery-extension',extensionAction,'','btn'):'')+
     (p.can_request_cancellation?button('delivery-request-cancellation',d.replaces_assignment?'Request cancellation of this assignment':'Request cancellation','','btn'):'')+
     (p.can_cancel&&cancellableWork(a.record_status)?workflowButton('delivery-decide','Cancel assignment with reason','CANCEL','data-choice="CANCEL"'):'');
   const taskView=p.can_work||needsWorkReview;
@@ -387,6 +467,7 @@ async function actionDetail(identifier,query=new URLSearchParams()){
       WORK_REASSIGNED:'Work reassigned', WORK_REVIEWER_REASSIGNED:'Independent reviewer reassigned',
       ASSIGNMENT_UPDATED:'Assignment updated', DUE_DATE_CHANGED:'Internal target date changed',
       SUBMITTED:'Submitted for independent review', COMPLETE:'Work completed', CANCEL:'Assignment cancelled',
+      PRE_CUTOVER_REQUIREMENT_CONFIRMED:'Earlier period requirement confirmed',
       EXTENSION_REQUESTED:'Internal target date change requested', EARLY_REVIEW_SUBMITTED:'Sent for early review',
       EVIDENCE_SUBMITTED:'Proof uploaded', EVIDENCE_LINKED:'Existing proof linked',
     })[event.action] || activityLabel(event),
@@ -396,7 +477,7 @@ async function actionDetail(identifier,query=new URLSearchParams()){
     <div class="delivery-status"><span class="delivery-work-reference">Work reference ${esc(a.code)}</span>
     <span>Period ${date(a.period_from)} – ${date(a.period_to)}</span><span>Internal target ${date(a.current_due_date)}</span>
     ${assignmentActions||p.can_administer_workflow?`<div class="actions delivery-assignment-actions">${assignmentActions}${p.can_administer_workflow?link('workflow-administration?'+new URLSearchParams({kind:'work',reference:a.code}),'Workflow Administration','btn small'):''}</div>`:''}</div>`+
-    replacementHandoff(d.replaces_assignment)+cancellationPanel(d.cancellation_request)+workProgress(d,phase,latest,proof)+proofRequestPanel(d)+earlyReviewPanel(d)+
+    replacementHandoff(d.replaces_assignment)+cancellationPanel(d.cancellation_request)+cutoverPanel(d)+workProgress(d,phase,latest,proof)+proofRequestPanel(d)+earlyReviewPanel(d)+
     (selectedExtension?extensionPanel:'')+
     (needsWorkReview?`<div id="delivery-review" tabindex="-1">${finalReviewChanges(d.early_review?.final_changes)}${workReview}</div>`:'')+
     `${workContext(d)}${customDetails(a.custom_answers)}<div class="delivery-columns"><div>
@@ -417,42 +498,6 @@ export async function libraryPage(){
     })));
 }
 
-export async function teamPage(_id,query=new URLSearchParams()){
-  const request=state.routeNumber;
-  const report=await api('/team-overview?'+query);
-  if(request!==state.routeNumber||!state.identity)return '';
-  state.view.deliveryReport=report;
-  const view=reportView(query);
-  const audience=query.get('audience');
-  const metric=report.metrics[query.get('metric')]?query.get('metric'):view.defaultMetric;
-  const selectedExtensionMeasure=extensionMeasures.has(metric);
-  const preferred=audience==='cco'?['instruments','obligations','open','approval',
-    'portfolio_high','high_owner_validation','content','overdue','escalated','evidence',
-    'no_business_owner','no_evidence_definition','no_linked_checks','unapproved_non_applicability','extended_due_date']:[];
-  const metrics=[...new Set([...preferred,...(view.metrics||Object.keys(report.metrics)),metric])]
-    .filter(key=>!extensionMeasures.has(key)&&key!=='portfolio'&&(key!=='due_30'||audience==='department')
-      &&(key!=='high'||audience!=='cco'||!report.metrics.portfolio_high)&&report.metrics[key]);
-  const clear=new URLSearchParams();
-  if(audience)clear.set('audience',audience);
-  const clearPath='team'+(clear.size?'?'+clear:'');
-  const filter=(key,label,rows)=>field(label,select(key,rows,query.get(key)||'','name','','All '+label.toLowerCase()));
-  const additional=metrics.slice(4);
-  return `<div class="report-dashboard${audience==='cco'?' cco-dashboard':''}">`+heading(view.label,view.description,button('delivery-refresh','Refresh'))+
-    reportTiles(report.metrics,metrics.slice(0,4),metric,query)+
-    `<form id="view-filter" class="delivery-filters form-grid">${query.get('audience')?input('audience',query.get('audience'),'hidden'):''}
-      ${field('Domains',referenceSelect('domain','regulatory_domain',query.get('domain')||'','','All domains'))}${field('Departments',referenceSelect('department','organisational_unit',query.get('department')||'','','All departments'))}${field('Owners',referenceSelect('owner','user',query.get('owner')||'','','All owners',{label:'full_name'}))}${filter('criticality','Criticalities',choices(['CRITICAL','HIGH','MEDIUM','LOW']))}${filter('status','Statuses',choices(['ACTIVE','OPEN','IN_PROGRESS','PENDING_VALIDATION','COMPLETED','DRAFT','ACCEPTED','SUBMITTED']))}${field('Relevant date from',input('from',query.get('from')||'','date'))}${field('Relevant date to',input('to',query.get('to')||'','date'))}<div class="actions"><button type="submit" class="btn primary">Apply filters</button>${link(clearPath,'Clear','text-link')}</div></form>`+
-    `<p class="muted delivery-refresh">Refreshed ${esc(dateTime(report.generated_at))} · Business date ${date(report.business_date)} · ${esc(report.timezone)} · ${report.delivery.scheduler_enabled?'In-app reminders enabled':'In-app reminder scheduler disabled'}</p>`+
-    extensionOverview(report.metrics,metric,query)+
-    (selectedExtensionMeasure?reportRecords(report.metrics[metric],metric):'')+
-    (audience==='department'?departmentOverview(report.metrics.portfolio,report.evidence_status):'')+
-    (additional.length?`<details class="dashboard-more-measures" open><summary>More measures <span>${additional.length}</span></summary>${
-      reportTiles(report.metrics,additional,metric,query)
-    }</details>`:'')+
-    (audience==='cco'?ccoOverview(report.metrics,query,report.scope_counts):'')+
-    reportInsights(report.metrics,metric,query)+
-    (selectedExtensionMeasure?'':reportRecords(report.metrics[metric],metric))+
-    note('Open the underlying records for the approved scope and review evidence.')+'</div>';
-}
 
 export function deliveryHandlers({render}){
   const d=()=>state.view.delivery;
@@ -490,8 +535,10 @@ export function deliveryHandlers({render}){
       modal('Send for early review',`<p>Work reference ${esc(action.code)}</p>`+
         input('action_id',action.id,'hidden')+input('expected_revision',action.edit_revision,'hidden')+
         input('notes',notes,'hidden')+
-        field('Proof covers through',input('covered_through',early.maximum_through,'date',
+        guidedField('Proof covers through',input('covered_through',early.maximum_through,'date',
           `required min="${esc(early.period_from)}" max="${esc(early.maximum_through)}"`),
+          'For early review, enter the last day supported by the current proof. The final submission still covers the full reporting period.',
+          'For a January assignment with proof through the 15th, choose 15 January and attach the remaining proof before final review.',
           'Choose the last date covered by the attached proof.')+
         note('The reviewer receives a snapshot of your outcome and proof. You can keep recording work for the period.'),
         'delivery-early-review-form','Send for early review','',trigger);
@@ -505,18 +552,59 @@ export function deliveryHandlers({render}){
         input('action_id',action.id,'hidden')+input('review_id',review.id,'hidden')+input('decision',choice,'hidden')+reason(),
         'delivery-early-decision-form',workflowSubmit('Record early review',choice==='REVIEWED'?'REVIEW':'RETURN'),'',trigger);
     },
-    'delivery-control-result':({mapping})=>{state.view.controlResultMapping=mapping;modal('Record this check’s period result',field('Performance date',input('performed_date','','date',required))+field('Result',fixedSelect('result',['EFFECTIVE','EXCEPTION','FAILED'],'EFFECTIVE',required))+field('Exceptions found',input('exception_count','0','number','required min="0" step="1"'))+field('What was checked and what did you find?',area('comments','','required minlength="10" maxlength="10000"'))+note('The independent reviewer checks this result against the submitted proof. Failed or exception results remain retained.'),'delivery-control-result-form','Save result');},
+    'delivery-control-result':({mapping})=>{
+      state.view.controlResultMapping=mapping;
+      modal('Record this check’s period result',field('Performance date',input('performed_date','','date',required))+
+        guidedField('Result',fixedSelect('result',['EFFECTIVE','EXCEPTION','FAILED'],'EFFECTIVE',required),
+          'Record the result of running this check for the assigned period. It will be reviewed against the submitted proof.',
+          'Choose Exception if the reconciliation identified an unmatched item, and record it in the findings.')+
+        field('Exceptions found',input('exception_count','0','number','required min="0" step="1"'))+
+        guidedField('What was checked and what did you find?',area('comments','','required minlength="10" maxlength="10000"'),
+          'State the procedure run, the items covered and the exceptions found. Link the result to the proof for this period.',
+          'Compared 34 entries to the ledger. Item 218 was unmatched and appears in the attached exception report.')+
+        note('The independent reviewer checks this result against the submitted proof. Failed or exception results remain retained.'),
+        'delivery-control-result-form','Save result');
+    },
     'delivery-control-review':({id,choice},trigger)=>{state.view.controlResultDecision={id,choice};modal('Review this check result',reason()+note('Accept the submitted proof before accepting a result. Confirm the exact check, period, procedure and exceptions.'),'delivery-control-review-form',workflowSubmit('Record decision',choice),'',trigger);},
-    'delivery-refresh':async()=>render(),
+    'delivery-split-review':({revise},trigger)=>{
+      const {action,cutover_split:split}=d();
+      if(!(revise?split?.can_revise_review:split?.can_review))return;
+      const previous=revise?split.review:null;
+      modal(revise?'Revise split review':'Record split review',
+        input('expected_revision',action.edit_revision,'hidden')+(revise?input('revise','true','hidden'):'')+
+        field('Earlier period basis',area('earlier_basis',previous?.earlier_basis||'','required minlength="10" maxlength="10000"'),
+          `${periodText(split.earlier_period)}. Explain what the earlier clause still requires or cite the waiver.`,
+          '',dashboardInfo(periodSplitTitle,periodSplitInfo))+
+        field('Post-cutover basis',area('later_basis',previous?.later_basis||'','required minlength="10" maxlength="10000"'),
+          `${periodText(split.later_period)}. Explain what the replacement clause requires during these dates.`)+
+        `<fieldset class="delivery-copy-purpose"><legend>Does the post-cutover period need a new assignment?</legend>
+          <label><input type="radio" name="replacement_required" value="yes" required ${previous?.replacement_required===true?'checked':''}> Yes, assign post-cutover work</label>
+          <label><input type="radio" name="replacement_required" value="no" required ${previous?.replacement_required===false?'checked':''}> No additional assignment required</label>
+        </fieldset>`+
+        note('The original dates and proof stay on this assignment. A new assignment uses the dates from the clause change onward.'),
+        'delivery-split-review-form','Save split review','',trigger);
+    },
     'delivery-request-cancellation':async({replacement},trigger)=>{
       const original=replacement?d().replaces_assignment:d().action;
+      const replaced=replacement||original.cutover?.status==='REPLACEMENT_NEEDED';
+      const split=original.cutover?.status==='PERIOD_SPLIT';
+      const cancellationHelp=replaced
+        ?'Explain why the original assignment is obsolete and include the replacement work reference.'
+        :split?'Refer to the split review. Explain how earlier work was handled and where any replacement work is recorded.'
+        :original.cutover?'If the period was waived, cite the repeal or transition wording and explain what was waived.':'';
+      const cancellationExample=split?'Compliance reviewed 1–15 January on this assignment. Replacement ACT-2026-000123 covers 16–31 January.'
+        :replaced?'Replacement ACT-2026-000123 covers the same period under the approved clause revision.'
+        :original.cutover?'The approved transition terms waive the 1–15 January reconciliation. The source reference is recorded in the review.'
+        :'The January assignment duplicates ACT-2026-000123, which covers the same department, period and work.';
       const approvers=await api('/actions/'+original.id+'/cancellation-approvers');
       if(!trigger.isConnected)return;
       if(!approvers.length){message('No independent approver is available for this assignment.','error');return;}
       modal('Request cancellation',`<p>Work reference ${esc(original.code)}</p>`+
         input('action_id',original.id,'hidden')+input('expected_revision',original.edit_revision,'hidden')+
         field('Independent approver',select('approver_id',approvers,'','full_name',required))+
-        field('Reason for cancellation',area('reason','','required minlength="10" maxlength="10000"'))+
+        guidedField('Reason for cancellation',area('reason','','required minlength="10" maxlength="10000"'),
+          'Explain why the assignment should close by cancellation and point the approver to the supporting record.',
+          cancellationExample,cancellationHelp)+
         note('The approver receives this request in My decisions. The assignment stays open until cancellation is approved.'),
         'delivery-cancellation-form','Send cancellation request','',trigger);
     },
@@ -549,26 +637,30 @@ export function deliveryHandlers({render}){
       }
       modal('Reassign work',context+input('action_id',a.id,'hidden')+input('expected_revision',a.edit_revision,'hidden')+
         field('New owner',select('owner_user_id',owners,'','option_label',required))+
-        field('Reason for reassignment',area('reason','','required minlength="10" maxlength="10000"'))+
+        guidedField('Reason for reassignment',area('reason','','required minlength="10" maxlength="10000"'),
+          'Record why responsibility is moving and what the successor needs to pick up.',
+          'The original owner transferred departments. The new owner will finish the January exception review using the retained report.')+
         note('The new owner will be notified and can continue with the saved outcome, proof and check results.'),
         'delivery-reassign-work-form','Reassign work','',trigger);
     },
     'delivery-edit-assignment':async(_data,trigger)=>{
-      const a=d().action;
+      const {action:a,permissions}=d();
+      const locked=permissions.can_edit_reporting_period===false;
       const [owners,reviewers]=await assignmentRoles(a.obligation_id,a.owner_unit_id,['OWNER','REVIEWER']);
       if(!trigger.isConnected)return;
       modal('Edit assignment',input('expected_revision',a.edit_revision,'hidden')+
         `<div class="form-grid">
           ${field('What needs to be done?',area('description',a.description,workDescriptionAttributes),'','full')}
           ${assignmentPeople(a.obligation_id,a.owner_unit_id,owners,reviewers,a)}
-          ${field('Priority',fixedSelect('priority',['CRITICAL','HIGH','MEDIUM','LOW'],a.priority,required))}
+          ${assignmentField('Priority',fixedSelect('priority',['CRITICAL','HIGH','MEDIUM','LOW'],a.priority,required))}
           <fieldset class="full delivery-dates" data-current-target="${esc(inputDate(a.current_due_date))}">
             <legend>Reporting period</legend>
             <div class="form-grid">
-              ${field('Period starts',input('period_from',inputDate(a.period_from),'date',required))}
-              ${assignmentDateField('Period ends','period_to',inputDate(a.period_to),inputDate(a.period_from),inputDate(a.current_due_date))}
+              ${assignmentField('Period starts',input('period_from',inputDate(a.period_from),'date',locked?'readonly':required))}
+              ${assignmentDateField('Period ends','period_to',inputDate(a.period_to),inputDate(a.period_from),inputDate(a.current_due_date),'','delivery',false,locked)}
             </div>
-            <p class="muted">The reporting period must end on or before the current internal target date of ${date(a.current_due_date)}.</p>
+            <p class="muted">${locked?'Linked cutover work keeps the reviewed reporting dates.':
+              `The reporting period must end on or before the current internal target date of ${date(a.current_due_date)}.`}</p>
           </fieldset>
           ${field('Proof needed',area('evidence_requirement',a.evidence_requirement,'required minlength="10" maxlength="10000"'),'','full')}
         </div>`,'delivery-edit-assignment-form','Save assignment','',trigger);
@@ -591,8 +683,12 @@ export function deliveryHandlers({render}){
       const selected=people.some(person=>person.id===existing)?existing:suggested.length===1?suggested[0].id:'';
       const options=people.map(person=>({id:person.id,name:person.full_name+(person.suggested?' · Suggested on the obligation':'')}));
       modal(existing?'Change evidence owner':'Request proof',people.length?
-        field('Evidence Owner',select('assignee_user_id',options,selected,'name',required))+
-        field('Instructions for this request',area('instructions',existing?request.instructions||'':'','maxlength="1000"'))+
+        guidedField('Evidence Owner',select('assignee_user_id',options,selected,'name',required),
+          'Choose an eligible person who can supply the specific proof. The work owner reviews what they upload and submits the outcome.',
+          'Ask the Deposit Operations Evidence Owner to upload the January reconciliation report.')+
+        guidedField('Instructions for this request',area('instructions',existing?request.instructions||'':'','maxlength="1000"'),
+          'Name the expected evidence, the reporting dates and any particular record the Evidence Owner needs to include.',
+          'Upload the 1–31 January reconciliation report and the signed exception sheet for outstanding items.')+
         note('The Evidence Owner can upload proof for this work. You will review it and submit the outcome.')+
         input('expected_revision',action.edit_revision,'hidden'):
         note('No eligible Evidence Owner is available in this department. You can upload the proof yourself.'),
@@ -606,19 +702,56 @@ export function deliveryHandlers({render}){
         'delivery-withdraw-proof-form','Withdraw proof request');
     },
     'delivery-reuse':async()=>{const a=d().action;const rows=(await api('/evidence')).filter(e=>e.evidence_type_id===a.evidence_type_id&&e.period_from===a.period_from&&e.period_to===a.period_to&&!['REJECTED','EXPIRED','SUPERSEDED'].includes(e.evidence_status));modal('Reuse proof',field('Existing proof',select('evidence_id',rows.map(e=>({id:e.id,name:e.code+' · '+e.title})),'','name',required))+`<p>The server checks department, classification, reporting period and retention. Reuse creates a retained link and requires a fresh decision for this submission.</p>`,'delivery-reuse-form','Link proof');},
-    'delivery-evidence-review':({id},trigger)=>{state.view.deliveryDecision={id,kind:'evidence'};modal('Review submitted proof',field('Decision',fixedSelect('decision',['ACCEPT','REJECT'],'ACCEPT',required))+reason()+note('Inspect the original bytes or repository reference, source, exact period, hash and retention before deciding.'),'delivery-decision-form',workflowSubmit('Record proof decision','REVIEW'),'',trigger);},
+    'delivery-evidence-review':({id},trigger)=>{
+      state.view.deliveryDecision={id,kind:'evidence'};
+      modal('Review submitted proof',guidedField('Decision',fixedSelect('decision',['ACCEPT','REJECT'],'ACCEPT',required),
+        'Decide whether this proof item supports the submitted outcome for the exact reporting period.',
+        'Reject the reconciliation report if it stops on 20 January and the assignment covers the whole month.')+
+        reason()+note('Inspect the original bytes or repository reference, source, exact period, hash and retention before deciding.'),
+        'delivery-decision-form',workflowSubmit('Record proof decision','REVIEW'),'',trigger);
+    },
     'delivery-decide':({choice},trigger)=>{
       state.view.deliveryDecision={kind:'work',choice};
       const cancelled=choice==='CANCEL';
+      const earlierPeriod=choice==='COMPLETE'&&d().action.cutover?.status==='PRE_CUTOVER';
       const description=cancelled?`<p>Work reference ${esc(d().action.code)}</p>`+note('The owner will be notified. Proof, history and the cancellation reason are retained.'):
         note(choice==='COMPLETE'?'Every proof item in the latest submission must be accepted. Required testing or certification results must also pass independent review.':'The decision and reason will remain in history.');
-      modal(title(choice)+' this assignment',description+reason(),'delivery-decision-form',workflowSubmit(cancelled?'Cancel assignment':'Record decision',choice),'',trigger);
+      const confirmation=earlierPeriod?`<p><label class="check-label"><input type="checkbox" name="cutover_requirement_confirmed" required> I confirmed that the repeal or transition terms still require this reporting period.</label></p>`:'';
+      modal(title(choice)+' this assignment',description+confirmation+reason(earlierPeriod?'Review notes and basis for completing the earlier period':undefined),'delivery-decision-form',workflowSubmit(cancelled?'Cancel assignment':'Record decision',choice),'',trigger);
     },
-    'delivery-extension':async(_data,trigger)=>{const a=d().action;const rows=await api('/actions/'+a.id+'/extension-approvers');modal(extensionAction,field('Proposed internal target date',input('due_date','','date',required),'The proposed date must stay within any approved regulatory deadline.')+field('Independent final approver',select('approver_id',rows,'','full_name',required))+reason()+note('Your current target applies until Compliance reviews the request and a separate approver approves it.'),'delivery-extension-form','Send request','',trigger);},
+    'delivery-extension':async(_data,trigger)=>{
+      const {action:a,regulatory_deadline:deadline}=d();
+      const approvers=await api('/actions/'+a.id+'/extension-approvers');
+      if(!trigger.isConnected)return;
+      const current=inputDate(a.current_due_date);
+      const minimum=[localDate(),current?bankDateAfter(1,Date.parse(current)):''].sort().at(-1);
+      const maximum=inputDate(deadline?.due_date);
+      if(!approvers.length||maximum&&minimum>maximum){
+        modal(extensionAction,note(!approvers.length?'No independent final approver is available for this assignment.':
+          'The approved regulatory deadline leaves no later internal target date.'),undefined,undefined,'',trigger);
+        return;
+      }
+      modal(extensionAction,guidedField('Proposed internal target date',input('due_date','','date',
+        `required min="${esc(minimum)}"${maximum?` max="${esc(maximum)}"`:''}`),
+        'Choose a later bank target date within any applicable approved regulatory deadline. The reporting period stays the same.',
+        'Move the internal target from 7 to 10 February to collect the final report, with the regulatory deadline still on 15 February.',
+        maximum?`Choose a date on or before the approved regulatory deadline of ${date(maximum)}.`:'Choose a date later than the current target.')+
+        field('Independent final approver',select('approver_id',approvers,'','full_name',required))+
+        reason('Reason / review notes','Explain why the current internal target cannot be met and what will be completed by the proposed date.',
+          'The January data extract is delayed until 8 February. The department can finish the review by 10 February.')+
+        note('This request changes the internal target date only. Your current target applies until Compliance reviews the request and a separate approver approves it.'),
+        'delivery-extension-form','Send request','',trigger);
+    },
     'delivery-extension-review':({id,stage},trigger)=>{state.view.deliveryDecision={kind:'extension',id};modal('Review deadline extension',field('Decision',fixedSelect('decision',[stage==='IN_REVIEW'?'REVIEW':'APPROVE','RETURN','REJECT'],stage==='IN_REVIEW'?'REVIEW':'APPROVE',required))+reason(),'delivery-decision-form',workflowSubmit('Record decision','REVIEW'),'',trigger);},
-    'delivery-validation':()=>modal('Record retained bank result',field('Result reference',input('reference','','text','required minlength="5"'))+field('Procedure and scope',area('procedure_text','','required minlength="10"'))+field('Result',fixedSelect('result',['PASS','FAIL'],'PASS',required))+field('Original result file',input('file','','file',`required ${documentAccept()}`),documentHint())+field('Classification',referenceSelect('confidentiality_class_id','confidentiality_class','',required)),'delivery-validation-form','Submit result for review'),
+    'delivery-validation':()=>modal('Record retained bank result',
+      field('Result reference',input('reference','','text','required minlength="5"'))+
+      guidedField('Procedure and scope',area('procedure_text','','required minlength="10"'),
+        'Describe the bank’s testing or certification procedure, what it covered and the period assessed.',
+        'Validated the January reconciliation for all three branches and recorded the independent test result.')+
+      field('Result',fixedSelect('result',['PASS','FAIL'],'PASS',required))+
+      field('Original result file',input('file','','file',`required ${documentAccept()}`),documentHint())+
+      proofClassification(),'delivery-validation-form','Submit result for review'),
     'delivery-validation-review':({id},trigger)=>{state.view.deliveryDecision={kind:'validation',id};modal('Review retained result',field('Decision',fixedSelect('decision',['ACCEPT','REJECT'],'ACCEPT',required))+reason(),'delivery-decision-form',workflowSubmit('Record decision','REVIEW'),'',trigger);},
-    'delivery-export':async({metric})=>{const report=state.view.deliveryReport,m=report.metrics[metric];const q=new URLSearchParams(report.filters);q.set('metric',metric);q.set('population_hash',m.population_hash);const path='/team-overview/export?'+q;const response=await fetch('/api'+path,{cache:'no-store',headers:apiHeaders(path)});if(!response.ok)throwApiError(response.status,await response.json(),path);if(response.headers.get('X-Source-Records')!==String(m.count))throw new Error('The export count does not match. Refresh the dashboard.');const url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download='compliance-'+metric+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);},
   },forms:{
     'delivery-early-review-form':async(form)=>{
       const {action_id,...request}=values(form);
@@ -677,12 +810,18 @@ export function deliveryHandlers({render}){
     },
     'delivery-reuse-form':async(form)=>mutate('/actions/'+d().action.id+'/evidence-links',{...values(form),expected_revision:d().action.edit_revision}),
     'delivery-extension-form':async(form)=>mutate('/actions/'+d().action.id+'/extensions',{...values(form),expected_revision:d().action.edit_revision}),
+    'delivery-split-review-form':async(form)=>{
+      const {replacement_required,revise,...review}=values(form);
+      await mutate('/actions/'+d().action.id+'/cutover-split-review',{
+        ...review,replacement_required:replacement_required==='yes',...(revise?{revise:true}:{}),
+      });
+    },
     'delivery-cancellation-form':async(form)=>{
       const {action_id,...request}=values(form);
       await mutate('/actions/'+action_id+'/cancellation-requests',request);
     },
     'delivery-validation-form':async(form)=>{const v=values(form),body=new FormData();body.set('file',new FormData(form).get('file'));body.set('owner_unit_id',d().action.owner_unit_id);body.set('confidentiality_class_id',v.confidentiality_class_id);const doc=await api('/documents','POST',body);await mutate('/actions/'+d().action.id+'/validations',{reference:v.reference,procedure_text:v.procedure_text,result:v.result,document_id:doc.id,expected_revision:d().action.edit_revision});},
-    'delivery-decision-form':async(form)=>{const v=values(form),s=state.view.deliveryDecision,a=d().action;if(s.kind==='extension')return mutate('/action-extensions/'+s.id+'/decision',v);if(s.kind==='cancellation')return mutate('/actions/'+a.id+'/cancellation-requests/'+s.id+'/decision',{...v,decision:s.choice,expected_revision:a.edit_revision});if(s.kind==='validation')return mutate('/action-validations/'+s.id+'/decision',v);if(s.kind==='evidence')return mutate('/actions/'+a.id+'/evidence-decision',{...v,submission_id:d().submissions.at(-1).id,evidence_link_id:s.id,expected_revision:a.edit_revision});return mutate('/actions/'+a.id+'/decision',{...v,decision:s.choice,expected_revision:a.edit_revision});},
+    'delivery-decision-form':async(form)=>{const v=values(form),s=state.view.deliveryDecision,a=d().action;if(s.kind==='extension')return mutate('/action-extensions/'+s.id+'/decision',v);if(s.kind==='cancellation')return mutate('/actions/'+a.id+'/cancellation-requests/'+s.id+'/decision',{...v,decision:s.choice,expected_revision:a.edit_revision});if(s.kind==='validation')return mutate('/action-validations/'+s.id+'/decision',v);if(s.kind==='evidence')return mutate('/actions/'+a.id+'/evidence-decision',{...v,submission_id:d().submissions.at(-1).id,evidence_link_id:s.id,expected_revision:a.edit_revision});if(v.cutover_requirement_confirmed)v.cutover_requirement_confirmed=true;return mutate('/actions/'+a.id+'/decision',{...v,decision:s.choice,expected_revision:a.edit_revision});},
   }};
 }
 

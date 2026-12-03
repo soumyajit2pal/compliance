@@ -7,11 +7,29 @@ from .import_template import CLAUSES_SHEET, HIERARCHY_FIELDS, canonical_header
 
 GENERATED_SHEET = 'Generated headings'
 PATH_KEYS = tuple(field[0] for field in HIERARCHY_FIELDS)
+MANUAL = 'enter manually'
+AUTOMATIC = 'use source hierarchy'
 
 
 def path_for(data):
     chapter, section, paragraph, subparagraph, item = (data.get(key, '') for key in PATH_KEYS)
     return chapter, section, paragraph, subparagraph.removeprefix('(').removesuffix(')'), item.removeprefix('(').removesuffix(')')
+
+
+def placement(data):
+    return data.get('clause_placement', '').casefold()
+
+
+def chapter_path(path):
+    return (path[0], '', '', '', '')
+
+
+def manual_fields_conflict(data):
+    return any(data.get(key) for key in PATH_KEYS[1:])
+
+
+def path_key(group, path):
+    return group, (' '.join(path[0].split()).casefold(), *path[1:])
 
 
 def source_number(path):
@@ -41,7 +59,7 @@ def inputs(rows):
             continue
         data = {canonical_header(k): str(v).strip() if v is not None else '' for k, v in raw.items()}
         path = path_for(data)
-        if any(data.get(key) for key in PATH_KEYS):
+        if placement(data) or any(data.get(key) for key in PATH_KEYS):
             yield (sheet, number), raw, data, path
 
 
@@ -66,20 +84,44 @@ def ancestors(path):
 
 
 def branch_key(parent, reference, heading):
+    if parent is None and not reference:
+        heading = ' '.join((heading or '').split()).casefold()
     return parent, reference or None, None if reference else heading
+
+
+def chapter_heading(row):
+    return bool(row.get('heading_only_flag') and not row.get('parent_clause_id')
+                and not row.get('source_clause_reference') and row.get('heading'))
+
+
+def branch_root(identifier, clauses):
+    visited = set()
+    while identifier and identifier not in visited:
+        row = clauses.get(identifier)
+        if row is None:
+            return None
+        if not row['parent_clause_id']:
+            return identifier
+        visited.add(identifier)
+        identifier = row['parent_clause_id']
+    return None
 
 
 def expand(rows):
     """Retain original rows and persist generated headings for review and loading."""
     entries = list(inputs(rows))
-    explicit = {(data.get('import_reference'), path) for _, _, data, path in entries}
+    explicit = {path_key(data.get('import_reference'), path) for _, _, data, path in entries if placement(data) != MANUAL}
     generated = {}
     for _, _, data, path in entries:
         group = data.get('import_reference')
-        if not group or path_errors(data, path):
+        if not group or not path[0]:
             continue
-        for parent in ancestors(path):
-            key = (group, parent)
+        if placement(data) == MANUAL:
+            parents = [] if manual_fields_conflict(data) else [chapter_path(path)]
+        else:
+            parents = ancestors(path) if not path_errors(data, path) else []
+        for parent in parents:
+            key = path_key(group, parent)
             if key not in explicit and key not in generated:
                 generated[key] = {'import_reference': group, **dict(zip(PATH_KEYS, parent))}
     return [*rows, *((GENERATED_SHEET, index, raw) for index, raw in enumerate(generated.values(), 1))]
@@ -90,20 +132,37 @@ def project(rows):
     references = {}
     duplicate_paths = set()
     for _, _, data, path in entries:
-        key = (data.get('import_reference'), path)
+        if placement(data) == MANUAL:
+            continue
+        group = data.get('import_reference')
+        key = path_key(group, path)
         if key in references:
             duplicate_paths.add(key)
-        references[key] = data.get('clause_import_reference') or key_for(*key)
+        references[key] = data.get('clause_import_reference') or key_for(group, path)
 
     projected = {}
     for location, raw, data, path in entries:
         group = data.get('import_reference')
+        mode = placement(data)
+        if mode == MANUAL:
+            errors = ['Leave Section, Paragraph, Subparagraph and Item blank when using Enter manually.'] if manual_fields_conflict(data) else []
+            if path[0] and not errors:
+                chapter = references.get(path_key(group, chapter_path(path)))
+                if chapter:
+                    data['manual_chapter_reference'] = chapter
+                    data['parent_import_reference'] = data.get('parent_import_reference') or chapter
+                else:
+                    errors.append('The chapter could not be resolved in this imported record.')
+            projected[location] = (data, errors, False)
+            continue
         errors = path_errors(data, path)
+        if mode and mode != AUTOMATIC:
+            errors.append('For Clause placement, choose Use source hierarchy or Enter manually.')
         if any(isinstance(value, float) for key, value in raw.items() if canonical_header(key) in PATH_KEYS):
             errors.append('Enter hierarchy numbers as text to preserve values such as 5.10.')
         if data.get('parent_import_reference') or data.get('source_clause_reference'):
             errors.append('Leave Parent clause reference and Source clause / para number blank when using hierarchy columns.')
-        if (group, path) in duplicate_paths:
+        if path_key(group, path) in duplicate_paths:
             errors.append('Multiple rows use this chapter, section, paragraph, subparagraph and item path.')
 
         parents = ancestors(path)
@@ -118,7 +177,7 @@ def project(rows):
         projected[location] = ({
             **data,
             'clause_import_reference': data.get('clause_import_reference') or key_for(group, path),
-            'parent_import_reference': references.get((group, parents[-1]), '') if parents else '',
+            'parent_import_reference': references.get(path_key(group, parents[-1]), '') if parents else '',
             'source_clause_reference': number,
             'source_page_reference': page_reference,
             'heading': data.get('heading') or heading,

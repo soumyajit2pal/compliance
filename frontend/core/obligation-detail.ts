@@ -52,7 +52,7 @@ export function assignmentApproval(value) {
 }
 const setupIssues = {
   MISSING_REGULATORY_OWNER:['Primary regulatory owner','Not assigned','owners'],
-  MISSING_BUSINESS_OWNER:['Primary business owner','Not assigned','owners'],
+  MISSING_BUSINESS_OWNER:['Department Business ownership','Review assignments','owners'],
   MISSING_COMPLIANCE_REVIEWER_OWNER:['Compliance reviewer','Not assigned','owners'],
   INVALID_OWNER_ACCESS:['Owner access','Needs attention','owners'],
   MISSING_APPLICABILITY:['Where it applies','Not assessed','applicability'],
@@ -82,7 +82,7 @@ export function readinessItems(d, policy) {
 
 const activationMessages={
   MISSING_REGULATORY_OWNER:'A primary Regulatory owner is required.',
-  MISSING_BUSINESS_OWNER:'A primary Business owner is required for the accountable business department.',
+  MISSING_BUSINESS_OWNER:'Choose one Business owner for each covered department.',
   MISSING_COMPLIANCE_REVIEWER_OWNER:'A named Compliance reviewer is required.',
   INVALID_OWNER_ACCESS:'Assigned owners must have current access for their role and department.',
   MISSING_APPLICABILITY:'At least one applicability assessment is required, followed by final approval.',

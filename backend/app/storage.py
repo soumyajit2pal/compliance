@@ -4,6 +4,7 @@ import re
 import tempfile
 import unicodedata
 from pathlib import Path
+from stat import S_ISDIR, S_ISREG
 
 
 def writable_directory(path: Path, setting: str) -> Path:
@@ -71,6 +72,41 @@ def write_stored_file(root: Path, identifier: str, filename: str, data: bytes, *
         slot.rmdir()
         raise
     return path
+
+
+def remove_staged_file(root: Path, identifier: str, filename: str) -> None:
+    """Remove the recorded file and its empty staging slot, including legacy flat slots."""
+    slot = _storage_slot(root, identifier, staging=True)
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        staging = os.open(slot.parent, directory_flags)
+    except FileNotFoundError:
+        return
+    try:
+        stat = os.stat(slot.name, dir_fd=staging, follow_symlinks=False)
+        if S_ISREG(stat.st_mode):
+            os.unlink(slot.name, dir_fd=staging)
+            return
+        if not S_ISDIR(stat.st_mode):
+            raise RuntimeError('Staged cleanup requires a regular file or private upload directory.')
+        folder = os.open(slot.name, directory_flags, dir_fd=staging)
+        try:
+            name = readable_filename(filename)
+            try:
+                file_stat = os.stat(name, dir_fd=folder, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                if not S_ISREG(file_stat.st_mode):
+                    raise RuntimeError('Staged cleanup requires a regular upload file.')
+                os.unlink(name, dir_fd=folder)
+        finally:
+            os.close(folder)
+        os.rmdir(slot.name, dir_fd=staging)
+    except FileNotFoundError:
+        pass  # An earlier cleanup may already have removed the file or folder.
+    finally:
+        os.close(staging)
 
 
 def prepare_storage(root: Path) -> None:

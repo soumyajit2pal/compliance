@@ -22,7 +22,8 @@ import { reportError } from '../ui/feedback.ts';
 import { SessionExpired, api } from './api.ts';
 import { beginActivity } from '../ui/loading.ts';
 import { obligationView, workspaceAlias } from './obligation-workspace.ts';
-import { actionsPage,teamPage,libraryPage } from '../features/delivery.ts';
+import { actionsPage, libraryPage } from '../features/delivery.ts';
+import { teamPage } from '../features/report-dashboard.ts';
 
 import {ccoViewAllowed,navigationLabel} from './navigation.ts';
 import {controlsPage,controlMappingsPage,evidencePage} from '../features/controls.ts';
@@ -111,10 +112,15 @@ export async function render() {
     const contents = await pages[page](id, query);
     if (request !== state.routeNumber || !state.identity) return;
     shell(contents, page);
+    if (page === 'team') {
+      const records = document.querySelector<HTMLElement>('#dashboard-records[data-selected-metric]');
+      records?.focus({ preventScroll: true });
+      records?.scrollIntoView({ block: 'start' });
+    }
     document.title =
       (page === 'actions' && !id ? 'Compliance work tracker' : page === 'repository' && id && id !== 'new'
         ? state.record.instrument.code
-        : page === 'obligations' && !id ? 'Obligations · '+(view==='register'?(query.get('tab')==='reports'?'Exceptions':'Register'):title(view))
+        : page === 'obligations' && !id ? view==='register'&&query.get('tab')==='reports'?label:'Obligations · '+title(view)
         : page === 'team' ? label : page === 'clauses'
           ? query.get('view') === 'register' ? 'Clause register' : 'Clause workspace'
         : page === 'migration'

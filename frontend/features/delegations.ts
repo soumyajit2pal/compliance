@@ -4,6 +4,7 @@ import {state} from '../core/state.ts';
 import {selectDelegation} from '../core/delegation-context.ts';
 import { dateTime, esc,ref,title,badge,date,link,button,field,input,select,fixedSelect,area,message} from '../ui/components.ts';
 import {heading} from '../ui/layout.ts';
+import {guidedField} from '../ui/field-guidance.ts';
 import {panel,note,table,detailFields} from '../ui/widgets.ts';
 import {modal,close} from '../ui/dialog.ts';
 const values=form=>Object.fromEntries(new FormData(form)) as Record<string,any>;
@@ -15,9 +16,27 @@ const expected='required';
 export async function delegationsPage(id,q=new URLSearchParams()){
  if(id==='new'){
   const options=await api('/delegations/options?'+new URLSearchParams({...(q.get('role')?{role:q.get('role')}:{}),...(q.get('unit')?{unit:q.get('unit')}:{})}));
-  if(!q.get('role')||!q.get('unit'))return heading('New leave delegation','Choose one of your existing business roles and the department to cover.',link('delegations','Cancel','btn'))+panel('Responsibility',options.roles.length?`<form id="leave-setup" class="form-grid">${formError}${field('Role to cover',fixedSelect('role',options.roles,'',expected))}${field('Department',select('unit',options.units,'','name',expected),'Cover is limited to this department and authorised descendants.')}<div class="full"><button type="submit" class="btn primary">Continue</button></div></form>`:note('You have no business role available for leave cover. Technical administration access cannot be delegated.'));
+  if(!q.get('role')||!q.get('unit'))return heading('New leave delegation','Choose one of your existing business roles and the department to cover.',link('delegations','Cancel','btn'))+panel('Responsibility',options.roles.length?`<form id="leave-setup" class="form-grid">${formError}
+    ${guidedField('Role to cover',fixedSelect('role',options.roles,'',expected),
+      'Choose the existing business responsibility that needs temporary cover.', 'Choose Compliance Reviewer when a colleague needs to review assigned submissions during your leave.')}
+    ${field('Department',select('unit',options.units,'','name',expected),'Cover is limited to this department and authorised descendants.')}
+    <div class="full"><button type="submit" class="btn primary">Continue</button></div></form>`:note('You have no business role available for leave cover. Technical administration access cannot be delegated.'));
   state.view.leaveDraft={role:q.get('role'),unit:q.get('unit')};
-  return heading('New leave delegation',title(q.get('role'))+' · '+ref('organisational_unit',q.get('unit')),link('delegations','Cancel','btn'))+panel('Leave cover',`<form id="leave-create" class="form-grid">${formError}${field('Delegate',select('delegate_user_id',options.delegates,'','full_name',expected),'Only active people who already hold this role in the department are offered.')}${field('First day',input('starts_on','','date',expected))}${field('Last day (inclusive)',input('ends_on','','date',expected),'Up to 90 calendar days, including both dates.')}${field('Independent reviewer',select('reviewer_user_id',options.reviewers,'','full_name',expected))}${field('Separate final approver',select('approver_user_id',options.approvers,'','full_name',expected))}${why()}<p class="full muted">You, your delegate, the reviewer and final approver must be four different people. Cover starts only after approval and within these dates. Existing access and independent-review checks still apply.</p><div class="full"><button type="submit" class="btn primary">Request leave cover</button></div></form>`);
+  return heading('New leave delegation',title(q.get('role'))+' · '+ref('organisational_unit',q.get('unit')),link('delegations','Cancel','btn'))+panel('Leave cover',`<form id="leave-create" class="form-grid">${formError}
+    ${guidedField('Delegate',select('delegate_user_id',options.delegates,'','full_name',expected),
+      'Choose the person who will act on your behalf within the approved scope. The audit records both names.',
+      'Select a colleague who already holds the Compliance Reviewer role for the covered department.',
+      'Only active people who already hold this role in the department are offered.')}
+    ${field('First day',input('starts_on','','date',expected))}
+    ${guidedField('Last day (inclusive)',input('ends_on','','date',expected),
+      'Include the last calendar day when the delegate needs cover.', 'For leave from 10 through 14 February, enter 14 February as the last day.',
+      'Up to 90 calendar days, including both dates.')}
+    ${guidedField('Independent reviewer',select('reviewer_user_id',options.reviewers,'','full_name',expected),
+      'This person checks the delegate’s existing authority, the department scope and dates before final approval.',
+      'Choose an eligible reviewer other than you, your delegate or the final approver.')}
+    ${field('Separate final approver',select('approver_user_id',options.approvers,'','full_name',expected))}${why()}
+    <p class="full muted">You, your delegate, the reviewer and final approver must be four different people. Cover starts only after approval and within these dates. Existing access and independent-review checks still apply.</p>
+    <div class="full"><button type="submit" class="btn primary">Request leave cover</button></div></form>`);
  }
  const records=await api('/delegations');state.view.leaveRecords=records;
  if(id){

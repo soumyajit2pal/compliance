@@ -11,6 +11,7 @@ from .access import READ_ROLES
 from .events import audit
 from .obligation_export import csv_bytes
 from .table_filters import column_choices, column_predicate, column_query, fields
+from .organisation_labels import unit_column_label, unit_label
 
 
 DECISIONS = {
@@ -158,10 +159,14 @@ def project(db, actor, event, subject):
     data = retained.retained_object(event['new_value'])
     stage, next_stage = stage_and_result(db, event, data, decision)
     item = retained.project(event, subject, False)
-    department = subject[3]
+    scope = subject[3]
+    departments = scope if isinstance(scope, tuple) else (scope,) if scope else ()
+    names = [unit_column_label(unit, actor.units) for unit in departments]
+    names = list(filter(None, names))
     if action.startswith('OWNERSHIP_'):
         item['event'] = 'Ownership change ' + DECISIONS[decision].lower()
-    item.update(department_id=department, department=actor.units.get(department, {}).get('name'),
+    item.update(department_id=departments[0] if len(departments) == 1 else None,
+                department_ids=departments, department=', '.join(names) or None, department_names=names,
                 stage=STAGES.get(stage), next_stage=RESULTS.get(next_stage), decision=DECISIONS[decision],
                 stage_id=stage, decision_id=decision)
     return item
@@ -171,7 +176,7 @@ WORKFLOW_COLUMNS = {
     'when': lambda item: (retained.entry_time(item), retained.entry_date(item)),
     'actor': fields('actor', 'represented'),
     'record': fields('record_type', 'record_code', 'record_title', 'record_id'),
-    'department': fields('department'),
+    'department': lambda item: item.get('department_names', [item.get('department')]),
     'stage': fields('stage', 'next_stage'),
     'decision': fields('event', 'decision'),
     'details': lambda item: ('Details', item['event'], item['record_code']),
@@ -205,9 +210,11 @@ def entries(db, actor, filters, *, columns=None, through=None):
                 if key[0] != 'evidence':
                     subjects[key] = None
                 continue
-            if subject is None or (department and department != subject[3]):
+            if subject is None:
                 continue
             item = project(db, actor, row, subject)
+            if department and department not in item['department_ids']:
+                continue
             if stage and stage != item['stage_id']:
                 continue
             if included is not None and not included(item):
@@ -232,12 +239,13 @@ def install(app, get_db, current):
                            'record': fields('record_type', 'record_code', 'record_title')}
             return column_choices(source, columns.options_for, projections)
         rows, page = retained.page_matching_entries(source, older, newer, page_size, through)
-        allowed_units = {unit['id']: unit['name'] for unit in actor.units.values() if actor.covers(unit['id'], READ_ROLES)}
+        allowed_units = {identifier: unit_label(identifier, actor.units) for identifier in actor.units if actor.covers(identifier, READ_ROLES)}
         # Some authorised records are visible through participation in a related department.
         # Include those options only after the event has passed the same record check.
         for row in rows:
-            if row['department_id'] and row['department']:
-                allowed_units[row['department_id']] = row['department']
+            for unit in row['department_ids']:
+                if label := unit_column_label(unit, actor.units):
+                    allowed_units[unit] = label
         return JSONResponse(jsonable_encoder({
             'items': [{key: value for key, value in row.items() if key not in {'reason', 'path'}} for row in rows],
             'types': options({key: label for key, (label, _) in RECORD_TYPES.items()}),

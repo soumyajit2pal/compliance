@@ -6,6 +6,7 @@ from .bank_time import today as bank_today
 from . import models as m
 from .access import Actor
 from .schemas import InstrumentInput
+from .organisation_labels import unit_label
 
 MATERIALITY_CODES = get_args(InstrumentInput.model_fields['materiality'].annotation)
 
@@ -62,6 +63,6 @@ def database_choices(db, actor):
         'Instrument type': names(m.instrument_type),
         'Materiality': names(m.risk_category, materiality=True),
         'Confidentiality': names(m.confidentiality_class),
-        'Regulatory owner department': sorted([unit['name'] for unit in units], key=str.casefold),
+        'Regulatory owner department': sorted([unit_label(unit['id'], all_units) for unit in units], key=str.casefold),
         'Interpretation contact': owners,
     }

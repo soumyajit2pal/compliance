@@ -10,23 +10,80 @@ from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment,Border,Font,PatternFill,Side
 from openpyxl.utils import get_column_letter
 from . import models as m,obligations as service,regulation_registers as registers,repository as repo
+from . import clause_reassessment
 from .access import REGULATORY_ROLES
-from .bank_time import IST, to_ist
+from .bank_time import IST, to_ist, today
 from .obligation_workspace import workspace_rows
+from .organisation_labels import unit_column_label, units_with_labels
+from .table_filters import column_query, fields, filter_rows, label as table_label
 
-REGISTER_FILTERS={'q','domain','department','status','criticality','owner','exception','instrument','clause','tab'}
+REGISTER_FILTERS={'q','domain','department','status','review_status','criticality','owner','exception','instrument','clause','supersession','tab','columns'}
 WORKSPACE_FILTERS={'q','department','assessment','legal_entity','assessment_approval','role','owner','assignment_approval','approval','response','mine','history','gap'}
 ROLE_LABELS={'REGULATORY':'Regulatory owner','BUSINESS':'Business owner','CONTROL':'Check owner','EVIDENCE':'Evidence owner','DATA':'Data owner','COMPLIANCE_REVIEWER':'Compliance reviewer','APPROVER':'Approver'}
 LABELS={'BUSINESS_VALIDATION':'Owner acceptance','COMPLIANCE_REVIEW':'Compliance review','FINAL_APPROVAL':'Final approval','REVIEWED':'Awaiting final approval','IN_REVIEW':'In review','NOT_APPLICABLE':'Does not apply','PARTIALLY_APPLICABLE':'Applies in part','APPLICABLE':'Applies','NOT_STARTED':'Not requested yet','PROPOSED_BY_MAKER':'Proposed by author','REVIEW_ACCEPTED':'Review complete','ACCEPT':'Accepted','OBJECT':'Changes requested','PENDING':'Awaiting response','PRIMARY':'Main clause',
-        'ACTIVE_WITHOUT_MAPPED_CONTROLS':'Active obligations without linked checks'}
+        'ACTIVE_WITHOUT_MAPPED_CONTROLS':'Active obligations without linked checks',
+        clause_reassessment.FINDING:clause_reassessment.LABEL}
+
+ISSUE_LABELS = {
+    'SOURCE_PERIOD_MISMATCH': 'Source edition does not cover the obligation start',
+    'PENDING_BUSINESS_VALIDATION': 'Owner confirmation pending',
+    'MISSING_REGULATORY_OWNER': 'No primary regulatory owner',
+    'MISSING_BUSINESS_OWNER': 'Covered department needs one Business owner',
+    'MISSING_COMPLIANCE_REVIEWER_OWNER': 'No Compliance reviewer',
+    'INVALID_OWNER_ACCESS': 'Owner access requires review',
+    'MISSING_APPLICABILITY': 'Applicability not assessed',
+    'CONTENT_VALIDATION_PENDING': 'Content validation pending',
+    'MISSING_EVIDENCE_STANDARD': 'No evidence requirement',
+    'UNAPPROVED_SOURCE': 'Source approval required',
+    'SOURCE_REASSESSMENT_REQUIRED': 'Source edition changed — reassessment required',
+    clause_reassessment.FINDING: clause_reassessment.LABEL,
+    'PRODUCT_REASSESSMENT_REQUIRED': 'Product changed — reassessment required',
+    'MISSING_OR_UNAVAILABLE_CLAUSE': 'Source clause unavailable',
+    'PARTIAL_APPLICABILITY': 'Partially applicable',
+    'UNAPPROVED_NON_APPLICABILITY': 'Non-applicability awaiting approval',
+    'REVIEW_OVERDUE': 'Review overdue',
+    'HIGH_CRITICAL': 'High / critical',
+    'ACTIVE_WITHOUT_MAPPED_CONTROLS': 'Active obligations without linked checks',
+}
+
 BASE=['Obligation reference','Revision','Obligation','Regulatory instrument','Source edition','Primary clause reference']
 APP_HEADERS=BASE+['Department','Legal entity','Decision','Assessment approval','Record type','Reason','Included activities & limitations','Product','Channel','Customer segment','Geography','Assessed by','Assessment date','Next review','Effective from','Effective to (exclusive)']
 OWNER_HEADERS=BASE+['Department','Named owner','Owner role','Primary for role','Owner response','Assignment approval','Record type','Response comments','Effective from','Effective to (exclusive)']
-REGISTER_HEADERS=BASE+['Instrument title','Accountable department','Primary Business owner','Regulatory department','Compliance reviewer','Regulatory domain','Category','Frequency','Obligation nature','Record status','Approval status','Workflow stage','Criticality','Findings','Content validation','Effective from','Effective to (exclusive)','Next review','Requirement','Bank interpretation','Evidence requirement','Breach consequence','Testing required','Certification required','Reporting required','Retention required','Earlier references','Task trigger','Due date']
+REGISTER_HEADERS=BASE+['Instrument title','Business departments','Business owners','Regulatory department','Compliance reviewer','Regulatory domain','Category','Frequency','Obligation nature','Record status','Approval status','Workflow stage','Criticality','Findings','Content validation','Effective from','Effective to (exclusive)','Next review','Requirement','Bank interpretation','Evidence requirement','Breach consequence','Testing required','Certification required','Reporting required','Retention required','Earlier references','Task trigger','Due date']
 
 
 def label(value):
     return LABELS.get(value,str(value or '').replace('_',' ').capitalize())
+
+
+def issue_label(value):
+    return ISSUE_LABELS.get(value, label(value))
+
+
+def obligation_columns(actor, today):
+    def stage(row):
+        status, approval = row['record_status'], row['approval_status']
+        if approval == 'WITHDRAWN' and status in {'DRAFT', 'RETIRED'}:
+            return 'Cancelled Draft'
+        if status != 'DRAFT':
+            return table_label(status)
+        if approval == 'APPROVED':
+            if row['effective_to'] and row['effective_to'] <= today:
+                return 'Approved · period ended'
+            if row['effective_from'] > today:
+                return 'Approved · not yet effective'
+            return 'Approved · awaiting activation'
+        return {'BUSINESS_VALIDATION': 'Owner acceptance'}.get(row['stage'], table_label(row['stage']))
+
+    return {
+        'obligation': lambda row: (row['title'], row['code'], f"v{row['version_number']}", 'Quick view'),
+        'regulatory_source': lambda row: (row['instrument_code'],
+            'Clause ' + (row['source_clause_reference'] or row['clause_code']), f"Edition {row['source_version']}"),
+        'accountable_department': lambda row: [unit_column_label(unit, actor.units) or unit for unit in row['business_department_ids']],
+        'stage': stage,
+        'criticality': fields('criticality'),
+        'findings': lambda row: [issue_label(issue) for issue in row['issues']] or 'None reported',
+    }
 
 
 def owner_response(row):
@@ -37,7 +94,7 @@ def owner_response(row):
 
 
 def reference_values(db,column,identifiers=None):
-    query=sa.select(column.table.c.id,column)
+    query=units_with_labels(column.table.c.id) if column is m.organisational_unit.c.name else sa.select(column.table.c.id,column)
     if identifiers is None:
         return dict(db.execute(query).all())
     identifiers=list(dict.fromkeys(value for value in identifiers if value))
@@ -93,11 +150,18 @@ def ownership_values(rows,names):
     return [DepartmentExportRow(base(row)+[row.get('department_name') or ref(names,'organisational_unit',row.get('org_unit_id')) or 'Department not specified',row.get('owner_name') or ref(names,'user',row.get('user_id')) or 'Not assigned',ROLE_LABELS.get(row.get('owner_role'),label(row.get('owner_role'))),'Yes' if row.get('primary_owner_flag') else 'No',owner_response(row) if row['kind']!='MISSING_OWNER' else 'Not requested yet',label(row.get('approval_status')),child_record(row),(row.get('validation_task') or {}).get('comments'),row.get('effective_from'),row.get('effective_to')],row.get('org_unit_id')) for row in rows]
 
 
-def register_values(rows,parents,owners,names):
-    result=[];primary_owners={owner['obligation']['id']:owner for owner in owners if owner['kind']=='ASSIGNMENT' and owner.get('owner_role')=='BUSINESS' and owner.get('primary_owner_flag') and not owner.get('retained')}
+def register_values(rows,parents,owners,names,*,exceptions=False):
+    finding_label=issue_label if exceptions else label
+    result=[];assignments={}
+    for owner in owners:
+        if owner['kind']=='ASSIGNMENT' and owner.get('owner_role')=='BUSINESS' and not owner.get('retained'):
+            assignments.setdefault(owner['obligation']['id'],[]).append(owner)
     for row in rows:
-        primary=primary_owners.get(row['id'])
-        result.append(base(parents[row['id']])+[row.get('instrument_title'),ref(names,'organisational_unit',row['business_owner_unit_id']),primary.get('owner_name') if primary else 'Not assigned',ref(names,'organisational_unit',row['regulatory_owner_unit_id']),ref(names,'user',row['compliance_reviewer_user_id']),ref(names,'regulatory_domain',row['primary_domain_id']),ref(names,'obligation_category',row['category_id']),ref(names,'frequency',row['frequency_id']),ref(names,'obligation_nature',row['obligation_nature']),label(row['record_status']),label(row['approval_status']),label(row['stage']),label(row['criticality']),'; '.join(label(issue) for issue in row['issues']),label(row['content_validation_status']),row['effective_from'],row['effective_to'],row['next_review_date'],row['statement'],row['internal_interpretation'],row['evidence_standard'],row['breach_consequence'],*['Yes' if row[key] else 'No' for key in ['testing_required_flag','certification_required_flag','reporting_required_flag','retention_required_flag']],'; '.join(row.get('legacy_codes') or []),row.get('task_trigger'),row.get('task_due_date')])
+        departments=', '.join(ref(names,'organisational_unit',unit) for unit in row['business_department_ids'])
+        business_owners='; '.join(
+            f"{owner['department_name'] or ref(names,'organisational_unit',owner['org_unit_id'])} · {owner['owner_name']}"
+            for owner in assignments.get(row['id'],[]))
+        result.append(base(parents[row['id']])+[row.get('instrument_title'),departments,business_owners or 'Not assigned',ref(names,'organisational_unit',row['regulatory_owner_unit_id']),ref(names,'user',row['compliance_reviewer_user_id']),ref(names,'regulatory_domain',row['primary_domain_id']),ref(names,'obligation_category',row['category_id']),ref(names,'frequency',row['frequency_id']),ref(names,'obligation_nature',row['obligation_nature']),label(row['record_status']),label(row['approval_status']),label(row['stage']),label(row['criticality']),'; '.join(finding_label(issue) for issue in row['issues']),label(row['content_validation_status']),row['effective_from'],row['effective_to'],row['next_review_date'],row['statement'],row['internal_interpretation'],row['evidence_standard'],row['breach_consequence'],*['Yes' if row[key] else 'No' for key in ['testing_required_flag','certification_required_flag','reporting_required_flag','retention_required_flag']],'; '.join(row.get('legacy_codes') or []),row.get('task_trigger'),row.get('task_due_date')])
     return result
 
 
@@ -121,11 +185,13 @@ def export_data(db,actor,view,filters,identifier=None,related=False):
     if identifier:service.read(db,actor,identifier)
     if view=='register':
         rows=service.listing(db,actor,filters)
+        if filters.get('columns') and not identifier:
+            rows=filter_rows(rows,column_query(filters['columns'], ''),obligation_columns(actor,today()))
         if identifier:rows=[row for row in rows if row['id']==identifier]
         parents={row['id']:{'obligation':row,'source':{'instrument_code':row['instrument_code'],'edition_number':row['source_version'],'source_clause_reference':row.get('source_clause_reference') or row['clause_code']}} for row in rows}
         groups=registers.obligation_coverage(db,actor,{},'accountability',parents=parents)
         owners=workspace_rows(groups,'accountability',{},actor.id)
-        datasets=[('Obligations',REGISTER_HEADERS,register_values(rows,parents,owners,names))]
+        datasets=[('Obligations',REGISTER_HEADERS,register_values(rows,parents,owners,names,exceptions=filters.get('tab')=='reports'))]
         if related:
             assessments=workspace_rows(groups,'applicability',{},actor.id)
             datasets.extend([('Applicability',APP_HEADERS,applicability_values(assessments,names)),('Accountability',OWNER_HEADERS,ownership_values(owners,names)),related_sources(db,actor,parents)])
@@ -268,7 +334,13 @@ def build(db,actor,view,format,query,identifier=None):
             elif key in {'instrument','clause'}:
                 value=source_filter_reference(db,actor,key,value)
             elif key=='exception':
-                value=label(value)
+                value=issue_label(value) if mode=='exceptions' else label(value)
+            elif key=='review_status':
+                value=service.REVIEW_STATUS_LABELS[value]
+            elif key=='columns':
+                value='Applied table column filters'
+            elif key=='supersession':
+                value='Selected clause replacement'
             metadata.append(['Filter — '+key.replace('_',' '),value])
     metadata.extend(['Rows — '+name,len(rows)] for name,_,rows in datasets)
     metadata.append(['Excel layout','Grouped report sheets merge the six shared obligation fields and repeated departments within each revision. Every assessment/owner keeps a separate row with its own scope, decision, approval and dates. Use the unmerged data sheets for sorting and filtering.'])

@@ -47,17 +47,18 @@ def proposal_input(db,row,proposal,assignments):
 
 def validators(assignments,maker):
     selected=[item for item in assignments if not item.get('previous_owner_id') and not(item['owner_role']=='REGULATORY' and item['user_id']==maker)]
-    # A removal/reviewer-only change still has an independent Business-owner acknowledgement.
-    return selected or [next(item for item in assignments if item['owner_role']=='BUSINESS' and item['primary_owner_flag'])]
+    # A removal or reviewer change still uses the current Business owners' acknowledgement.
+    business=[item for item in assignments if item['owner_role']=='BUSINESS']
+    return selected or [item for item in business if item['primary_owner_flag']] or business
 
 
 def validate(db,row,proposal,assignments):
     maker=actor_for(db,proposal['created_by'])
     lead=lead_unit(row,proposal)
     obl.validate(db,maker,proposal_input(db,row,proposal,assignments),retained=row,lead_transfer=True)
-    for role in PRIMARY_OWNER_ROLES:
+    for role in PRIMARY_OWNER_ROLES if proposal['business_owner_unit_id'] else ('REGULATORY',):
         if not any(item['owner_role']==role and item['primary_owner_flag'] for item in assignments):
-            raise HTTPException(422,'The proposed assignments require primary Regulatory and Business owners.')
+            raise HTTPException(422,'Choose a primary '+role.lower()+' owner for the ownership request.')
     responders={item['user_id'] for item in validators(assignments,proposal['created_by'])}
     operational={item['user_id'] for item in assignments if item['owner_role']!='REGULATORY' or item['user_id']!=proposal['created_by']}
     if proposal['created_by'] in responders or proposal['compliance_reviewer_user_id'] in operational:
@@ -183,16 +184,18 @@ def decide(db,actor,identifier,change_id,payload):
         db.execute(m.obligation_owner_change.update().where(m.obligation_owner_change.c.id==change_id).values(approval_status='REJECTED' if decision=='REJECT' else 'WITHDRAWN'))
     elif decision=='REVIEW':
         db.execute(m.obligation_owner_change.update().where(m.obligation_owner_change.c.id==change_id).values(approval_status='REVIEWED',reviewed_by=actor.id,reviewed_at=at))
-        for item in validators(assignments,proposal['created_by']):
+        responders=validators(assignments,proposal['created_by'])
+        for item in responders:
             task_id=new_id();db.execute(m.workflow_action.insert().values(id=task_id,instance_id=workflow['id'],stage='BUSINESS_VALIDATION',assignee_user_id=item['user_id'],due_at=at+timedelta(days=3)))
             db.execute(m.owner_change_assignment.update().where(m.owner_change_assignment.c.id==item['id']).values(task_id=task_id))
-        next_stage='BUSINESS_VALIDATION'
+        next_stage='BUSINESS_VALIDATION' if responders else 'FINAL_APPROVAL'
     elif decision=='ACCEPT':
         remaining=db.execute(sa.select(m.workflow_action.c.id).where(m.workflow_action.c.instance_id==workflow['id'],m.workflow_action.c.stage==stage,m.workflow_action.c.decision.is_(None))).first()
         if not remaining:next_stage='FINAL_APPROVAL'
     elif decision=='APPROVE':
         responses=list(db.execute(sa.select(m.workflow_action.c.decision).where(m.workflow_action.c.instance_id==workflow['id'],m.workflow_action.c.stage=='BUSINESS_VALIDATION')).scalars())
-        if not responses or any(choice!='ACCEPT' for choice in responses):raise HTTPException(409,'Every required ownership-change response must be accepted before final approval.')
+        if len(responses)!=len(validators(assignments,proposal['created_by'])) or any(choice!='ACCEPT' for choice in responses):
+            raise HTTPException(409,'Every required ownership-change response must be accepted before final approval.')
         apply(db,actor,row,proposal,assignments);closed='APPROVED'
     if next_stage:
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(current_stage=next_stage))
@@ -236,5 +239,5 @@ def tasks(db,actor):
             _,_,instrument=obl.source(db,actor,row['primary_clause_id'])
         except HTTPException:continue
         result.append({**dict(task),'kind':'DECISION','workflow_kind':'OWNERSHIP_CHANGE','ownership_change_id':proposal['id'],'obligation_id':row['id'],
-            'instrument_id':instrument['id'],'title':row['title']+' · Ownership change','code':row['code'],'department_id':proposal['business_owner_unit_id']})
+            'instrument_id':instrument['id'],'title':row['title']+' · Ownership change','code':row['code'],'department_id':lead_unit(row,proposal)})
     return result

@@ -5,6 +5,7 @@ import { esc, badge, button, field, input, message } from '../ui/components.ts';
 import { icon } from '../ui/icons.ts';
 import { modal, close } from '../ui/dialog.ts';
 import { heading } from '../ui/layout.ts';
+import { guidanceInfo, guidedField } from '../ui/field-guidance.ts';
 import { panel, note, pagedCollection } from '../ui/widgets.ts';
 /** LDAP settings follow QA Portal's connection, trust, profile and test sections. */
 export async function ldapPage() {
@@ -23,15 +24,31 @@ export async function ldapPage() {
       <label class="check-label"><input type="checkbox" name="enabled" ${data.enabled ? 'checked' : ''}> Enable LDAP authentication</label>
       <p class="small muted">Standard accounts continue to use their portal passwords.</p>
       <div class="form-grid">
-        ${field('Directory server', input('server_uri', data.server_uri, 'text', 'placeholder="ldaps://directory.bank:636"'), 'An explicit ldap:// or ldaps:// scheme takes priority over TLS / SSL.')}
-        ${field('TLS / SSL for a hostname', `<select name="use_ssl"><option value="true" ${data.use_ssl ? 'selected' : ''}>True</option><option value="false" ${!data.use_ssl ? 'selected' : ''}>False</option></select>`)}
-        ${field('Base DN', input('base_dn', data.base_dn))}
-        ${field('Read-only bind DN', input('bind_dn', data.bind_dn, 'text', 'autocomplete="off"'))}
+        ${guidedField('Directory server', input('server_uri', data.server_uri, 'text', 'placeholder="ldaps://directory.bank:636"'),
+          'Enter the directory endpoint approved by your administrator, using a hostname that matches its TLS certificate.',
+          'For an LDAPS directory, an endpoint may look like ldaps://directory.bank.example:636.',
+          'An explicit ldap:// or ldaps:// scheme takes priority over TLS / SSL.')}
+        ${guidedField('TLS / SSL for a hostname', `<select name="use_ssl"><option value="true" ${data.use_ssl ? 'selected' : ''}>True</option><option value="false" ${!data.use_ssl ? 'selected' : ''}>False</option></select>`,
+          'This setting chooses TLS when Directory server is entered as a hostname without a protocol scheme.',
+          'With directory.bank.example as the hostname, select True if the directory uses LDAPS.')}
+        ${guidedField('Base DN', input('base_dn', data.base_dn),
+          'Enter the directory branch where the service account is authorised to search for employee accounts.',
+          'A directory team may supply OU=Employees,DC=bank,DC=example.')}
+        ${guidedField('Read-only bind DN', input('bind_dn', data.bind_dn, 'text', 'autocomplete="off"'),
+          'Enter the distinguished name of the approved directory service account used for employee lookup.',
+          'The directory team may provide CN=Portal Lookup,OU=Service Accounts,DC=bank,DC=example.')}
         ${field('Bind password', input('bind_password', '', 'password', 'autocomplete="new-password"'), data.has_bind_password ? 'A password is saved. Leave blank to retain it.' : 'Required for service-account search.')}
-        ${field('User search filter', input('user_search_filter', data.user_search_filter))}
-        ${field('Or: direct user DN template', input('user_dn_template', data.user_dn_template), 'Use {username} exactly once. Service-account search takes priority when both Base DN and Bind DN are set.', 'full')}
+        ${guidedField('User search filter', input('user_search_filter', data.user_search_filter),
+          'Tell the directory how to find a user from their sign-in name. The portal substitutes the entered username during lookup.',
+          'For Active Directory, (sAMAccountName={username}) matches the employee’s account name.')}
+        ${guidedField('Or: direct user DN template', input('user_dn_template', data.user_dn_template),
+          'Use this when the directory team provides a predictable distinguished name for each employee.',
+          'For a directory that uses the UID, the template might be uid={username},OU=Employees,DC=bank,DC=example.',
+          'Use {username} exactly once. Service-account search takes priority when both Base DN and Bind DN are set.', 'full')}
       </div>
-      <label class="check-label"><input type="checkbox" name="start_tls" ${data.start_tls ? 'checked' : ''}> Upgrade ldap:// connections with StartTLS</label>
+      <div class="field-label-row"><label class="check-label"><input type="checkbox" name="start_tls" ${data.start_tls ? 'checked' : ''}> Upgrade ldap:// connections with StartTLS</label>
+        ${guidanceInfo('Upgrade ldap:// connections with StartTLS', 'Enable StartTLS when your directory expects a connection upgrade before authentication.',
+          'Use it for an approved ldap:// endpoint whose directory team requires StartTLS.')}</div>
       <p class="small muted">LDAPS and StartTLS verify the certificate chain and directory hostname.</p>
       <p id="ldap-transport-warning" class="inline-error" role="alert" ${directoryUsesTls(data) || !data.enabled ? 'hidden' : ''}>This LDAP connection is not encrypted. Directory credentials may travel without transport encryption. Use LDAPS or StartTLS where supported.</p>
     `)}
@@ -39,7 +56,9 @@ export async function ldapPage() {
       <p>${esc(data.ca_certificate_source === 'uploaded' ? 'Uploaded CA certificate active: ' + data.ca_certificate_name : data.ca_certificate_source === 'server_file' ? 'Server-managed CA certificate active: ' + data.ca_certificate_name : 'System trust store active')}</p>
       <p class="small muted">Upload the issuing CA from this device. The certificate contents are saved; your local file path is never used. A CA upload does not correct a directory hostname mismatch.</p>
       <div class="form-grid">
-        ${field('CA certificate action', `<select name="ca_certificate_action"><option value="keep">Keep current trust source</option><option value="replace">Replace with selected certificate</option><option value="remove">Remove custom CA and use system trust</option></select>`)}
+        ${guidedField('CA certificate action', `<select name="ca_certificate_action"><option value="keep">Keep current trust source</option><option value="replace">Replace with selected certificate</option><option value="remove">Remove custom CA and use system trust</option></select>`,
+          'Choose how the portal should trust your directory server’s certificate for future connections.',
+          'If the bank rotates its issuing CA, select Replace with selected certificate and upload the new approved CA file.')}
         ${field('Choose CA certificate', '<input type="file" name="ca_upload" accept=".cer,.crt,.pem" aria-label="Choose LDAP CA certificate">', 'PEM bundle or DER certificate; up to 1 MiB. Private keys are rejected.')}
       </div>
       ${certificateDetails ? `<details><summary>View certificate details (${data.ca_certificate_count})</summary>${certificateDetails}</details>` : ''}
@@ -153,7 +172,10 @@ export function settingsHandlers({ render }) {
             ${field('Application name', input('name', row?.name || '', 'text', 'required maxlength="250"'))}
             ${field('Application code', input('code', row?.code || '', 'text', row ? 'readonly' : 'required maxlength="40"'), 'Use a permanent code with letters, numbers, dots, hyphens or underscores.')}
             ${field('Description', `<textarea name="description" maxlength="4000">${esc(row?.description?.trim() || '')}</textarea>`, '', 'full')}
-            ${field('Bank-approved HTTPS address', input('url', row?.url || '', 'url', 'maxlength="1000"'), 'Required when making the link available.', 'full')}
+            ${guidedField('Bank-approved HTTPS address', input('url', row?.url || '', 'url', 'maxlength="1000"'),
+              'Enter the approved destination users should open from Retained applications.',
+              'For an approved records portal, enter its HTTPS landing page, such as https://records.bank.example.',
+              'Required when making the link available.', 'full')}
             <label class="check-label full"><input type="checkbox" name="active_flag" ${row?.active_flag && row.url ? 'checked' : ''}> Make link available</label>
           </div>`,
           'application',

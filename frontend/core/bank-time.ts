@@ -45,4 +45,4 @@ export function businessDate(value: string | Date | null | undefined): string {
 }
 
 export const localDate = () => businessDate(new Date());
-export const bankDateAfter = (days: number) => businessDate(new Date(Date.now() + days * 86400000));
+export const bankDateAfter = (days: number, from = Date.now()) => businessDate(new Date(from + days * 86400000));

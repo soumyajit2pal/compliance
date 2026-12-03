@@ -111,8 +111,9 @@ function nodeToReact(node: Node, key: string, replacement?: CollectionLayout): R
     const cursors = node.getAttribute('data-page-cursors');
     const server = node.getAttribute('data-page-server') === '1';
     const headers = table ? Array.from(target.parentElement.querySelectorAll('thead th')) : [];
-    const columns = table ? tableColumns(headers.map(th => th.textContent), headers.map(th => th.getAttribute('data-column-key'))) : undefined;
-    const cells = table && !server ? records.map(row => Array.from((row as HTMLTableRowElement).cells, cell => {
+    const columns = table && !node.hasAttribute('data-page-no-column-filters')
+      ? tableColumns(headers.map(th => th.textContent), headers.map(th => th.getAttribute('data-column-key'))) : undefined;
+    const cells = columns && !server ? records.map(row => Array.from((row as HTMLTableRowElement).cells, cell => {
       const words = [];
       const walker = cell.ownerDocument.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {

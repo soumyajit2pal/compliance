@@ -15,6 +15,7 @@ from . import obligation_import_template as excel
 from .import_workbook import fill_reference_lists
 from .import_choices import current_master
 from .config import ROOT
+from .organisation_labels import units_with_labels
 
 SHEETS=excel.SHEETS
 LOOKUPS={'primary_clause_id':m.regulatory_clause,'category_id':m.obligation_category,'frequency_id':m.frequency,
@@ -42,11 +43,12 @@ def template(db,actor):
                 display=f"{row.get('source_clause_reference') or 'Unnumbered'} · {(row.get('heading') or row.get('instrument_title') or 'Source clause')[:90]} · edition {row['version_number']} [{row['code']}]"
                 choices[key].append(display);references.append(['Primary / supporting clause',display,row['code'],row['instrument_title']])
         else:
-            rows=[dict(row) for row in db.execute(sa.select(table)).mappings()
+            query=units_with_labels(table) if table is m.organisational_unit else sa.select(table)
+            rows=[dict(row) for row in db.execute(query).mappings()
                   if current_master(row) and (table is not m.user or row['id'] in owner_choices)]
-            names=Counter(str(row.get('name') or '').casefold() for row in rows)
+            names=Counter(str(row.get('display_name') or row.get('name') or '').casefold() for row in rows)
             for row in rows:
-                code=row.get('username') or row.get('code');name=row.get('full_name') or row.get('name') or code
+                code=row.get('username') or row.get('code');name=row.get('full_name') or row.get('display_name') or row.get('name') or code
                 display=f'{name} ({code})' if table is m.user or names[str(name).casefold()]>1 else name
                 choices[key].append(display);references.append([excel.CHOICE_LABELS[key],display,code,name])
         choices[key].sort(key=str.casefold)
@@ -105,12 +107,17 @@ def map_payload(db,group):
                 result=business_ids.resolve(db,'clause',value,version_number=version.group(1) if version else None)
                 if not result:raise ValueError(excel.label(sheet,key)+': choose an approved clause from Choices or enter its exact current or legacy reference.')
                 return result
-            alternatives=[table.c.id==value]
+            source=units_with_labels(table.c.id,table.c.name,table.c.code).subquery() if table is m.organisational_unit else table
+            alternatives=[source.c.id==value]
             for col in ['code','username','name']:
-                if col in table.c:alternatives.append(sa.func.upper(table.c[col])==value.upper())
-            if table is m.user:alternatives.append(sa.func.upper(table.c.full_name+sa.literal(' (')+table.c.username+sa.literal(')'))==value.upper())
-            elif 'name' in table.c:alternatives.append(sa.func.upper(table.c.name+sa.literal(' (')+table.c.code+sa.literal(')'))==value.upper())
-            column = table.c.id
+                if col in source.c:alternatives.append(sa.func.upper(source.c[col])==value.upper())
+            if table is m.user:alternatives.append(sa.func.upper(source.c.full_name+sa.literal(' (')+source.c.username+sa.literal(')'))==value.upper())
+            elif 'name' in source.c:
+                alternatives.append(sa.func.upper(source.c.name+sa.literal(' (')+source.c.code+sa.literal(')'))==value.upper())
+            if table is m.organisational_unit:
+                alternatives.extend([sa.func.upper(source.c.display_name)==value.upper(),
+                    sa.func.upper(source.c.display_name+sa.literal(' (')+source.c.code+sa.literal(')'))==value.upper()])
+            column=source.c.id
             query = sa.select(column).where(sa.or_(*alternatives))
             matches=db.execute(query).scalars().all()
             if not matches and table is m.obligation_category and value.casefold() in {'control','control (obl-ctrl)'}:

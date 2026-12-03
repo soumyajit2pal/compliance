@@ -16,7 +16,7 @@ from redis.exceptions import RedisError
 from redis.retry import Retry
 from sqlalchemy.engine import make_url
 
-from . import delivery_reminders, mail_queue, mail_settings
+from . import delivery_reminders, import_cleanup, mail_queue, mail_settings
 from .database import create_application_engine
 from .events import now
 from .logging_config import configure_logging
@@ -85,6 +85,11 @@ class NotificationWorker:
                     self.wake.send()
             except Exception:
                 LOG.exception('Daily approval reminder job failed. It will retry.')
+            try:
+                with self.engine.begin() as db:
+                    import_cleanup.cleanup_pending(db, self.cfg.storage)
+            except Exception:
+                LOG.exception('Staged import file cleanup job failed. It will retry.')
             self.stop.wait(POLL_SECONDS)
 
     def send(self):

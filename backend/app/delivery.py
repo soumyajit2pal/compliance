@@ -11,11 +11,13 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from .bank_time import today
 from . import models as m,repository as repo,obligations as obl,business_ids
+from . import delivery_cutover
 from .access import actor_for,READ_ROLES,REGULATORY_ROLES,workflow_admin_covers
 from .events import audit,history,notify,new_id,now,record_audit
 from .source_documents import inspect_source,preserve_bytes
 from .storage import stored_path
 from .delivery_schemas import Decision,OUTCOME_MIN_LENGTH,OUTCOME_MAX_LENGTH
+from .organisation_labels import unit_label
 
 OWNER_ROLES={'BUSINESS_OWNER','CONTROL_OWNER','EVIDENCE_OWNER','AUTHOR'}
 OPEN={'OPEN','IN_PROGRESS','PENDING_VALIDATION'}
@@ -51,12 +53,16 @@ def update(db,actor,a,values,event,reason=''):
     a.update(values)
 def require_owner(actor,a):
     fail(is_work_owner(actor,a),'Only the current named owner can change this work.',403)
+def is_assigned_reviewer(actor,a,o):
+    return (actor.id==a['reviewer_user_id'] and not actor.parties & {a['owner_user_id'],a['created_by']}
+            and actor.covers(o['regulatory_owner_unit_id'],{'REVIEWER'}))
 def require_reviewer(actor,a,o):
-    fail(actor.id==a['reviewer_user_id'] and actor.id not in {a['owner_user_id'],a['created_by']} and actor.covers(o['regulatory_owner_unit_id'],{'REVIEWER'}),'Only the independent assigned Compliance reviewer can decide this work.',403)
+    fail(is_assigned_reviewer(actor,a,o),'Only the independent assigned Compliance reviewer can decide this work.',403)
+def require_delivery_findings_resolved(issues):
+    fail(not (issues&BLOCKING) and not any(i.startswith('MISSING_') or i.endswith('_REASSESSMENT_REQUIRED') for i in issues),'Source, ownership, product or content reassessment is required before delivery can complete.',409)
 def require_deliverable_obligation(db,actor,o,*,assigned_work=False):
     day=today();fail(o['record_status']=='ACTIVE' and o['approval_status']=='APPROVED' and o['effective_from']<=day and (not o['effective_to'] or o['effective_to']>day),'Use an effective Active approved obligation.',409)
-    issues=set(obl.issues(db,actor,o,assigned_work=assigned_work))
-    fail(not (issues&BLOCKING) and not any(i.startswith('MISSING_') or i.endswith('_REASSESSMENT_REQUIRED') for i in issues),'Source, ownership, product or content reassessment is required before delivery can complete.',409)
+    require_delivery_findings_resolved(set(obl.issues(db,actor,o,assigned_work=assigned_work)))
 
 def applicable_work_scopes(db,o,day):
     return [scope for scope in obl.rows(db,m.obligation_applicability,o['id'])
@@ -68,6 +74,42 @@ def current_obligation(db,actor,o,unit,*,action=None,administrative=False):
     scope=next((scope for scope in applicable_work_scopes(db,o,today()) if scope['org_unit_id']==unit),None)
     fail(scope,'The action department needs approved applicable or partial scope.',409)
     return scope
+
+def require_cutover_resolution(cutover):
+    if cutover and cutover['status']==delivery_cutover.REPLACEMENT_NEEDED:
+        raise HTTPException(409,'This reporting period needs a work assignment under the replacement obligation.')
+    if cutover and cutover['status']==delivery_cutover.PERIOD_SPLIT:
+        raise HTTPException(409,'This reporting period spans the clause change. Ask Compliance to review the period split before proceeding.')
+
+def require_work_obligation(db,actor,action,obligation):
+    """Use the retained source and scope for qualifying work on an earlier revision."""
+    day=today()
+    cutover=delivery_cutover.for_action(db,None,action,obligation,day=day)
+    if not cutover:
+        current_obligation(db,actor,obligation,action['owner_unit_id'],action=action)
+        return None
+    require_cutover_resolution(cutover)
+
+    start,end=action['period_from'],action['period_to']
+    scope=[row for row in applicable_work_scopes(db,obligation,start)
+        if row['org_unit_id']==action['owner_unit_id']
+        and (not action['applicability_id'] or row['id']==action['applicability_id'])
+        and (not row['effective_to'] or end<row['effective_to'])]
+    fail(len(scope)==1,'The original approved department scope must cover the whole reporting period.',409)
+
+    assigned=uses_assigned_scope(actor,action)
+    citations={obligation['primary_clause_id'],
+        *[row['clause_id'] for row in obl.rows(db,m.obligation_clause_map,obligation['id'])]}
+    for identifier in citations:
+        clause,edition,_=obl.source(db,actor,identifier,assigned_work=assigned)
+        fail(clause['approval_status']=='APPROVED' and clause['interpretation_status']=='APPROVED'
+             and edition['approval_status']=='APPROVED' and edition['effective_from']<=start
+             and (not edition['effective_to'] or end<edition['effective_to']),
+             'The approved original source and interpretation must cover the whole reporting period.',409)
+    issues=set(obl.issues(db,actor,obligation,assigned_work=assigned))
+    issues.discard('SOURCE_REASSESSMENT_REQUIRED')  # The earlier editions were verified across the retained period above.
+    require_delivery_findings_resolved(issues)
+    return cutover
 
 def source_deadline(db,actor,o,day,*,action=None,administrative=False):
     _,_,instrument=obl.source(db,actor,o['primary_clause_id'],assigned_work=administrative or uses_assigned_scope(actor,action))
@@ -152,10 +194,7 @@ def owner_scope_label(actor, unit, roles):
         scope = grant['scope_org_unit_id']
         if grant['global_scope_flag'] or scope in names or not branch_path(actor, scope, scope):
             continue
-        team = actor.units[scope]
-        parent = actor.units.get(team['parent_org_unit_id'])
-        names[scope] = (f"{parent['name']} / {team['name']}" if team['unit_type'] == 'SUB_DEPARTMENT' and parent
-                        else team['name'])
+        names[scope] = unit_label(scope, actor.units)
     ordered = sorted(names, key=lambda scope: (scope != unit, not branch_path(actor, unit, scope),
                                                 names[scope].casefold(), scope))
     labels = [names[scope] for scope in ordered]
@@ -206,9 +245,12 @@ def assignment_context(db,actor,obligation_id,unit,period_start=None):
     scope=current_obligation(db,actor,o,unit)
     frequency=repo.one(db,m.frequency,o['frequency_id'])['code']
     period_from,period_to=suggested_reporting_period(frequency,today(),o['effective_from'])
-    owner=next((record['user_id'] for record in obl.rows(db,m.obligation_owner,o['id'])
+    business_owners=[record for record in obl.rows(db,m.obligation_owner,o['id'])
         if record['owner_role']=='BUSINESS' and record['org_unit_id']==unit
-        and record['approval_status']=='APPROVED' and record['primary_owner_flag']),None)
+        and record['user_id'] and record['approval_status']=='APPROVED'
+        and record['effective_from']<=today() and (not record['effective_to'] or record['effective_to']>today())]
+    owner=business_owners[0]['user_id'] if len(business_owners)==1 else next(
+        (record['user_id'] for record in business_owners if o['business_owner_unit_id'] and record['primary_owner_flag']),None)
     return {**assignment_defaults(db,actor,o,period_start or period_from),'title':o['title'],
         'period_from':period_from,'period_to':period_to,'covered_activities':obl.written_assessments(db,[scope])[0]['conditions'],
         'compliance_reviewer_user_id':o['compliance_reviewer_user_id'],'work_owner_user_id':owner,'priority':o['criticality'],
@@ -217,8 +259,9 @@ def assignment_context(db,actor,obligation_id,unit,period_start=None):
 def independent_canceller(actor,action):
     return not (actor.parties & {action['created_by'],action['owner_user_id']})
 
-def may_request_cancellation(actor,action,obligation):
-    return action['record_status'] in OPEN and can_assign(actor,obligation,action['owner_unit_id'])
+def may_request_cancellation(db,actor,action,obligation,*,cutover=None):
+    return action['record_status'] in OPEN and (can_assign(actor,obligation,action['owner_unit_id']) or
+        is_assigned_reviewer(actor,action,obligation) and bool(cutover or delivery_cutover.for_action(db,None,action,obligation,day=today())))
 
 def cancellation_queue():
     workflow,task,request=m.workflow_instance.c,m.workflow_action.c,m.audit_log.c
@@ -275,12 +318,58 @@ def require_available_period(db,obligation_id,unit_id,action_type,start,end):
         action.period_from==start,action.period_to==end,action.record_status!='CANCELLED')).first()
     fail(not duplicate,'An assignment already exists for this obligation, department, type and period.',409)
 
+def linked_cutover_replacements(db,identifier,*,include_cancelled=False):
+    event=m.audit_log.c
+    replacements=db.execute(sa.select(event.new_value).where(event.entity_type=='action',
+        event.entity_id==identifier,event.action=='WORK_REPLACEMENT_SELECTED').order_by(event.event_at.desc())).scalars()
+    for value in replacements:
+        if replacement:=json.loads(value or '{}').get('replacement_assignment_id'):
+            row=repo.one(db,m.action,replacement)
+            if include_cancelled or row['record_status']!='CANCELLED':
+                yield row
+
+def cutover_period_blocker(action,obligation):
+    if (obligation['effective_from']>action['period_from'] or
+        obligation['effective_to'] and action['period_to']>=obligation['effective_to']):
+        return 'The replacement obligation does not cover this entire reporting period. Ask Compliance to resolve the effective-date gap.'
+    return None
+
+def require_cutover_replacement(db,actor,original,old_obligation,new_obligation,unit,start,end,*,existing_id=None):
+    cutover=delivery_cutover.for_action(db,None,original,old_obligation,include_closed=True)
+    if cutover and cutover['status']==delivery_cutover.PERIOD_SPLIT:
+        from . import delivery_split
+        return delivery_split.validate_replacement(db,actor,original,old_obligation,new_obligation,
+            unit,start,end,change=cutover,existing_id=existing_id)
+    if not cutover or cutover['status']!=delivery_cutover.REPLACEMENT_NEEDED:
+        return False
+    fail(new_obligation['id']==cutover['replacement_obligation_id'],
+         'Choose the active replacement obligation for this reporting period.',409)
+    # The successor and the original share the continuing obligation lock.
+    original=repo.one(db,m.action,original['id'],True)
+    fail(original['record_status'] in OPEN,'The original assignment is already closed.',409)
+    require_work_not_on_hold(db,original)
+    fail((start,end)==(original['period_from'],original['period_to']),
+         'A full replacement must keep the original reporting dates.',409)
+    if blocker:=cutover_period_blocker(original,new_obligation):
+        raise HTTPException(409,blocker)
+    approved_units={scope['org_unit_id'] for scope in applicable_work_scopes(db,new_obligation,today())}
+    if original['owner_unit_id'] in approved_units:
+        fail(unit==original['owner_unit_id'],
+             'The original department still applies. Choose that department for the replacement assignment.',409)
+    fail(unit in approved_units,'The replacement department needs approved applicable or partial scope.',409)
+    fail(not any(row['id']!=existing_id for row in linked_cutover_replacements(db,original['id'])),
+         'This work already has a linked replacement assignment.',409)
+    return True
+
 def create(db,actor,p):
+    o=obl.read(db,actor,p.obligation_id,True)
+    fail(can_assign(actor,o,p.owner_unit_id),'Your role cannot assign this work.',403)
+    cutover_replacement=False
     if p.replaces_assignment_id:
         original,original_obligation=read(db,actor,p.replaces_assignment_id)
         fail(can_assign(actor,original_obligation,original['owner_unit_id']),'Your role cannot copy this work assignment.',403)
-    o=obl.read(db,actor,p.obligation_id,True)
-    fail(can_assign(actor,o,p.owner_unit_id),'Your role cannot assign this work.',403)
+        cutover_replacement=require_cutover_replacement(db,actor,original,original_obligation,o,
+            p.owner_unit_id,p.period_from,p.period_to)
     app=current_obligation(db,actor,o,p.owner_unit_id)
     assignment_people(db,actor,o,p.owner_unit_id,p.owner_user_id,p.reviewer_user_id)
     escalation=actor_for(db,p.escalation_user_id);fail(escalation.covers(p.owner_unit_id,{'BUSINESS_OWNER'}) or escalation.covers(o['regulatory_owner_unit_id'],{'APPROVER','CCO'}),'Choose an eligible escalation authority.');obl.read(db,escalation,o['id'])
@@ -306,6 +395,9 @@ def create(db,actor,p):
     if p.replaces_assignment_id:
         assignment['replaces_assignment_id']=p.replaces_assignment_id
     audit(db,actor,'action',identifier,'ASSIGNED',new=assignment)
+    if cutover_replacement:
+        audit(db,actor,'action',p.replaces_assignment_id,'WORK_REPLACEMENT_SELECTED',
+              new={'replacement_assignment_id':identifier})
     history(db,actor,'action',identifier,None,'OPEN','Period-specific work assigned from an Active obligation.')
     from .dropdowns import save_answers
     save_answers(db,actor,'action',identifier,p.custom_fields)
@@ -337,6 +429,8 @@ def edit_assignment(db,actor,identifier,p,*,administrative_reason=None):
     else:
         assignment_people(db,actor,o,a['owner_unit_id'],p.owner_user_id,p.reviewer_user_id)
     if changes.keys() & {'period_from','period_to'}:
+        fail(not retains_cutover_period(db,identifier),
+             'Linked cutover work must keep the reviewed reporting dates. Use the cancellation and replacement workflow if this assignment is wrong.',409)
         start=changes.get('period_from',a['period_from'])
         end=changes.get('period_to',a['period_to'])
         fail(start and end and start<=end,'Enter both reporting dates. The period end must be on or after the period start.')
@@ -470,7 +564,7 @@ def submission_readiness(db,actor,action,obligation,control_context):
     if delivery_proof_requests.pending(db,action['id']):
         blockers.append((409,delivery_proof_requests.WAITING))
     try:
-        current_obligation(db,actor,obligation,action['owner_unit_id'],action=action)
+        require_work_obligation(db,actor,action,obligation)
     except HTTPException as exc:
         if exc.status_code not in {403,409,422}:
             raise
@@ -501,12 +595,27 @@ def ordered_validations(db,identifier):
     ranks={e['entity_id']:json.loads(e['new_value'] or '{}').get('expected_revision') for e in events}
     return sorted(checks,key=lambda v:(ranks.get(v['id']) or -1,v['recorded_at'])),ranks
 
-def replaced_assignment(db,actor,events):
+def replacement_origin(events):
     event=next((item for item in events if item['action']=='ASSIGNMENT_REPLACEMENT_LINKED'),None)
     event=event or next((item for item in events if item['action']=='ASSIGNED'),None)
-    if not event:
-        return None
-    assigned=json.loads(event['new_value'] or '{}')
+    return event,json.loads(event['new_value'] or '{}') if event else {}
+
+def retains_cutover_period(db,identifier,events=None):
+    if events is None:
+        event=m.audit_log.c
+        events=allrows(db,m.audit_log,sa.and_(event.entity_type=='action',event.entity_id==identifier,
+            event.action.in_(['ASSIGNED','ASSIGNMENT_REPLACEMENT_LINKED'])))
+    _,assigned=replacement_origin(events)
+    original_id=assigned.get('replaces_assignment_id')
+    if not original_id:
+        return False
+    original=repo.one(db,m.action,original_id)
+    obligation=repo.one(db,m.compliance_obligation,original['obligation_id'])
+    change=delivery_cutover.for_action(db,None,original,obligation,include_closed=True)
+    return bool(change and change['status'] in (delivery_cutover.REPLACEMENT_NEEDED,delivery_cutover.PERIOD_SPLIT))
+
+def replaced_assignment(db,actor,events):
+    event,assigned=replacement_origin(events)
     original_id=assigned.get('replaces_assignment_id')
     if not original_id:
         return None
@@ -520,12 +629,49 @@ def replaced_assignment(db,actor,events):
         return None
     request=pending_cancellation(db,original_id)
     return {**{key:original[key] for key in ('id','code','record_status','edit_revision')},
-        'can_request_cancellation':not request and may_request_cancellation(actor,original,obligation),
+        'can_request_cancellation':not request and may_request_cancellation(db,actor,original,obligation),
         'cancellation_request':{'approver_name':request['approver_name']} if request else None}
 
+def visible_replacement(db,actor,events):
+    current=None
+    for event in events:
+        if event['action']!='WORK_REPLACEMENT_SELECTED':
+            continue
+        values=json.loads(event['new_value'] or '{}')
+        identifier=values.get('replacement_assignment_id')
+        if not identifier:
+            continue
+        try:
+            record,_=read(db,actor,identifier)
+        except HTTPException as error:
+            if error.status_code not in {403,404}:
+                raise
+            values.pop('replacement_assignment_id')
+            event['new_value']=json.dumps(values)
+            continue
+        if record['record_status']!='CANCELLED':
+            current={key:record[key] for key in ('id','code','record_status')}
+    return current
+
+def replacement_assignment_blocker(db,actor,action,cutover,cancellation):
+    if cancellation:
+        return 'Resolve the pending cancellation request before creating replacement work.'
+    if any(linked_cutover_replacements(db,action['id'])):
+        return 'A replacement assignment is already linked.'
+    successor=repo.one(db,m.compliance_obligation,cutover['replacement_obligation_id'])
+    if blocker:=cutover_period_blocker(action,successor):
+        return blocker
+    scopes={scope['org_unit_id'] for scope in applicable_work_scopes(db,successor,today())}
+    original=action['owner_unit_id']
+    units={original} if original in scopes else scopes
+    if not any(can_assign(actor,successor,unit) for unit in units):
+        return 'No applicable department on the replacement obligation is available in your assignment scope.'
+    return None
+
 def detail(db,actor,identifier):
-    from . import delivery_early_review as early_review, delivery_proof_requests as proof_requests
+    from . import delivery_early_review as early_review, delivery_proof_requests as proof_requests, delivery_split
     a,o=read(db,actor,identifier)
+    cutover=delivery_cutover.for_action(db,actor,a,o,day=today())
     links=allrows(db,m.evidence_link,m.evidence_link.c.action_id==identifier);evidence=[]
     for l in links:
         try:e=evidence_read(db,actor,l['evidence_id'])
@@ -560,26 +706,35 @@ def detail(db,actor,identifier):
                    'early_review':early_ready[0] if early_ready else None}
     permissions={
         'can_copy_assignment':can_assign(actor,o,a['owner_unit_id']),
-        'can_edit_assignment':not request and actor.id==a['created_by'] and can_assign(actor,o,a['owner_unit_id']) and untouched_assignment(db,a),
+        'can_edit_assignment':not request and not cutover and actor.id==a['created_by'] and can_assign(actor,o,a['owner_unit_id']) and untouched_assignment(db,a),
+        'can_edit_reporting_period':not retains_cutover_period(db,identifier,events),
         'can_reassign_work':not request and bool(a['reviewer_user_id']) and a['record_status'] in REASSIGNABLE and may_reassign_work(actor,a,o),
         'can_work':can_work,
         'work_scope_only':uses_assigned_scope(actor,a),
         'can_request_proof':not request and proof_requests.can_request(actor,a),
-        'can_review':not request and actor.id==a['reviewer_user_id'] and actor.covers(o['regulatory_owner_unit_id'],{'REVIEWER'}),
+        'can_review':not request and is_assigned_reviewer(actor,a,o),
+        'can_complete':not request and a['record_status']=='PENDING_VALIDATION' and is_assigned_reviewer(actor,a,o) and (
+            o['record_status']=='ACTIVE' or bool(cutover and cutover['status']==delivery_cutover.PRE_CUTOVER)),
         'can_validate':actor.covers(o['regulatory_owner_unit_id'],{'AUTHOR'}),
-        'can_request_cancellation':not request and may_request_cancellation(actor,a,o),
-        'can_cancel':not request and actor.covers(o['regulatory_owner_unit_id'],{'APPROVER'}) and independent_canceller(actor,a) and a['record_status'] in OPEN,
+        'can_request_cancellation':not request and may_request_cancellation(db,actor,a,o,cutover=cutover),
+        'can_cancel':not request and not cutover and actor.covers(o['regulatory_owner_unit_id'],{'APPROVER'}) and independent_canceller(actor,a) and a['record_status'] in OPEN,
         'can_administer_workflow':workflow_admin_covers(actor,a['owner_unit_id'],o['regulatory_owner_unit_id']),
     }
     scope=m.obligation_applicability.c
     assessment=db.execute(sa.select(scope.conditions,scope.process_id,scope.applicability_status).where(
         scope.id==a['applicability_id'],scope.obligation_id==a['obligation_id'],scope.org_unit_id==a['owner_unit_id'])).mappings().one_or_none() if a['applicability_id'] else None
     covered_activities=obl.written_assessments(db,[assessment])[0]['conditions'] if assessment else None
-    return {'action':{**a,'custom_answers':read_answers(db,'action',identifier)},'obligation':o,'covered_activities':covered_activities,'return_reason':return_reason(db,a),'controls':control_context,'source':{'id':instrument['id'],'title':instrument['title'],'version_id':edition['id'],'version_number':edition['version_number'],'clause_id':o['primary_clause_id']},'evidence':evidence,'submissions':submissions,'evidence_decisions':decisions,'extensions':extensions,'extension_tasks':workflows,'validations':ordered_validations(db,identifier)[0],'regulatory_deadline':effective_deadline(db,actor,o,a['period_from'],action=a),'history':allrows(db,m.status_history,sa.and_(m.status_history.c.entity_type=='action',m.status_history.c.entity_id==identifier)),'audit':events,'replaces_assignment':replaced_assignment(db,actor,events),'cancellation_request':cancellation,'submission_readiness':readiness,'early_review':early,'permissions':permissions,'proof_request':proof_requests.summary(db,identifier)}
+    replacement=visible_replacement(db,actor,events)
+    replacement_blocker=None
+    if not replacement and permissions['can_copy_assignment'] and cutover and cutover['status']==delivery_cutover.REPLACEMENT_NEEDED and cutover['replacement_obligation_id']:
+        replacement_blocker=replacement_assignment_blocker(db,actor,a,cutover,cancellation)
+    split=delivery_split.context(db,actor,a,o,cutover,cancellation,replacement)
+    return {'action':{**a,'cutover':cutover,'custom_answers':read_answers(db,'action',identifier)},'obligation':o,'covered_activities':covered_activities,'return_reason':return_reason(db,a),'controls':control_context,'source':{'id':instrument['id'],'title':instrument['title'],'version_id':edition['id'],'version_number':edition['version_number'],'clause_id':o['primary_clause_id']},'evidence':evidence,'submissions':submissions,'evidence_decisions':decisions,'extensions':extensions,'extension_tasks':workflows,'validations':ordered_validations(db,identifier)[0],'regulatory_deadline':effective_deadline(db,actor,o,a['period_from'],action=a),'history':allrows(db,m.status_history,sa.and_(m.status_history.c.entity_type=='action',m.status_history.c.entity_id==identifier)),'audit':events,'replaces_assignment':replaced_assignment(db,actor,events),'cutover_replacement':replacement,'cutover_replacement_blocker':replacement_blocker,'cutover_split':split,'cancellation_request':cancellation,'submission_readiness':readiness,'early_review':early,'permissions':permissions,'proof_request':proof_requests.summary(db,identifier)}
 
 def listing(db,actor,filters=None):
     from . import delivery_early_review as early_review
-    actor.require(READ_ROLES);filters=filters or {};result=[]
+    actor.require(READ_ROLES);filters=filters or {};result=[];records=[]
+    day=today()
     workflow=m.workflow_instance.c
     cancelling=set(db.execute(sa.select(workflow.entity_id).where(
         workflow.entity_type=='action_cancellation',workflow.record_status=='OPEN')).scalars())
@@ -588,7 +743,7 @@ def listing(db,actor,filters=None):
         try:a,o=read(db,actor,raw['id'])
         except HTTPException:continue
         if filters.get('mine')=='1' and actor.id not in {a['owner_user_id'],a['reviewer_user_id']}:continue
-        data={**a,'obligation_code':o['code'],'obligation_title':o['title'],'domain_id':o['primary_domain_id'],'criticality':o['criticality'],'overdue':a['record_status'] in OPEN and a['current_due_date']<today(),'path':'actions/'+a['id']}
+        data={**a,'obligation_code':o['code'],'obligation_title':o['title'],'domain_id':o['primary_domain_id'],'criticality':o['criticality'],'overdue':a['record_status'] in OPEN and a['current_due_date']<day,'path':'actions/'+a['id']}
         if filters.get('obligation') and o['id']!=filters['obligation']:continue
         if filters.get('department') and a['owner_unit_id']!=filters['department']:continue
         if filters.get('owner') and a['owner_user_id']!=filters['owner']:continue
@@ -597,12 +752,17 @@ def listing(db,actor,filters=None):
         if filters.get('status') and a['record_status']!=filters['status']:continue
         if filters.get('from') and str(a['current_due_date'])<filters['from'] or filters.get('to') and str(a['current_due_date'])>filters['to']:continue
         if filters.get('q') and filters['q'].lower() not in (a['description']+' '+a['code']+' '+o['title']).lower():continue
+        records.append((a,o))
         result.append({**data,**early_summaries.get(a['id'],{}),'cancellation_pending':a['id'] in cancelling and a['record_status'] in OPEN})
+    cutovers=delivery_cutover.project(db,actor,records,day=day)
+    for item in result:
+        item['cutover']=cutovers.get(item['id'])
     return sorted(result,key=lambda x:(x['current_due_date'],x['code']))
 
 def start(db,actor,identifier,p):
     a,o=read(db,actor,identifier,True);revision(a,p);require_owner(actor,a)
     require_work_not_on_hold(db,a)
+    require_cutover_resolution(delivery_cutover.for_action(db,None,a,o))
     fail(a['record_status']=='OPEN' and a['period_from'] and a['period_from']<=today(),'Only current assigned work can start.',409)
     update(db,actor,a,{'record_status':'IN_PROGRESS'},'STARTED');return {'ok':True}
 
@@ -692,18 +852,23 @@ def decide_evidence(db,actor,identifier,p,storage):
     notify(db,'action',a['id'],a['owner_user_id'],'EVIDENCE_'+p.decision,sub['id']+':'+p.evidence_link_id+':'+p.decision)
     update(db,actor,a,{},'EVIDENCE_'+p.decision,p.reason);return {'ok':True}
 
-def decide_work(db,actor,identifier,p,storage):
+def decide_work(db,actor,identifier,p,storage,*,cancellation_approved=False):
     a,o=read(db,actor,identifier,True);revision(a,p)
     if p.decision=='CANCEL':
         actor.require({'APPROVER'},o['regulatory_owner_unit_id']);fail(independent_canceller(actor,a),'Cancellation needs an independent authority.',403);fail(a['record_status'] in OPEN,'Closed work cannot be cancelled.',409)
         fail(not pending_cancellation(db,identifier),'An assigned approver must decide the pending cancellation request.',409)
+        fail(cancellation_approved or not delivery_cutover.for_action(db,None,a,o),
+             'Request cancellation with the waiver or transition reason. An independent named approver must decide it.',409)
         values={'record_status':'CANCELLED'}
     else:
         require_reviewer(actor,a,o);fail(a['record_status']=='PENDING_VALIDATION','Only submitted work can be decided.',409)
         require_work_not_on_hold(db,a)
         if p.decision=='RETURN':values={'record_status':'IN_PROGRESS','evidence_status':'CHANGES_REQUIRED'}
         else:
-            current_obligation(db,actor,o,a['owner_unit_id']);fail(a['period_to'] and a['period_to']<=today(),'A future reporting period cannot complete.')
+            cutover=require_work_obligation(db,actor,a,o)
+            if cutover:
+                fail(p.cutover_requirement_confirmed,'Confirm that the original requirement still applies to this reporting period.')
+            fail(a['period_to'] and a['period_to']<=today(),'A future reporting period cannot complete.')
             sub=latest(db,a);fail(sub,'A retained submission is required.',409);proof=json.loads(sub['evidence_snapshot']);fail(proof,'Supporting evidence is required.')
             decisions={x['evidence_link_id']:x for x in allrows(db,m.action_evidence_decision,m.action_evidence_decision.c.submission_id==sub['id'])}
             for item in proof:
@@ -715,6 +880,10 @@ def decide_work(db,actor,identifier,p,storage):
                 doc=repo.one(db,m.document,test['document_id']);integrity(db,{'document_id':doc['id'],'file_hash':doc['file_hash']},storage)
             from . import controls
             controls.closure(db,actor,a,sub)
+            if cutover:
+                audit(db,actor,'action',identifier,'PRE_CUTOVER_REQUIREMENT_CONFIRMED',
+                      new={'obligation_id':o['id'],'period_from':a['period_from'],
+                           'period_to':a['period_to']},reason=p.reason)
             values={'record_status':'COMPLETED','completed_at':now(),'completed_by':actor.id,'evidence_status':'ACCEPTED'}
     update(db,actor,a,values,p.decision,p.reason);notify(db,'action',a['id'],a['owner_user_id'],'ACTION_'+p.decision,a['id']+':'+str(a['edit_revision'])+':'+p.decision)
     if p.decision in {'COMPLETE','CANCEL'}:
@@ -737,18 +906,22 @@ def decide_work(db,actor,identifier,p,storage):
 
 def cancellation_approvers(db,actor,identifier):
     action,obligation=read(db,actor,identifier)
-    fail(may_request_cancellation(actor,action,obligation),'Your role cannot request cancellation of this assignment.',403)
+    fail(may_request_cancellation(db,actor,action,obligation),'Your role cannot request cancellation of this assignment.',403)
     excluded=actor.parties | {action['owner_user_id'],action['created_by']}
     return [user for user in assignees(db,actor,obligation['id'],'APPROVER',action['owner_unit_id']) if user['id'] not in excluded]
 
 def request_cancellation(db,actor,identifier,p,*,administrative=False,replacement_id=None):
     action,obligation=read(db,actor,identifier,True,administrative=administrative);revision(action,p)
     fail(action['record_status'] in OPEN,'Only open work can be sent for a cancellation decision.',409)
-    fail(administrative or may_request_cancellation(actor,action,obligation),'Your role cannot request cancellation of this assignment.',403)
+    fail(administrative or may_request_cancellation(db,actor,action,obligation),'Your role cannot request cancellation of this assignment.',403)
     fail(not pending_cancellation(db,identifier),'A cancellation request is already with an approver.',409)
     excluded=actor.parties | {action['owner_user_id'],action['created_by']}
     approver=obl.eligible(db,p.approver_id,'APPROVER',obligation['regulatory_owner_unit_id'],excluded)
     read(db,approver,identifier);obl.require_citations(db,approver,obligation['id'])
+    if not replacement_id:
+        replacement=next(linked_cutover_replacements(db,identifier),None)
+        if replacement:
+            replacement_id=replacement['id']
     workflow=new_id();requested_at=now()
     db.execute(m.workflow_instance.insert().values(id=workflow,workflow_type='ACTION_CANCELLATION',
         entity_type='action_cancellation',entity_id=identifier,current_stage='FINAL_APPROVAL',
@@ -779,7 +952,7 @@ def decide_cancellation(db,actor,identifier,request_id,p):
     fail(may_decide_cancellation(actor,action,obligation,request),'Only the independent named approver can decide this cancellation request.',403)
     if p.decision=='APPROVE':
         resolve_cancellation(db,actor,request,'APPROVED',p.reason)
-        return decide_work(db,actor,identifier,Decision(decision='CANCEL',reason=p.reason,expected_revision=p.expected_revision),None)
+        return decide_work(db,actor,identifier,Decision(decision='CANCEL',reason=p.reason,expected_revision=p.expected_revision),None,cancellation_approved=True)
     resolve_cancellation(db,actor,request,'REJECTED',p.reason)
     update(db,actor,action,{},'CANCELLATION_REJECTED',p.reason)
     recipients={action['owner_user_id'],action['reviewer_user_id'] if action['record_status']=='PENDING_VALIDATION' else None}
@@ -867,19 +1040,22 @@ def decide_validation(db,actor,identifier,p,storage):
     audit(db,actor,'action_validation',identifier,p.decision,old=v,new=values,reason=p.reason);update(db,actor,a,{},'VALIDATION_'+p.decision,p.reason);return {'ok':True}
 
 def tasks(db,actor):
-    from . import delivery_early_review as early_review, delivery_proof_requests as proof
+    from . import delivery_early_review as early_review, delivery_proof_requests as proof, delivery_split
     result=[]
     for a in listing(db,actor):
         upcoming=a['period_from'] and a['period_from']>today()
         cancelling=a['cancellation_pending']
-        if upcoming and not cancelling:continue
+        if upcoming and not cancelling and not a['cutover']:continue
+        requires_replacement=a['cutover'] and a['cutover']['status']!=delivery_cutover.PRE_CUTOVER
         owner=(is_work_owner(actor,a)
-            and (cancelling or a['record_status'] in {'OPEN','IN_PROGRESS'}))
-        review=not upcoming and not cancelling and a['reviewer_user_id']==actor.id and a['record_status']=='PENDING_VALIDATION'
+            and (cancelling or requires_replacement or a['record_status'] in {'OPEN','IN_PROGRESS'}))
+        split = a['cutover'] and a['cutover']['status']==delivery_cutover.PERIOD_SPLIT
+        review=not upcoming and not cancelling and a['reviewer_user_id']==actor.id and (
+            delivery_split.needs_review(db,a,a['cutover']) if split else a['record_status']=='PENDING_VALIDATION')
         if owner or review:
             _,o=read(db,actor,a['id'])
-            if review and not actor.covers(o['regulatory_owner_unit_id'],{'REVIEWER'}):continue
-            result.append({'id':a['id'],'action_id':a['id'],'kind':'DECISION' if review else 'WORK','return_reason':return_reason(db,a),'workflow_kind':'ACTION','work_record_status':a['record_status'],'cancellation_pending':cancelling,'title':a['description'],'code':a['code'],'department_id':a['owner_unit_id'],'stage':'EVIDENCE_REVIEW' if review else 'ACTION_DELIVERY','due_at':a['current_due_date'].isoformat(),'action_path':a['path']})
+            if review and not (delivery_split.can_review(actor,a,o) if split else actor.covers(o['regulatory_owner_unit_id'],{'REVIEWER'})):continue
+            result.append({'id':a['id'],'action_id':a['id'],'kind':'DECISION' if review else 'WORK','return_reason':return_reason(db,a),'workflow_kind':'ACTION','work_record_status':a['record_status'],'cancellation_pending':cancelling,'cutover':a['cutover'],'title':a['description'],'code':a['code'],'department_id':a['owner_unit_id'],'stage':'EVIDENCE_REVIEW' if review else 'ACTION_DELIVERY','due_at':a['current_due_date'].isoformat(),'action_path':a['path']})
     for ext in allrows(db,m.due_date_history,sa.and_(m.due_date_history.c.action_id.is_not(None),m.due_date_history.c.approval_status.in_(['IN_REVIEW','REVIEWED']))):
         try:a,o=read(db,actor,ext['action_id'])
         except HTTPException:continue
@@ -954,8 +1130,9 @@ def assignees(db,actor,obligation_id,role,unit):
 def extension_approvers(db,actor,identifier):
     action,obligation=read(db,actor,identifier)
     require_owner(actor,action)
+    excluded=actor.parties | {action['reviewer_user_id']}
     return [person for person in assignee_choices(db,obligation,'APPROVER',action['owner_unit_id'])
-            if person['id'] not in {actor.id,action['reviewer_user_id']}]
+            if person['id'] not in excluded]
 
 
 def assignee_choices(db,obligation,role,unit):

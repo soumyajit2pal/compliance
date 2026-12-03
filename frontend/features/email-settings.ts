@@ -4,6 +4,7 @@ import { apiColumnFilters } from '../core/table-filters.ts';
 import { dateTime as when, button, esc, field, input, link, message, select, statusTag, title } from '../ui/components.ts';
 import { close, modal } from '../ui/dialog.ts';
 import { heading } from '../ui/layout.ts';
+import { guidanceInfo, guidedField } from '../ui/field-guidance.ts';
 import { detailFields, note, panel, table, tabs } from '../ui/widgets.ts';
 
 const path = 'email-settings';
@@ -36,10 +37,14 @@ function configuration(data) {
         ${check('Enable email delivery', 'enabled')}
         ${text('SMTP host', 'host', 'text', 'maxlength="253"')}
         ${text('Port', 'port', 'number', 'required min="1" max="65535"')}
-        ${field('Transport', select('transport', transport, data.transport, 'name', 'required'))}
+        ${guidedField('Transport', select('transport', transport, data.transport, 'name', 'required'),
+          'Use the connection security mode required by the approved mail relay. STARTTLS upgrades the connection, and Implicit TLS starts it encrypted.',
+          'If the mail administrator provides a STARTTLS relay on port 587, choose STARTTLS and enter 587.')}
         <div>
-          <label class="check-label"><input type="checkbox" name="verify_tls" aria-describedby="smtp-verification-help"
+          <div class="field-label-row"><label class="check-label"><input type="checkbox" name="verify_tls" aria-describedby="smtp-verification-help"
             ${verifyTls ? 'checked' : ''} ${plainRelay ? 'disabled' : ''}> Verify TLS certificate and hostname</label>
+          ${guidanceInfo('Verify TLS certificate and hostname', 'Verification checks that the encrypted connection reaches the approved mail relay.',
+            'If the approved certificate is issued to smtp.bank.example, enter smtp.bank.example as the SMTP host.')}</div>
           <p class="field-hint" id="smtp-verification-help">Applies to STARTTLS and Implicit TLS.${data.custom_ca ? ' Verification uses the server-managed CA bundle.' : ''}</p>
           <div data-smtp-verification-warning aria-live="polite" ${plainRelay || verifyTls ? 'hidden' : ''}>
             ${note('SMTP relay identity is not verified with this setting off. TLS still encrypts the connection.', 'warn')}
@@ -54,9 +59,14 @@ function configuration(data) {
     <div class="mt24">${panel('Sender and approval reminders', `<div class="form-grid">
       ${text('Sender name', 'from_name', 'text', 'maxlength="150"')}
       ${text('Sender email', 'from_address', 'email', 'maxlength="254"')}
-      ${text('Portal URL', 'portal_url', 'url', 'maxlength="500" placeholder="https://compliance.example.com:8010"', 'Email links use this address.')}
+      ${guidedField('Portal URL', input('portal_url', data.portal_url, 'url', 'maxlength="500" placeholder="https://compliance.example.com:8010"'),
+        'Enter the portal address that recipients can open from workflow emails and reminders.',
+        'For a bank-internal deployment, use its approved browser address, such as https://compliance.bank.example.',
+        'Email links use this address.')}
       ${check('Send a daily My decisions reminder', 'digest_enabled')}
-      ${text('Reminder time (IST)', 'digest_time', 'time', 'required')}
+      ${guidedField('Reminder time (IST)', input('digest_time', data.digest_time, 'time', 'required'),
+        'Choose the India Standard Time when the enabled daily My decisions reminder is scheduled.',
+        'Enter 09:00 for the start-of-day review queue reminder.')}
     </div>`)}</div>
     <p class="inline-error" id="form-error" role="alert"></p>
     <div class="wizard-footer"><button type="submit" class="btn primary">Save email settings</button></div>

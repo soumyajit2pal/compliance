@@ -14,14 +14,20 @@ import {icon} from '../ui/icons.ts';
 import {modal,close} from '../ui/dialog.ts';
 import {activeObligationOptions} from './action-assignment-options.ts';
 import {activityDate, activityFlag, activityLabel, activityReference, activityStatus, recordActivity, type ActivityFields} from '../ui/record-activity.ts';
+import {guidedField, guidanceInfo} from '../ui/field-guidance.ts';
 
 const required='required';
-const why=()=>field('Reason / review notes',area('reason','','required minlength="10" maxlength="10000"'));
+const why=()=>guidedField('Reason / review notes',area('reason','','required minlength="10" maxlength="10000"'),
+ 'Record why the check or obligation link is proposed, what changed, or what you verified for your decision.',
+ 'Revised the check to require the bank’s signed exception report before the monthly review closes.');
 const names={'controls':'Checks and procedures','control-mappings':'Obligation links'};
 const mine=()=>has('AUTHOR','CONTROL_OWNER');
 const values=form=>Object.fromEntries(new FormData(form)) as Record<string,any>;
 const code=r=>r.code||r.control_code+' → '+r.obligation_code;
-const dates=r=>field('Effective from',input('effective_from',r.effective_from||'','date',required))+field('Effective until (exclusive)',input('effective_to',r.effective_to||'','date'));
+const dates=r=>field('Effective from',input('effective_from',r.effective_from||'','date',required))+
+ guidedField('Effective until (exclusive)',input('effective_to',r.effective_to||'','date'),
+  'Enter the first day this revision is outside its effective period. Leave the field blank when it has no planned end date.',
+  'To cover work through 31 January, enter 1 February as the effective end.');
 
 const checkActivityFields: ActivityFields = {
   owner_user_id: activityReference('Check owner', 'user'), owner_unit_id: activityReference('Department', 'organisational_unit'),
@@ -95,7 +101,14 @@ function mappingTable(rows){return table(['Obligation / check','Department','Cov
 async function editor(kind,r,q){
  const mode=r?(q.get('revise')?'revise':'edit'):'new';
  state.view.controlEditor={kind,record:r,mode};r=r||{};
- if(!r.id&&kind==='controls'&&!q.get('department'))return heading('Create a reusable check','Choose who owns the check and which Compliance department governs it.')+panel('Responsibility',`<form id="cm-setup">${field('Check department',referenceSelect('department','organisational_unit','',required))}${field('Compliance department',referenceSelect('governance','organisational_unit','',required))}<button type="submit" class="btn primary">Continue</button></form>`);
+ if(!r.id&&kind==='controls'&&!q.get('department'))return heading('Create a reusable check','Choose who owns the check and which Compliance department governs it.')+panel('Responsibility',`<form id="cm-setup">
+  ${guidedField('Check department',referenceSelect('department','organisational_unit','',required),
+    'Choose the department responsible for maintaining and carrying out the reusable check.',
+    'Choose Deposit Operations for its monthly ledger reconciliation check.')}
+  ${guidedField('Compliance department',referenceSelect('governance','organisational_unit','',required),
+    'Choose the Compliance department that governs the check and provides the scope for its review and approval.',
+    'Choose Compliance Department when it governs the check operated by Deposit Operations.')}
+  <button type="submit" class="btn primary">Continue</button></form>`);
  if(!r.id&&kind==='control-mappings'&&!q.get('obligation')){
   const obligations=await activeObligationOptions(api);
   return heading('Link a check to an obligation','Start with the approved requirement.')+panel('Requirement',obligations.length?`<form id="cm-setup">${field('Approved obligation',select('obligation',obligations.map(o=>({id:o.id,name:o.code+' · '+o.title})),'','name',required))}<button type="submit" class="btn primary">Continue</button></form>`:note('No Active, approved obligations are available. '+link('obligations','Open obligations')));
@@ -106,20 +119,55 @@ async function editor(kind,r,q){
   state.view.controlEditor.department=department;state.view.controlEditor.governance=governance;
   const owners=await api('/control-assignees?'+new URLSearchParams({unit_id:department,role:'CONTROL_OWNER'}));
   fields=field('Check title',input('title',r.title||'','text','required minlength="3" maxlength="500"'))+field('Named check owner',select('owner_user_id',owners,r.owner_user_id||'','full_name',required))+
-   field('What does this check achieve?',area('objective',r.objective||'','required minlength="10" maxlength="10000"'),'State the risk or requirement it addresses.','full')+field('How is it performed?',area('description',r.description||'','required minlength="10" maxlength="10000"'),'Describe the procedure and what staff should retain.','full')+
-   field('Type',referenceSelect('control_type','control_type',r.control_type||'PREVENTIVE',required,undefined,{format:'classification'}))+field('Operation',referenceSelect('execution_mode','execution_mode',r.execution_mode||'MANUAL',required,undefined,{format:'classification'}))+
+   guidedField('What does this check achieve?',area('objective',r.objective||'','required minlength="10" maxlength="10000"'),
+    'Name the risk this check reduces or the condition it verifies.',
+    'Identify unposted deposits before completing the month-end reconciliation.',
+    'State the risk or requirement it addresses.','full')+
+   guidedField('How is it performed?',area('description',r.description||'','required minlength="10" maxlength="10000"'),
+    'Describe repeatable steps, which records to check, and the proof staff should retain.',
+    'Compare each suspense-account entry to the ledger and save the list of unmatched items.',
+    'Describe the procedure and what staff should retain.','full')+
+   guidedField('Type',referenceSelect('control_type','control_type',r.control_type||'PREVENTIVE',required,undefined,{format:'classification'}),
+    'Choose Preventive to stop a problem, Detective to identify it, or Corrective to fix it.',
+    'Choose Detective for a reconciliation that finds unmatched entries after posting.')+
+   guidedField('Operation',referenceSelect('execution_mode','execution_mode',r.execution_mode||'MANUAL',required,undefined,{format:'classification'}),
+    'Choose how the check runs. Manual is carried out by staff, Automated runs in a system, and Hybrid combines both.',
+    'Choose Hybrid when a system flags unmatched payments and an officer investigates them.')+
    field('Frequency',referenceSelect('frequency_id','frequency',r.frequency_id||'',required))+field('Required evidence type',referenceSelect('evidence_type_id','evidence_type',r.evidence_type_id||'',required))+
-   field('Related system (optional)',referenceSelect('system_id','system',r.system_id||''),'The bank application that performs or supports this check. Leave blank for a manual check.')+field('Declared status',fixedSelect('control_status',['DESIGNED','IMPLEMENTED','INEFFECTIVE','RETIRED'],r.control_status||'DESIGNED',required))+
-   dates(r)+field('Review due',input('review_date',r.review_date||'','date',required))+field('Key check',`<label class="cm-checkbox"><input type="checkbox" name="key_control_flag" ${r.key_control_flag?'checked':''}> This is a key check</label>`);
+   field('Related system (optional)',referenceSelect('system_id','system',r.system_id||''),'The bank application that performs or supports this check. Leave blank for a manual check.')+
+   guidedField('Declared status',fixedSelect('control_status',['DESIGNED','IMPLEMENTED','INEFFECTIVE','RETIRED'],r.control_status||'DESIGNED',required),
+    'Record the check’s operating status. Use Designed for a planned check and Implemented once staff or the system are running it.',
+    'Choose Designed when the reconciliation procedure is documented and awaiting rollout.')+
+   dates(r)+guidedField('Review due',input('review_date',r.review_date||'','date',required),
+    'Set when the check design and its continued operation should next be reviewed.',
+    'Enter 30 June for the annual review date agreed by the check owner.')+
+   `<div class="field"><div class="field-label-row"><label class="cm-checkbox"><input type="checkbox" name="key_control_flag" ${r.key_control_flag?'checked':''}> This is a key check</label>${guidanceInfo('Key check',
+    'Use the bank’s key-check designation for checks that are essential to managing a risk or meeting a requirement.',
+    'Mark a reconciliation as key when it is the main safeguard against overlooked customer deposits.')}</div></div>`;
  }else{
   const obligation=r.obligation_id||q.get('obligation'),d=await api('/obligations/'+obligation),controls=await api('/controls?current=true');
   const units=[...new Set<string>(d.applicability.filter(a=>a.approval_status==='APPROVED'&&a.applicability_status!=='NOT_APPLICABLE').map(a=>a.org_unit_id).filter(Boolean))];
   state.view.controlEditor.obligation=obligation;
   fields=`<p class="full">${esc(d.obligation.code)} · ${esc(d.obligation.title)}</p>`+field('Approved check',select('control_id',controls.map(c=>({id:c.id,name:c.code+' · Revision '+c.version_number+' · '+c.title})),r.control_id||'','name',required))+field('Applicable department',select('scope_unit_id',units.map(id=>({id,name:ref('organisational_unit',id)})),r.scope_unit_id||'','name',required))+
-   field('Coverage',fixedSelect('coverage_type',['FULL','PARTIAL','COMPENSATING'],r.coverage_type||'FULL',required))+field('Optional coverage estimate (%)',input('coverage_percentage',r.coverage_percentage??'','number','min="0" max="100" step="0.01"'),'An assessment, not a compliance score.')+
-   field('Why does this check support the obligation?',area('mapping_rationale',r.mapping_rationale||'','required minlength="10" maxlength="10000"'),'Include the relevant procedure and scope.','full')+
-   field('Uncovered scope or compensating limitations',area('gap_description',r.gap_description||'','maxlength="10000"'),'Required for Partial and Compensating coverage.','full')+
-   field('Primary check',`<label class="cm-checkbox"><input type="checkbox" name="primary_control_flag" ${r.primary_control_flag?'checked':''}> Primary check for this requirement</label>`)+field('Link status',fixedSelect('mapping_status',['ACTIVE','RETIRED'],r.mapping_status||'ACTIVE',required))+dates(r);
+   guidedField('Coverage',fixedSelect('coverage_type',['FULL','PARTIAL','COMPENSATING'],r.coverage_type||'FULL',required),
+    'Choose Full for coverage across the selected scope, Partial when some of that scope is uncovered, or Compensating for an alternative safeguard that reduces the gap.',
+    'Choose Partial when a reconciliation covers branch deposits and the obligation also covers online deposits in this department.')+
+   guidedField('Optional coverage estimate (%)',input('coverage_percentage',r.coverage_percentage??'','number','min="0" max="100" step="0.01"'),
+    'If you can support a percentage, enter the estimated share of the selected scope covered by the check.',
+    'Enter 75 if the check covers three of the four in-scope offices equally.',
+    'An assessment, not a compliance score.')+
+   guidedField('Why does this check support the obligation?',area('mapping_rationale',r.mapping_rationale||'','required minlength="10" maxlength="10000"'),
+    'Explain how the procedure tests the obligation and where it applies.',
+    'The branch reconciliation finds unposted deposits by comparing the deposit register to the ledger.',
+    'Include the relevant procedure and scope.','full')+
+   guidedField('Uncovered scope or compensating limitations',area('gap_description',r.gap_description||'','maxlength="10000"'),
+    'Describe the activities the check misses or the remaining limitations of the alternative safeguard.',
+    'The branch reconciliation excludes online deposits. Those entries need a separate check.',
+    'Required for Partial and Compensating coverage.','full')+
+   `<div class="field"><div class="field-label-row"><label class="cm-checkbox"><input type="checkbox" name="primary_control_flag" ${r.primary_control_flag?'checked':''}> Primary check for this requirement</label>${guidanceInfo('Primary check',
+    'Mark the main check for this obligation and department. Only one primary link can cover the same dates in a department.',
+    'Mark the monthly ledger reconciliation as primary and keep the supervisor’s spot check as a supporting link.')}</div></div>`+
+   field('Link status',fixedSelect('mapping_status',['ACTIVE','RETIRED'],r.mapping_status||'ACTIVE',required))+dates(r);
  }
  return heading(mode==='revise'?'Propose a new revision':mode==='edit'?'Edit Draft':kind==='controls'?'Create a reusable check':'Explain check coverage','Save a Draft, then send it for independent review and separate approval.',link(kind+(r.id?'/'+r.id:''),'Cancel','btn'))+panel('Definition and scope',`<form id="cm-editor" class="form-grid">${fields}${customFieldGroup(kind,r.custom_answers)}${why()}<div class="full actions"><button type="submit" class="btn primary">Save Draft</button></div></form>`);
 }

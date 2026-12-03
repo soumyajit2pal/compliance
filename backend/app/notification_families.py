@@ -236,6 +236,9 @@ def decide(db,actor,kind,identifier,payload):
     else:
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(record_status='RETURNED' if payload.decision=='RETURN' else target,current_stage='CLOSED',completed_at=at))
         notify(db, 'family_'+kind, identifier, row['created_by'], 'FAMILY_'+payload.decision, workflow['id']+':'+payload.decision)
+    if kind=='clause' and target=='APPROVED' and row['relationship_type']=='SUPERSEDES':
+        from .clause_reassessment_notifications import notify_authors
+        notify_authors(db,{**row,**values})
     history(db,actor,'family_'+kind,identifier,row['approval_status'],target,payload.comments)
     audit(db,actor,'family_'+kind,identifier,payload.decision,reason=payload.comments)
     return {'id':identifier,'approval_status':target}

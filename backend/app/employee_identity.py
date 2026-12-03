@@ -4,6 +4,7 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from . import models as m
 from .events import audit,now,new_id
+from .organisation_labels import units_with_labels
 
 API_FIELDS=('employee_name','designation','branch_code','branch_name','current_branch_code','zone_code','zone_name','department_code','department_name','employee_status')
 FIELDS=('ldap_department_code',*API_FIELDS)
@@ -146,7 +147,8 @@ def observe(db,user,row,outcome,*,from_login=False,ldap=None,enabled=True):
 
 def review_rows(db,user_id=None):
     t=m.employee_profile_review
-    query=sa.select(t,m.employee_profile.c.user_id,m.user.c.username,m.user.c.full_name,m.user.c.org_unit_id,m.employee_profile.c.warning,m.employee_profile.c.sync_status,m.organisational_unit.c.name.label('home_organisation')).join(m.employee_profile,t.c.profile_id==m.employee_profile.c.id).join(m.user,m.employee_profile.c.user_id==m.user.c.id).outerjoin(m.organisational_unit,m.user.c.org_unit_id==m.organisational_unit.c.id)
+    units=units_with_labels(m.organisational_unit.c.id).subquery()
+    query=sa.select(t,m.employee_profile.c.user_id,m.user.c.username,m.user.c.full_name,m.user.c.org_unit_id,m.employee_profile.c.warning,m.employee_profile.c.sync_status,units.c.display_name.label('home_organisation')).join(m.employee_profile,t.c.profile_id==m.employee_profile.c.id).join(m.user,m.employee_profile.c.user_id==m.user.c.id).outerjoin(units,m.user.c.org_unit_id==units.c.id)
     query=query.where(m.employee_profile.c.user_id==user_id) if user_id else query.where(t.c.status=='PENDING')
     rows=[]
     for r in db.execute(query.order_by(t.c.requested_at.desc())).mappings():
@@ -171,7 +173,7 @@ def public_status(db,user,*,current_review_only=False):
             if record:requests.append(dict(record))
     else:
         requests=review_rows(db,user['id'])
-    home=db.execute(sa.select(m.organisational_unit.c.name).where(m.organisational_unit.c.id==user.get('org_unit_id'))).scalar_one_or_none() if user.get('org_unit_id') else None
+    home=db.execute(units_with_labels().where(m.organisational_unit.c.id==user['org_unit_id'])).scalar_one_or_none() if user.get('org_unit_id') else None
     return {'managed':True,'status':state,'blocked':state!='VERIFIED','message':messages[state],'approved':payload(approved),'current':payload(latest),
         'warning':row['warning'] if row else None,'checked_at':row['last_attempt_at'] if row else None,'home_organisation':home,
         'approved_version_id':row['approved_version_id'] if row else None,'latest_version_id':row['latest_version_id'] if row else None,

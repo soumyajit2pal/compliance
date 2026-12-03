@@ -1,3 +1,5 @@
+import { exceptionReportsLabel } from './navigation.ts';
+
 /** Workspace navigation is separate from the tabs inside an individual obligation. */
 export type ObligationView = 'register' | 'applicability' | 'accountability';
 export const obligationViews: Array<[ObligationView, string]> = [['register', 'Register'], ['applicability', 'Applicability'], ['accountability', 'Accountability']];
@@ -20,6 +22,8 @@ export function workspaceAlias(page: string, query: URLSearchParams) {
 }
 export function obligationBackLabel(path: string) {
   const [page, text = ''] = path.split('?');
-  const view = page === 'applicability' || page === 'accountability' ? page : obligationView(new URLSearchParams(text));
+  const query = new URLSearchParams(text);
+  const view = page === 'applicability' || page === 'accountability' ? page : obligationView(query);
+  if (view === 'register' && query.get('tab') === 'reports') return '← ' + exceptionReportsLabel;
   return '← ' + (view === 'register' ? 'Obligation register' : obligationViews.find(([key]) => key === view)[1]);
 }

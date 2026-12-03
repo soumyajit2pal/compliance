@@ -3,7 +3,8 @@ import { api } from '../core/api.ts';
 import { state } from '../core/state.ts';
 import { has } from '../core/access.ts';
 import { apiPageQuery } from '../core/pagination.ts';
-import { dateTime, esc,field,input,button,link,badge,date,message } from '../ui/components.ts';
+import { dateTime, esc,input,button,link,badge,date,message } from '../ui/components.ts';
+import { guidedField } from '../ui/field-guidance.ts';
 import { heading } from '../ui/layout.ts';
 import { panel,table,tablePanel,note,detailFields } from '../ui/widgets.ts';
 import { modal,close } from '../ui/dialog.ts';
@@ -54,13 +55,21 @@ export async function obligationImportsPage(query){
 
 export function obligationImportHandlers({render}){
   return {actions:{
-    'obl-import-new':()=>templateUploadModal('Upload obligation workbook',field('Source system',input('source_system','','text','required maxlength="90"'))+
-      field('Obligation Excel workbook',input('file','','file','required accept=".xlsx"'),fileLimitHint('workbook_mib')),
+    'obl-import-new':()=>templateUploadModal('Upload obligation workbook',guidedField('Source system',input('source_system','','text','required maxlength="90"'),
+      'Name the register or system from which these obligations came. This name is retained for reconciliation.',
+      'Enter “Credit Facilities obligation register” for requirements taken from that register.')+
+      guidedField('Obligation Excel workbook',input('file','','file','required accept=".xlsx"'),
+        'Use the current template to link each obligation to its Owners and Applicability rows through the same import reference.',
+        'Use OBL-001 for the obligation, its named owner rows and its department assessment rows.',fileLimitHint('workbook_mib')),
       { formId: 'obl-import-upload', submitLabel: 'Preview validation', excelTemplate }),
     'obl-import-correct':()=>{
       const b=state.view.obligationImport.batch,notes=JSON.parse(b.reconciliation_notes);
-      templateUploadModal('Upload corrected obligation workbook',input('replaces_batch_id',b.id,'hidden')+field('Source system',input('source_system',notes.source_system,'text','required readonly'))+
-        field('Corrected Excel workbook',input('file','','file','required accept=".xlsx"'),fileLimitHint('workbook_mib')),
+      templateUploadModal('Upload corrected obligation workbook',input('replaces_batch_id',b.id,'hidden')+guidedField('Source system',input('source_system',notes.source_system,'text','required readonly'),
+        'The source name stays with the original upload so the two workbooks can be reconciled.',
+        'A correction to the Credit Facilities obligation register keeps that same source name.')+
+        guidedField('Corrected Excel workbook',input('file','','file','required accept=".xlsx"'),
+          'Upload the corrected complete groups. Use the same import references so the findings can be linked to the earlier workbook.',
+          'If OBL-001 had an incorrect owner, resubmit its Obligation, Owners and Applicability rows together.',fileLimitHint('workbook_mib')),
         { formId: 'obl-import-upload', submitLabel: 'Preview linked correction', excelTemplate });
     },
     'obl-import-validate':async()=>{await api('/obligation-imports/'+state.view.obligationImport.batch.id+'/validate','POST',{});await render();},

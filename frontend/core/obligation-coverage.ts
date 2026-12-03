@@ -10,13 +10,16 @@ export function coverageOwnerResponse(row){
   return null;
 }
 export function currentGroupOwners(group){return [...new Map<string,CoverageOwner>(group.departments.flatMap(department=>recordedRows(department.owners)).map(row=>[row.id,row] as const)).values()];}
-export function primaryGroupOwner(group){return currentGroupOwners(group).find(row=>row.owner_role==='BUSINESS'&&row.primary_owner_flag);}
+export function groupBusinessOwners(group){return currentGroupOwners(group).filter(row=>row.owner_role==='BUSINESS'&&row.user_id);}
 /** Compatibility for a preceding API build: explicitly labelled as this page, never a global total. */
 export function coveragePageTotals(groups){
   const counts={awaiting:0,accepted:0,objected:0,without_accepted_business:0},seen=new Set();
   for(const group of groups){
     const owners=currentGroupOwners(group);
-    if(!owners.some(row=>row.owner_role==='BUSINESS'&&row.primary_owner_flag&&coverageOwnerResponse(row)==='ACCEPT'))counts.without_accepted_business++;
+    const accepted=owners.filter(row=>row.owner_role==='BUSINESS'&&coverageOwnerResponse(row)==='ACCEPT');
+    const missing=group.obligation?.business_owner_unit_id!==null?!accepted.some(row=>row.primary_owner_flag):
+      coverageSections(group).included.some(unit=>!accepted.some(row=>row.org_unit_id===unit.id));
+    if(missing)counts.without_accepted_business++;
     for(const row of owners){if(seen.has(row.id))continue;seen.add(row.id);const key={PENDING:'awaiting',ACCEPT:'accepted',OBJECT:'objected'}[coverageOwnerResponse(row)];if(key)counts[key]++;}
   }
   return counts;

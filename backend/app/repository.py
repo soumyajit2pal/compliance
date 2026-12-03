@@ -281,16 +281,26 @@ def edit_version(db,actor,identifier,payload):
         'message':'Draft source edition saved. Existing clauses are retained; recheck them against the source before submitting for independent review.'}
 
 def create_clause(db, actor, version_id, payload):
-    values = payload.model_dump(exclude={'source_hierarchy', 'item_label'})
+    values = payload.model_dump(exclude={'source_hierarchy', 'item_label', 'manual_chapter_id', 'manual_chapter_name'})
     fields = payload.source_hierarchy.model_dump() if payload.source_hierarchy else {}
     has_hierarchy = any(fields.values())
-    if not has_hierarchy and payload.item_label is None:
+    manual_chapter = bool(payload.manual_chapter_id or payload.manual_chapter_name)
+    if not has_hierarchy and payload.item_label is None and not manual_chapter:
         return add_clause(db, actor, version_id, ClauseInput(**values))
 
     version, instrument = read_version(db, actor, version_id, lock=True)
     actor.require({'AUTHOR'}, instrument['regulatory_owner_unit_id'])
     if version['approval_status'] != 'DRAFT':
         raise HTTPException(409, 'Clauses / Para can only be edited while the edition is Draft.')
+    if manual_chapter:
+        if has_hierarchy or payload.item_label is not None:
+            raise HTTPException(422, 'Use manual placement to choose a chapter and enter the printed clause reference.')
+        if payload.manual_chapter_id and payload.manual_chapter_name:
+            raise HTTPException(422, 'Choose an existing chapter or enter a new chapter name.')
+        if not payload.heading or not payload.source_page_reference:
+            raise HTTPException(422, 'Enter Clause heading and Source page reference.')
+        values['parent_clause_id'] = manual_chapter_parent(db, actor, version_id, payload)
+        return add_clause(db, actor, version_id, ClauseInput(**values))
     if payload.item_label is not None:
         if has_hierarchy or payload.source_clause_reference:
             raise HTTPException(422, 'Use the selected parent and Item label to generate the source clause / para number.')
@@ -318,7 +328,7 @@ def create_clause(db, actor, version_id, payload):
     c = m.regulatory_clause.c
     candidates = {}
     for row in db.execute(sa.select(c.id, c.parent_clause_id, c.source_clause_reference, c.heading, c.heading_only_flag)
-                          .where(c.instrument_version_id == version_id)).mappings():
+                          .where(c.instrument_version_id == version_id, c.clause_status != 'DELETED')).mappings():
         key = import_hierarchy.branch_key(row['parent_clause_id'], row['source_clause_reference'], row['heading'])
         candidates.setdefault(key, []).append(row)
 
@@ -344,6 +354,38 @@ def create_clause(db, actor, version_id, payload):
         raise HTTPException(409, 'This source path already has a clause. Open it in Clauses / Para to edit the wording.')
     values.update(heading=heading, source_clause_reference=reference, parent_clause_id=parent_id)
     return add_clause(db, actor, version_id, ClauseInput(**values))
+
+
+def manual_chapter_parent(db, actor, version_id, payload):
+    # The caller holds the edition lock through lookup, heading creation and clause save.
+    c = m.regulatory_clause.c
+    clauses = {row['id']: row for row in db.execute(
+        sa.select(c.id, c.parent_clause_id, c.source_clause_reference, c.heading, c.heading_only_flag)
+        .where(c.instrument_version_id == version_id, c.clause_status != 'DELETED')).mappings()}
+    chapter_id = payload.manual_chapter_id
+    if chapter_id:
+        if not import_hierarchy.chapter_heading(clauses.get(chapter_id, {})):
+            raise HTTPException(422, 'Choose a chapter from this Draft source edition.')
+    else:
+        chapter_name = payload.manual_chapter_name
+        key = import_hierarchy.branch_key(None, None, chapter_name)
+        matches = [row for row in clauses.values()
+                   if import_hierarchy.branch_key(row['parent_clause_id'], row['source_clause_reference'], row['heading']) == key]
+        headings = [row['id'] for row in matches if import_hierarchy.chapter_heading(row)]
+        if len(headings) > 1:
+            raise HTTPException(409, 'More than one chapter has this name. Select the chapter from the list.')
+        if matches and not headings:
+            raise HTTPException(409, 'A top-level clause already uses this name. Choose an existing chapter or enter another chapter name.')
+        chapter_id = next(iter(headings), None)
+    if payload.parent_clause_id:
+        if not chapter_id or import_hierarchy.branch_root(payload.parent_clause_id, clauses) != chapter_id:
+            raise HTTPException(422, 'Choose a parent clause within the selected chapter in this Draft edition.')
+        return payload.parent_clause_id
+    if chapter_id:
+        return chapter_id
+    heading = ClauseInput(heading=payload.manual_chapter_name, clause_text=payload.manual_chapter_name,
+                          heading_only_flag=True, mandatory_flag=False)
+    return add_clause(db, actor, version_id, heading, generated_heading=True)['id']
 
 
 def child_clause_reference(db, version_id, parent_id, label):

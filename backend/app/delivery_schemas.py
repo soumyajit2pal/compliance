@@ -100,12 +100,19 @@ class EarlyReviewDecision(Input):
 class Decision(Mutation):
     decision:Literal['RETURN','COMPLETE','CANCEL']
     reason:str=Field(min_length=10,max_length=10000)
+    cutover_requirement_confirmed:bool=False
 class CancellationRequest(Mutation):
     approver_id:str=Field(min_length=1,max_length=36)
     reason:str=Field(min_length=10,max_length=10000)
 class CancellationDecision(Mutation):
     decision:Literal['APPROVE','REJECT']
     reason:str=Field(min_length=10,max_length=10000)
+class CutoverSplitReview(Input):
+    expected_revision:int=Field(ge=1)
+    earlier_basis:str=Field(min_length=10,max_length=5000)
+    later_basis:str=Field(min_length=10,max_length=5000)
+    replacement_required:bool
+    revise:bool=False
 class EvidenceInput(Input):
     title:str=Field(min_length=3,max_length=500)
     evidence_type_id:str

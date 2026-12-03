@@ -1,4 +1,5 @@
-import { dateTime, esc,field,button} from '../ui/components.ts';
+import { dateTime, esc,button} from '../ui/components.ts';
+import { guidedField } from '../ui/field-guidance.ts';
 import {icon} from '../ui/icons.ts';
 import {note,table} from '../ui/widgets.ts';
 import {ldapDepartmentState} from '../core/ldap-readiness.ts';
@@ -51,7 +52,9 @@ export function departmentGate(data, refresh = null) {
   const explanation = rejected && currentRequest?.decision_reason
     ? `<p class="review-reason"><strong>Decision reason</strong>${esc(currentRequest.decision_reason)}</p>` : '';
   const reconsider = rejected && data.can_request ? `<form id="employee-profile-request">
-    ${field('New explanation','<textarea name="reason" required minlength="3" maxlength="1000" rows="3"></textarea>')}
+    ${guidedField('New explanation','<textarea name="reason" required minlength="3" maxlength="1000" rows="3"></textarea>',
+      'Read the decision reason and tell the independent administrator which details to reconsider and why.',
+      'My department transfer took effect last Monday. The updated personnel record confirms Retail Banking as my current department.')}
     <p class="inline-error" id="form-error" role="alert"></p><button class="btn primary" type="submit">Request reconsideration</button></form>` : '';
   return `<section class="ldap-department-gate review-page" aria-labelledby="employee-review-title">
     <header class="review-status"><span class="review-status-icon" aria-hidden="true">${icon(symbol)}</span><div>

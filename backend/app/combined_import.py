@@ -2,7 +2,7 @@
 
 Source rows stay immutable. Batch reconciliation notes hold the versioned source
 manifest; validation JSON records workbook references and their resolved lineage.
-No business target or document row is created before independently validated load.
+Business records and documents are created only when the uploading Author saves the Drafts.
 """
 import hashlib
 import json
@@ -12,11 +12,11 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from openpyxl.utils import get_column_letter
 
-from . import models as m, repository as repo,business_ids, combined_family_links, import_hierarchy, notification_families
+from . import models as m, repository as repo,business_ids, combined_family_links, import_hierarchy, migration_work
 from .access import actor_for
 from .events import audit, new_id, now
 from .import_template import canonical_header, CLAUSES_SHEET, CLAUSE_FIELDS, FIELDS, FAMILY_FIELDS
-from .schemas import ClauseInput, InstrumentInput, FamilyLinkInput
+from .schemas import ClauseInput, InstrumentInput
 from .source_documents import inspect_source, preserve_bytes, save_document
 from .storage import stored_path
 from .clause_wording import hydrate_wording
@@ -126,6 +126,7 @@ def reuse_existing_headings(clauses, existing, parent_refs):
         reference = row['source_clause_reference']
         candidates[import_hierarchy.branch_key(row['parent_clause_id'], reference, row['heading'])].append(row)
     resolved = {ref: row['id'] for ref, row in parent_refs.items()}
+    chapter_refs = {row.get('manual_chapter_reference') for row in clauses}
     for row in sorted(clauses, key=lambda item: item.get('load_order', len(clauses))):
         parent = row['parent_reference']
         if not row.get('hierarchy_path') or row['errors'] or (parent and parent not in resolved):
@@ -133,6 +134,12 @@ def reuse_existing_headings(clauses, existing, parent_refs):
         values = row['normalised']
         reference = values['source_clause_reference']
         matches = candidates[import_hierarchy.branch_key(resolved.get(parent), reference, values['heading'])]
+        if matches and row['clause_reference'] in chapter_refs and row.get('generated_heading'):
+            headings = [match for match in matches if import_hierarchy.chapter_heading(match)]
+            if not headings:
+                row['errors'].append('An existing top-level clause already uses this chapter name.')
+                continue
+            matches = headings
         if matches and not row.get('generated_heading'):
             row['errors'].append('This hierarchy path already contains a clause in the Draft. Edit the existing clause or import a different path.')
         elif len(matches) > 1:
@@ -142,7 +149,35 @@ def reuse_existing_headings(clauses, existing, parent_refs):
             resolved[row['clause_reference']] = matches[0]['id']
 
 
-def plan(db, uploader, rows, sources, *, batch_id=None, loaded_targets=None, storage=None, check_attached=False):
+def validate_manual_chapters(clauses, existing, parent_refs):
+    manual = [row for row in clauses if row.get('manual_chapter_reference')]
+    if not manual:
+        return
+    existing = {row['id']: row for row in existing}
+    roots = {}
+    chapters = {}
+    for row in sorted((row for row in clauses if 'load_order' in row), key=lambda row: row['load_order']):
+        ref = row['clause_reference']
+        parent = row['parent_reference']
+        retained = row.get('existing_heading_id')
+        if retained:
+            roots[ref] = import_hierarchy.branch_root(retained, existing)
+        elif parent in roots:
+            roots[ref] = roots[parent]
+        elif parent in parent_refs:
+            roots[ref] = import_hierarchy.branch_root(parent_refs[parent]['id'], existing)
+        elif not parent:
+            roots[ref] = ref
+        if row.get('generated_heading') and not parent and not row['errors']:
+            chapters[ref] = roots.get(ref)
+    for row in manual:
+        chapter = chapters.get(row['manual_chapter_reference'])
+        if not chapter or roots.get(row['clause_reference']) != chapter:
+            row['errors'].append('Choose a Parent clause reference within the named chapter in this Draft edition.')
+
+
+def plan(db, uploader, rows, sources, *, batch_id=None, loaded_targets=None, storage=None, check_attached=False,
+         ignore_reservations=()):
     from .migration_service import normalise
     results = []
     hierarchy = import_hierarchy.project(rows)
@@ -152,17 +187,21 @@ def plan(db, uploader, rows, sources, *, batch_id=None, loaded_targets=None, sto
     source_by_name = {s['file_name']: s for s in sources}
     reserved = set()
     has_clauses = any(sheet == CLAUSES_SHEET or canonical(raw).get('entity_type') == 'clause' for sheet, _, raw in rows)
-    prior = sa.select(m.migration_row.c.validation_errors).where(
-        m.migration_row.c.validation_status.in_(['CONTENT_VALIDATION_PENDING', 'MIGRATION_READY', 'LOADED']))
+    prior = sa.select(m.migration_row.c.id, m.migration_row.c.validation_errors).join(
+        m.migration_batch, m.migration_batch.c.id == m.migration_row.c.batch_id).where(
+        m.migration_row.c.validation_status.in_((*migration_work.SAVE_READY_STATUSES, 'LOADED')),
+        m.migration_batch.c.record_status != migration_work.REPLACEMENT_PENDING)
     if batch_id:
         prior = prior.where(m.migration_row.c.batch_id != batch_id)
-    for value in db.execute(prior).scalars():
+    for row_id, value in db.execute(prior):
+        if row_id in ignore_reservations:
+            continue
         previous = json.loads(value or '{}')
         existing_target = previous.get('entity_type') == 'instrument' and previous.get('normalised', {}).get('version_id')
         if not previous.get('errors') and previous.get('fingerprint') and not existing_target:
             reserved.add(previous['fingerprint'])
     for sheet, number, raw in rows:
-        data = canonical(raw)
+        original_fields = data = canonical(raw)
         duplicate_headers = len(data) != len(raw)
         kind = 'clause' if sheet in {CLAUSES_SHEET, import_hierarchy.GENERATED_SHEET} else data.get('entity_type', 'instrument').lower()
         generated = False
@@ -177,8 +216,10 @@ def plan(db, uploader, rows, sources, *, batch_id=None, loaded_targets=None, sto
             'clause_reference': data.get('clause_import_reference', ''),
             'parent_reference': data.get('parent_import_reference', ''), 'source': raw}
         result['errors'].extend(hierarchy_errors)
-        if (sheet, number) in hierarchy:
+        if (sheet, number) in hierarchy and import_hierarchy.placement(data) != import_hierarchy.MANUAL:
             result['hierarchy_path'] = list(import_hierarchy.path_for(data))
+        if data.get('manual_chapter_reference'):
+            result['manual_chapter_reference'] = data['manual_chapter_reference']
         if generated:
             result['generated_heading'] = True
         results.append(result)
@@ -198,7 +239,7 @@ def plan(db, uploader, rows, sources, *, batch_id=None, loaded_targets=None, sto
         if not reference or len(reference) > 100:
             result['errors'].append('Enter an Import reference up to 100 characters')
         allowed = {f[0] for f in (CLAUSE_FIELDS if kind == 'clause' else FIELDS)} | {'entity_type'}
-        unknown = [str(k) for k, v in data.items() if v and k not in allowed]
+        unknown = [str(k) for k, v in original_fields.items() if v and k not in allowed]
         if unknown:
             result['errors'].append('Unsupported populated columns: ' + ', '.join(unknown))
         if kind == 'instrument':
@@ -222,7 +263,8 @@ def plan(db, uploader, rows, sources, *, batch_id=None, loaded_targets=None, sto
                             'import_reference', 'source_edition', 'existing_instrument_code', 'source_record_id'}):
                         result['errors'].append('For an existing Draft, fill only Import reference, Source edition, Existing instrument code and optional Existing register reference')
                     existing_clauses = [dict(r) for r in db.execute(sa.select(m.regulatory_clause).where(
-                        m.regulatory_clause.c.instrument_version_id == version['id']).order_by(m.regulatory_clause.c.id)).mappings()]
+                        m.regulatory_clause.c.instrument_version_id == version['id'],
+                        m.regulatory_clause.c.clause_status != 'DELETED').order_by(m.regulatory_clause.c.id)).mappings()]
                     hydrate_wording(db, existing_clauses)
                     result['normalised'] = {'version_id': version['id'], 'instrument_id': target,
                         'title': instrument['title'], 'source_document_id': version['source_document_id']}
@@ -371,6 +413,7 @@ def plan(db, uploader, rows, sources, *, batch_id=None, loaded_targets=None, sto
                 if not indegree[id(child)]:
                     queue.append(child)
         reuse_existing_headings(clauses, record.get('existing_clauses'), existing_parents)
+        validate_manual_chapters(clauses, record.get('existing_clauses', ()), existing_parents)
         for clause in clauses:
             if indegree[id(clause)]:
                 clause['errors'].append('Parent clause hierarchy contains a cycle or depends on one')
@@ -396,7 +439,8 @@ def plan(db, uploader, rows, sources, *, batch_id=None, loaded_targets=None, sto
     return results
 
 
-def stage(db, actor, filename, data, rows, source_system, storage, source_files):
+def stage(db, actor, filename, data, rows, source_system, storage, source_files, *, replacement=None,
+          ignore_reservations=()):
     if len(source_files) > MAX_ATTACHMENTS or len(data) + sum(len(v) for _, v in source_files) > MAX_BUNDLE_BYTES:
         raise HTTPException(422, f'Import up to {MAX_ATTACHMENTS} source files and {MAX_BUNDLE_MIB} MiB in total.')
     sources, filenames = [], set()
@@ -411,22 +455,26 @@ def stage(db, actor, filename, data, rows, source_system, storage, source_files)
         raise HTTPException(422, 'These source files are not referenced in Regulatory records: ' + ', '.join(sorted(unused)))
     workbook_hash = hashlib.sha256(data).hexdigest()
     bundle_hash = digest([workbook_hash, sorted((s['file_name'], s['file_hash']) for s in sources)])
-    if db.execute(sa.select(m.migration_batch.c.id).where(m.migration_batch.c.file_hash == bundle_hash)).first():
+    if db.execute(sa.select(m.migration_batch.c.id).where(m.migration_batch.c.file_hash == bundle_hash,
+            m.migration_batch.c.record_status != migration_work.DISCARDED)).first():
         raise HTTPException(409, 'This exact workbook and source bundle has already been staged. Open its existing batch.')
     if any(sheet == import_hierarchy.GENERATED_SHEET for sheet, _, _ in rows):
         raise HTTPException(422, 'Generated headings is reserved for headings created by the portal.')
     rows = import_hierarchy.expand(rows)
-    profiles = plan(db, actor, rows, sources, storage=storage)
+    profiles = plan(db, actor, rows, sources, storage=storage, ignore_reservations=ignore_reservations)
     identifier = new_id()
     notes = {'format': FORMAT, 'workbook_sha256': workbook_hash, 'sources': sources}
+    if replacement:
+        notes['replacement'] = replacement
     db.execute(m.migration_batch.insert().values(id=identifier, code='MIG-' + identifier[:12], source_file=filename,
         file_hash=bundle_hash, uploaded_by=actor.id, uploaded_at=now(), source_count=len(rows),
-        pending_count=len(rows), record_status='PROFILED', reconciliation_notes=json.dumps(notes)))
+        pending_count=len(rows), record_status=migration_work.REPLACEMENT_PENDING if replacement else 'PROFILED',
+        reconciliation_notes=json.dumps(notes)))
     for (sheet, number, raw), profile in zip(rows, profiles):
         legacy = hashlib.sha256((bundle_hash + ':' + sheet + ':' + str(number)).encode()).hexdigest()
         db.execute(m.migration_row.insert().values(id=new_id(), batch_id=identifier, sheet_name=sheet,
             row_number=number, source_system=source_system, legacy_id=legacy, source_payload=json.dumps(raw, default=str),
-            validation_status='CORRECTION_REQUIRED' if profile['errors'] else 'CONTENT_VALIDATION_PENDING',
+            validation_status='CORRECTION_REQUIRED' if profile['errors'] else migration_work.READY,
             validation_errors=json.dumps(profile)))
     preserve_bytes(db, storage, identifier, filename, data, staging=True)
     for source, (_, content) in zip(sources, source_files):
@@ -485,7 +533,8 @@ def preview(db, actor, batch, rows):
         if record and record['profile'].get('family_link'):
             groups[-1]['family_link'] = record['profile']['family_link']
             groups[-1]['family_proposal'] = record['profile'].get('family_proposal')
-    sources = {s['id']: s for s in notes['sources']}
+    removed_sources = set(notes.get('discarded_source_ids', ()))
+    sources = {s['id']: s for s in notes['sources'] if s['id'] not in removed_sources}
     for row in rows:
         source = row['profile'].get('source_document')
         if source:
@@ -494,7 +543,7 @@ def preview(db, actor, batch, rows):
         'groups': groups, 'entity_counts': dict(Counter(r['profile']['entity_type'] for r in rows))}
 
 
-def fresh_plan(db, batch, rows, storage):
+def fresh_plan(db, batch, rows, storage, *, ignore_reservations=()):
     notes = manifest(batch)
     if storage:
         workbook = stored_path(storage, batch['id'], batch['source_file'], staging=True)
@@ -502,7 +551,8 @@ def fresh_plan(db, batch, rows, storage):
                 notes['workbook_sha256'], sorted((s['file_name'], s['file_hash']) for s in notes['sources'])]) != batch['file_hash']:
             raise HTTPException(409, 'The original workbook or source manifest failed its integrity check.')
     return plan(db, actor_for(db, batch['uploaded_by']), row_data(rows), notes['sources'],
-        batch_id=batch['id'], loaded_targets=loaded_targets(rows), storage=storage, check_attached=True)
+        batch_id=batch['id'], loaded_targets=loaded_targets(rows), storage=storage, check_attached=True,
+        ignore_reservations=ignore_reservations)
 
 
 def loaded_targets(rows):
@@ -511,7 +561,6 @@ def loaded_targets(rows):
 
 
 def reprofile(db, actor, batch, storage):
-    from . import migration_work
     if actor.id != batch['uploaded_by']:
         raise HTTPException(403, 'Only the uploading Author can refresh this combined import.')
     rows = batch_rows(db, batch['id'], lock=True)
@@ -521,65 +570,59 @@ def reprofile(db, actor, batch, storage):
         if row['validation_status'] == 'LOADED':
             continue
         db.execute(m.migration_row.update().where(m.migration_row.c.id == row['id']).values(
-            validation_status='CORRECTION_REQUIRED' if profile['errors'] else 'CONTENT_VALIDATION_PENDING',
+            validation_status='CORRECTION_REQUIRED' if profile['errors'] else migration_work.READY,
             validation_errors=json.dumps(profile)))
         count += 1
     audit(db, actor, 'migration', batch['id'], 'SOURCE_REPROFILED', new={'rows': count})
-    migration_work.request_review(db, batch['id'], actor.id,
-        already_pending=any(row['validation_status'] == migration_work.PENDING for row in rows))
     return {'profiled': count}
 
 
-def validate(db, actor, batch, storage):
-    rows = batch_rows(db, batch['id'], lock=True)
-    profiles = fresh_plan(db, batch, rows, storage)
-    count = 0
-    for row, profile in zip(rows, profiles):
-        if row['validation_status'] == 'LOADED':
-            continue
-        status = 'CORRECTION_REQUIRED'
-        if not profile['errors']:
-            profile.update(validated_by=actor.id, validated_at=now().isoformat())
-            status = 'MIGRATION_READY'
-            count += 1
-        db.execute(m.migration_row.update().where(m.migration_row.c.id == row['id']).values(
-            validation_status=status, validation_errors=json.dumps(profile)))
-    audit(db, actor, 'migration', batch['id'], 'CONTENT_VALIDATED', new={'ready_rows': count})
-    return {'validated': count}
-
-
-def approval_snapshot(profile):
+def preview_snapshot(profile):
     return {k: v for k, v in profile.items() if k not in {'validated_by', 'validated_at'}}
 
 
 def load(db, actor, batch, storage, payload=None):
     if actor.id != batch['uploaded_by']:
-        raise HTTPException(403, 'Only the uploading Author can load this combined import.')
+        raise HTTPException(403, 'Only the uploading Author can save this combined import as Drafts.')
     rows = batch_rows(db, batch['id'], lock=True)
-    selected = {json.loads(r['validation_errors'])['group_reference'] for r in rows if r['validation_status'] == 'MIGRATION_READY'}
-    if not selected:
-        raise HTTPException(409, 'No complete migration-ready groups. Correct errors and obtain independent content validation first.')
-    for version_id in sorted({json.loads(r['validation_errors']).get('normalised', {}).get('version_id')
-            for r in rows if r['validation_status'] == 'MIGRATION_READY'} - {None}):
+    saved_profiles = {row['id']: json.loads(row['validation_errors']) for row in rows}
+    ready = set()
+    blocked = set()
+    for row in rows:
+        profile = saved_profiles[row['id']]
+        reference = profile['group_reference']
+        if row['validation_status'] in migration_work.SAVE_READY_STATUSES and not profile['errors']:
+            ready.add(reference)
+        else:
+            blocked.add(reference)
+    ready -= blocked
+    references = payload.group_references if payload else None
+    selected = ready if references is None else set(references)
+    if not selected or selected - ready:
+        raise HTTPException(409, 'Choose complete groups marked Ready to save. Correct any findings in the preview first.')
+    versions = {profile['normalised'].get('version_id') for profile in saved_profiles.values()
+                if profile['group_reference'] in selected}
+    for version_id in sorted(versions - {None}):
         repo.read_version(db, actor, version_id, lock=True)
     profiles = fresh_plan(db, batch, rows, storage)
     groups = defaultdict(list)
     for row, profile in zip(rows, profiles):
         if profile.get('group_reference') in selected:
-            previous = json.loads(row['validation_errors'])
-            if row['validation_status'] != 'MIGRATION_READY' or profile['errors'] or not previous.get('validated_by') or previous['validated_by'] == actor.id or approval_snapshot(profile) != approval_snapshot(previous):
-                raise HTTPException(409, f"{row['sheet_name']} row {row['row_number']} changed eligibility. Refresh validation preview and obtain independent content validation again.")
+            previous = saved_profiles[row['id']]
+            if profile['errors'] or preview_snapshot(profile) != preview_snapshot(previous):
+                raise HTTPException(409, f"{row['sheet_name']} row {row['row_number']} changed since preview. Refresh validation preview before saving.")
             groups[profile['group_reference']].append((row, profile))
     relationships = [(row, profile) for members in groups.values() for row, profile in members if profile.get('family_link')]
-    if relationships and (not payload or not payload.reviewer_id or not payload.approver_id
-                          or len({actor.id, payload.reviewer_id, payload.approver_id}) != 3):
-        raise HTTPException(422, 'Choose an independent Compliance Reviewer and Final Approver for the notification proposals.')
+    instruments = loaded_targets(rows)
+    for _, profile in relationships:
+        link = profile['family_link']
+        if not link.get('parent_id') and link['parent_reference'] not in selected and link['parent_reference'] not in instruments:
+            raise HTTPException(409, 'Select the parent notification group too, or save that group before saving its linked notification.')
     # Verify every selected file before making any business target.
     for members in groups.values():
         for _, profile in members:
             if profile.get('source_attachment'):
                 read_attachment(storage, profile['source_attachment'])
-    instruments = loaded_targets(rows)
     updates = {}
     for reference, members in groups.items():
         record_row, record = next((r, p) for r, p in members if p['entity_type'] == 'instrument')
@@ -615,33 +658,27 @@ def load(db, actor, batch, storage, payload=None):
             targets[row['id']] = ('clause', created['id'])
         for row, profile in members:
             kind, target = targets[row['id']]
-            previous = json.loads(row['validation_errors'])
+            previous = saved_profiles[row['id']]
             previous.update(target_instrument_id=instrument_id, target_version_id=version_id,
                 loaded_source_document_id=loaded_document_id)
             updates[row['id']] = (kind, target, previous)
     for row, profile in relationships:
         link = profile['family_link']
-        child_id = instruments[profile['group_reference']]
         parent_id = link.get('parent_id') or instruments.get(link['parent_reference'])
         if not parent_id:
             raise HTTPException(409, 'The parent notification is unavailable. Refresh the validation preview and try again.')
-        proposal = notification_families.propose_link(db, actor, parent_id, FamilyLinkInput(
-            child_id=child_id, relationship_type=link['relationship_type'], effective_from=link['effective_from'],
-            reviewer_id=payload.reviewer_id, approver_id=payload.approver_id,
-            basis=f"Reviewed import {batch['code']}, Regulatory records row {row['row_number']}. Parent notification {link['parent_reference']}."))
-        updates[row['id']][2]['family_proposal'] = {'id': proposal['id'], 'instrument_id': child_id}
+        updates[row['id']][2]['family_link'] = {**link, 'parent_id': parent_id}
     for identifier, (kind, target, lineage) in updates.items():
         db.execute(m.migration_row.update().where(m.migration_row.c.id == identifier).values(
             validation_status='LOADED', target_entity_type=kind, target_entity_id=target,
             loaded_at=now(), validation_errors=json.dumps(lineage)))
     loaded = db.execute(sa.select(sa.func.count()).select_from(m.migration_row).where(
         m.migration_row.c.batch_id == batch['id'], m.migration_row.c.validation_status == 'LOADED')).scalar_one()
+    pending = len(rows) - loaded
     db.execute(m.migration_batch.update().where(m.migration_batch.c.id == batch['id']).values(
-        loaded_count=loaded, pending_count=batch['source_count'] - loaded,
-        record_status='LOADED' if loaded == batch['source_count'] else 'PARTIALLY_LOADED'))
+        loaded_count=loaded, pending_count=pending,
+        record_status='PARTIALLY_LOADED' if pending else 'LOADED'))
     result = {'loaded': len(updates), 'groups': len(groups)}
-    if relationships:
-        result['family_proposals'] = len(relationships)
     audit(db, actor, 'migration', batch['id'], 'DRAFT_ROWS_LOADED',
-        new={'loaded_rows': result['loaded'], 'groups': result['groups'], 'family_proposals': len(relationships)})
+        new={'loaded_rows': result['loaded'], 'groups': result['groups'], 'retained_family_links': len(relationships)})
     return result

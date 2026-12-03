@@ -142,7 +142,12 @@ def subject(db, actor, kind, identifier):
         return row['code'], row['title'], f"notification-families/{row['id']}?proposal={identifier}", unit
     if kind == 'obligation':
         row = obligations.read(db, actor, identifier)
-        return row['code'], row['title'], f'obligations/{identifier}?tab=workflow', row['business_owner_unit_id']
+        department = row['business_owner_unit_id']
+        if department is None:
+            assessments = obligations.rows(db, m.obligation_applicability, identifier)
+            from .department_ownership import business_departments
+            department = tuple(business_departments(row, assessments)) or row['regulatory_owner_unit_id']
+        return row['code'], row['title'], f'obligations/{identifier}?tab=workflow', department
     if kind == 'evidence':
         row = delivery.evidence_read(db, actor, identifier)
         return row['code'], row['title'], f'evidence/{identifier}', None

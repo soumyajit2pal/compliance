@@ -18,6 +18,7 @@ import { installSearchableSelects } from './ui/searchable-select.ts';
 import { regulationRegisterHandlers } from './features/regulation-registers.ts';
 import { obligationHandlers,installObligationEditorEvents } from './features/obligations.ts';
 import { deliveryHandlers } from './features/delivery.ts';
+import { reportHandlers } from './features/report-dashboard.ts';
 import { auditTrailHandlers } from './features/audit-trail.ts';
 
 import {controlHandlers} from './features/controls.ts';
@@ -40,6 +41,7 @@ const features = [
   delegationHandlers,
   controlHandlers,
   deliveryHandlers,
+  reportHandlers,
   authHandlers,
   repositoryHandlers,
   migrationHandlers,

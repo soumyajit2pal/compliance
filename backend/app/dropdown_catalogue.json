@@ -17,7 +17,6 @@
   ],
   "approver_id": [
     "features/delivery.ts",
-    "features/migration.ts",
     "features/notification-families.ts",
     "features/obligations.ts",
     "features/repository/interpretations.ts",
@@ -57,10 +56,6 @@
   ],
   "auth_type": [
     "features/employee-settings.ts"
-  ],
-  "business_owner_unit_id": [
-    "features/obligation-setup.ts",
-    "features/obligations.ts"
   ],
   "ca_certificate_action": [
     "features/settings.ts"
@@ -105,10 +100,10 @@
   ],
   "criticality": [
     "features/action-tracker.ts",
-    "features/delivery.ts",
     "features/masters.ts",
     "features/obligation-setup.ts",
-    "features/obligations.ts"
+    "features/obligations.ts",
+    "features/report-dashboard.ts"
   ],
   "customer_segment_id": [
     "features/masters.ts",
@@ -134,7 +129,14 @@
     "features/delivery.ts",
     "features/obligations.ts",
     "features/regulation-registers.ts",
+    "features/report-dashboard.ts",
     "src/components/obligation-workspace.tsx"
+  ],
+  "department_named_owner": [
+    "features/obligation-department-owners.ts"
+  ],
+  "department_owner_role": [
+    "features/obligation-department-owners.ts"
   ],
   "designer_form": [
     "features/dropdowns.ts"
@@ -146,8 +148,8 @@
     "features/dropdowns.ts"
   ],
   "domain": [
-    "features/delivery.ts",
-    "features/obligations.ts"
+    "features/obligations.ts",
+    "features/report-dashboard.ts"
   ],
   "domain_id": [
     "features/notification-families.ts",
@@ -233,6 +235,9 @@
   "lookup": [
     "features/masters.ts"
   ],
+  "manual_chapter_id": [
+    "features/clause-dialog.ts"
+  ],
   "mapping_status": [
     "features/controls.ts"
   ],
@@ -258,13 +263,10 @@
     "features/notification-families.ts"
   ],
   "owner": [
-    "features/delivery.ts",
     "features/obligations.ts",
     "features/regulation-registers.ts",
+    "features/report-dashboard.ts",
     "src/components/obligation-workspace.tsx"
-  ],
-  "owner_role": [
-    "features/obligations.ts"
   ],
   "owner_unit_id": [
     "features/masters.ts"
@@ -334,8 +336,10 @@
   "result": [
     "features/delivery.ts"
   ],
+  "review_status": [
+    "features/obligations.ts"
+  ],
   "reviewer_id": [
-    "features/migration.ts",
     "features/notification-families.ts",
     "features/repository/interpretations.ts",
     "features/repository/mutations.ts"
@@ -378,9 +382,9 @@
     "features/action-tracker.ts",
     "features/clauses.ts",
     "features/controls.ts",
-    "features/delivery.ts",
     "features/email-settings.ts",
-    "features/obligations.ts"
+    "features/obligations.ts",
+    "features/report-dashboard.ts"
   ],
   "supersedes_evidence_id": [
     "features/delivery.ts"
@@ -415,17 +419,14 @@
   "user_access_status": [
     "features/users.ts"
   ],
-  "user_id": [
-    "features/obligations.ts"
-  ],
   "wizard_final_approver": [
     "features/obligation-setup.ts"
   ],
   "wizard_instrument_id": [
     "features/obligation-setup.ts"
   ],
-  "wizard_primary_business_owner": [
-    "features/obligation-accountability.ts"
+  "wizard_regulatory_owner": [
+    "features/obligations.ts"
   ],
   "workflow_decision": [
     "features/audit-trail.ts"

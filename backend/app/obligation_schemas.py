@@ -1,7 +1,7 @@
 """Week 4 contracts. Approval identity and status are never client-controlled."""
 from datetime import date
 from typing import Literal
-from pydantic import Field,model_validator
+from pydantic import Field,ValidationInfo,field_validator,model_validator
 from pydantic.json_schema import SkipJsonSchema
 from .schemas import Input
 
@@ -27,16 +27,25 @@ class Applicability(Input):
     customer_segment_id:str|None=None
     geography_id:str|None=None
     applicability_status:Literal['APPLICABLE','PARTIALLY_APPLICABLE','NOT_APPLICABLE']
-    basis:str=Field(min_length=10,max_length=10000)
+    basis:str|None=Field(default=None,max_length=10000,validate_default=True)
     conditions:str|None=Field(default=None,max_length=20000)
     next_review_date:date
 
+    @field_validator('basis')
+    @classmethod
+    def assessment_reason(cls,value:str|None,info:ValidationInfo)->str|None:
+        status=info.data.get('applicability_status')
+        length=len(value or '')
+        if status=='NOT_APPLICABLE' and length<20:
+            raise ValueError('Not applicable requires a substantive justification (at least 20 characters).')
+        if (status=='PARTIALLY_APPLICABLE' or value) and length<10:
+            raise ValueError('Enter a reason with at least 10 characters.')
+        return value or None
+
     @model_validator(mode='after')
-    def justification(self):
+    def activity_scope(self):
         if self.applicability_status=='PARTIALLY_APPLICABLE' and len((self.conditions or '').strip())<10:
             raise ValueError('Partial applicability requires conditions identifying the applicable component and limitations.')
-        if self.applicability_status=='NOT_APPLICABLE' and len(self.basis)<20:
-            raise ValueError('Not applicable requires a substantive justification (at least 20 characters).')
         return self
 
 
@@ -69,7 +78,7 @@ class ObligationInput(Input):
     reporting_required_flag:bool=False
     retention_required_flag:bool=False
     regulatory_owner_unit_id:str|None=None
-    business_owner_unit_id:str
+    business_owner_unit_id:SkipJsonSchema[str|None]=None
     compliance_reviewer_user_id:str
     effective_from:date
     effective_to:date|None=None
@@ -120,7 +129,7 @@ class Revision(Input):
 class OwnershipChange(Revision):
     expected_revision:int=Field(ge=1)
     regulatory_owner_unit_id:str|None=None
-    business_owner_unit_id:str
+    business_owner_unit_id:SkipJsonSchema[str|None]=None
     compliance_reviewer_user_id:str
     owners:list[Owner]=Field(max_length=100)
     approver_id:str|None=None

@@ -3,12 +3,31 @@ import {state} from '../core/state.ts';
 import {date,esc,field,input,ref,select,title} from '../ui/components.ts';
 import {referenceAssignee} from '../ui/reference-options.ts';
 import {note} from '../ui/widgets.ts';
+import {guidedField} from '../ui/field-guidance.ts';
 import {workAndCheckGuide} from './work-context.ts';
 
 const required='required';
 export const workDescriptionAttributes='required minlength="10" maxlength="20000"';
 export const inputDate=(value)=>String(value||'').slice(0,10);
 const assignmentCheckGuide=note('<strong>How to assign this work</strong>'+workAndCheckGuide);
+
+const assignmentGuidance={
+  'Named owner': ['Choose the person who will do the work, record the outcome and submit proof for this assignment.', 'Choose the Deposit Operations officer who runs the monthly reconciliation.'],
+  'Independent Compliance reviewer': ['Choose an eligible person who can independently review the outcome and proof. The reviewer must differ from the owner and assigner.', 'Use the Compliance officer who checks the reconciliation evidence and returns incomplete work for correction.'],
+  'Escalate to': ['Choose the eligible person who receives an escalation if the work or its proof review is overdue.', 'Choose the Deposit Operations lead to follow up if the month-end reconciliation is late.'],
+  'Type of work': ['Describe the purpose of this assignment. Use Implementation to put a requirement into effect, Periodic review for recurring work, Corrective to fix a gap, or Follow-up to confirm progress.', 'Choose Periodic review for a reconciliation that runs every month.'],
+  'Priority': ['Set the urgency of this work item so teams can review it alongside other assignments.', 'Choose High for a time-sensitive correction to a customer disclosure.'],
+  'Evidence type': ['Choose the category of proof the owner is expected to submit. If you link a reusable check, use the evidence type required by that check.', 'For an exception report exported from the banking system, use the bank’s configured evidence type for system reports.'],
+  'Period starts': ['The reporting period is the activity window the outcome and proof must cover. Enter its first and last days in the period fields.', 'For the January reconciliation, enter 1 January as the start and 31 January as the end.'],
+  'Internal target date': ['Set the bank’s deadline for the assignment. It must be on or after the period end and within any applicable approved regulatory deadline.', 'For a period ending 31 January with a regulatory deadline of 15 February, set an internal target of 7 February.'],
+  'Work instructions': ['Describe the action this department should carry out and any activity limits it needs to follow.', 'Reconcile January suspense-account entries and record any item outstanding more than seven days.'],
+  'Proof instructions': ['Describe which evidence will let an independent reviewer verify the work and its reporting period.', 'Attach the January reconciliation report and the signed exception log.'],
+} as const;
+
+export function assignmentField(label:keyof typeof assignmentGuidance,control:string){
+  const [context,example]=assignmentGuidance[label];
+  return guidedField(label,control,context,example);
+}
 
 export function assignmentChecks(mappings,selectedIds:string[]=[]){
   const checks=mappings.filter(mapping=>mapping.control_status==='IMPLEMENTED');
@@ -37,16 +56,17 @@ export function assignmentValidationNotice(required:boolean){
 export const assignmentRoles=(obligation,unit,roles)=>Promise.all(roles.map(role=>
   api('/actions/assignees?'+new URLSearchParams({obligation_id:obligation,unit_id:unit,role}))));
 export const assignmentPeople=(obligation,unit,owners,reviewers,selection)=>[
-  field('Named owner',select('owner_user_id',owners,selection.owner_user_id,'option_label',
+  assignmentField('Named owner',select('owner_user_id',owners,selection.owner_user_id,'option_label',
     required+' '+referenceAssignee('OWNER','',false,unit,obligation))),
-  field('Independent Compliance reviewer',select('reviewer_user_id',reviewers.filter(user=>user.id!==state.identity.user.id),
+  assignmentField('Independent Compliance reviewer',select('reviewer_user_id',reviewers.filter(user=>user.id!==state.identity.user.id),
     selection.reviewer_user_id,'full_name',required+' '+referenceAssignee('REVIEWER','',true,unit,obligation))),
 ].join('');
 
-export function assignmentDateField(label:string,name:string,value:string,minimum='',maximum='',error='',prefix='delivery',edited=false){
+export function assignmentDateField(label:string,name:string,value:string,minimum='',maximum='',error='',prefix='delivery',edited=false,locked=false){
   const errorId=prefix+'-'+name+'-error';
   const limits=`${minimum?` min="${esc(minimum)}"`:''}${maximum?` max="${esc(maximum)}"`:''}`;
-  return `<div>${field(label,input(name,value,'date',`required${limits} aria-describedby="${errorId}"${error?' aria-invalid="true"':''}${edited?' data-target-edited="1"':''}`))}
+  const control=input(name,value,'date',`${locked?'readonly':'required'}${limits} aria-describedby="${errorId}"${error?' aria-invalid="true"':''}${edited?' data-target-edited="1"':''}`);
+  return `<div>${name==='due_date'?guidedField(label,control,...assignmentGuidance['Internal target date']):field(label,control)}
     <span id="${errorId}" class="delivery-date-error" data-assignment-date-error="${esc(name)}" aria-live="polite">${esc(error)}</span></div>`;
 }
 

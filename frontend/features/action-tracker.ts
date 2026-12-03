@@ -11,6 +11,7 @@ import { table,tablePanel } from '../ui/widgets.ts';
 import { icon } from '../ui/icons.ts';
 import { deliveryPhase } from '../core/delivery-progress.ts';
 import { workResponsible } from './delivery-progress.ts';
+import { workCutoverBadge, workCutoverNextStep } from './work-cutover.ts';
 
 const stages=[['OPEN','Open'],['IN_PROGRESS','In progress'],['PENDING_VALIDATION','In review'],['COMPLETED','Completed']];
 const statuses=[...stages,['DRAFT','Draft'],['CANCELLED','Cancelled']];
@@ -31,20 +32,22 @@ function initials(name){return String(name||'?').split(/\s+/).filter(Boolean).sl
 function criticality(action){return String(action.criticality||action.priority||'MEDIUM');}
 function criticalTag(action){const level=criticality(action);return `<span class="at-criticality" data-level="${esc(level)}" title="Obligation criticality: ${esc(title(level))}"><span aria-hidden="true">◆</span>${esc(title(level))}</span>`;}
 function nextAction(action,phase){
+ const cutoverStep=!action.cancellation_pending && workCutoverNextStep(action.cutover);
+ if(cutoverStep)return cutoverStep;
  if(phase.key==='PENDING_VALIDATION'&&action.retained_validation_required_flag)return 'Open work to see the current review step';
  const name=workResponsible(action,phase.role);
  return phase.next+(name?' · '+name:'');
 }
 function workStatus(action){
  const phase=deliveryPhase(action);
- return `<div class="at-work-stage">${statusTag(phase.label,phase.tone)}<small><span class="sr-only">Next step </span>${esc(nextAction(action,phase))}</small>${reviewedThrough(action)}</div>`;
+ return `<div class="at-work-stage">${statusTag(phase.label,phase.tone)}${workCutoverBadge(action.cutover)}<small><span class="sr-only">Next step </span>${esc(nextAction(action,phase))}</small>${reviewedThrough(action)}</div>`;
 }
 function reviewedThrough(action){
  return action.reviewed_through?`<small>Reviewed through ${esc(dueDate(action.reviewed_through))}</small>`:'';
 }
 function card(action,query){
  const owner=ref('user',action.owner_user_id),department=ref('organisational_unit',action.owner_unit_id);
- return `<a class="at-card" href="#${esc(actionHref(action,query))}" data-action-id="${esc(action.id)}" title="${esc(action.description)}"><div class="at-card-top"><span class="at-code">${esc(action.code)}</span>${criticalTag(action)}</div><h3>${esc(action.description)}</h3><p class="at-obligation" title="${esc(action.obligation_title)}">${esc(action.obligation_code||'Obligation')} · ${esc(action.obligation_title)}</p>${workStatus(action)}<div class="at-card-bottom"><span class="at-owner" title="${esc(owner+' · '+department)}"><span class="at-avatar" aria-hidden="true">${esc(initials(owner))}</span><span><strong>${esc(owner)}</strong><small>${esc(department)}</small></span></span><span class="at-due ${action.overdue?'is-overdue':''}">${icon('calendar')}<span><time datetime="${esc(action.current_due_date||'')}">${esc(dueDate(action.current_due_date))}</time>${action.overdue?'<small>Overdue</small>':''}</span></span></div>${action.original_due_date!==action.current_due_date?`<p class="at-original">Original target ${esc(dueDate(action.original_due_date))}</p>`:''}</a>`;
+ return `<div class="at-card" data-action-id="${esc(action.id)}"><div class="at-card-top"><span class="at-code">${esc(action.code)}</span>${criticalTag(action)}</div><h3><a class="at-record-link" href="#${esc(actionHref(action,query))}" title="${esc(action.description)}">${esc(action.description)}</a></h3><p class="at-obligation" title="${esc(action.obligation_title)}">${esc(action.obligation_code||'Obligation')} · ${esc(action.obligation_title)}</p>${workStatus(action)}<div class="at-card-bottom"><span class="at-owner" title="${esc(owner+' · '+department)}"><span class="at-avatar" aria-hidden="true">${esc(initials(owner))}</span><span><strong>${esc(owner)}</strong><small>${esc(department)}</small></span></span><span class="at-due ${action.overdue?'is-overdue':''}">${icon('calendar')}<span><time datetime="${esc(action.current_due_date||'')}">${esc(dueDate(action.current_due_date))}</time>${action.overdue?'<small>Overdue</small>':''}</span></span></div>${action.original_due_date!==action.current_due_date?`<p class="at-original">Original target ${esc(dueDate(action.original_due_date))}</p>`:''}</div>`;
 }
 function board(rows,query){
  const extra=[...new Set([...rows.map(a=>a.record_status),...(query.get('status')?[query.get('status')]:[])])].filter(status=>!stages.some(([key])=>key===status));
@@ -60,10 +63,10 @@ function calendar(rows,query,month){
  const byDay=new Map<string,any[]>();for(const a of inMonth){const day=String(a.current_due_date).slice(0,10);byDay.set(day,[...(byDay.get(day)||[]),a]);}
  const event=(a)=>{
    const phase=deliveryPhase(a);
-   return `<a href="#${esc(actionHref(a,query))}" class="at-event" data-status="${esc(a.record_status)}" data-action-id="${esc(a.id)}"
-     title="${esc(a.code+' · '+phase.label+' · '+nextAction(a,phase))}">
+   return `<div class="at-event" data-status="${esc(a.record_status)}" data-action-id="${esc(a.id)}">
      <span class="at-event-code">${esc(a.code)} · ${esc(phase.label)}</span>
-     <strong>${esc(a.description)}</strong><small class="at-event-next">${esc(nextAction(a,phase))}</small>${reviewedThrough(a)}</a>`;
+     <strong><a class="at-record-link" href="#${esc(actionHref(a,query))}" title="${esc(a.code+' · '+phase.label+' · '+nextAction(a,phase))}">${esc(a.description)}</a></strong>
+     ${workCutoverBadge(a.cutover)}<small class="at-event-next">${esc(nextAction(a,phase))}</small>${reviewedThrough(a)}</div>`;
  };
  const cells=Array.from({length:42},(_,i)=>{const date=new Date(first);date.setUTCDate(1-offset+i);const iso=date.toISOString().slice(0,10),inside=iso.startsWith(month+'-');return `<td class="${inside?'':'outside-month'} ${iso===bankToday()?'at-today':''}"><time datetime="${iso}" aria-label="${esc(dayFormat.format(date))}">${date.getUTCDate()}</time>${inside?(byDay.get(iso)||[]).map(event).join(''):''}</td>`;});
  const agenda=[...byDay].sort(([a],[b])=>a.localeCompare(b)).map(([day,actions])=>`<section class="at-agenda-day"><h3>${esc(dueDate(day))}<span>${actions.length}</span></h3>${actions.map(a=>card(a,query)).join('')}</section>`).join('');

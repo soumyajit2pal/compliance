@@ -111,6 +111,7 @@
   font-size: 12px;
   font-weight: 600;
 }
+.workspace-filter-label { display: flex; gap: 4px; align-items: center; }
 
 .workspace-search-control { display: block; position: relative; }
 .workspace-search-control > span {

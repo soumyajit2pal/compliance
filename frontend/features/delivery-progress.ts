@@ -1,5 +1,6 @@
 import { deliveryReviewStep } from '../core/delivery-progress.ts';
 import { button, date, esc, localDate, ref } from '../ui/components.ts';
+import { workCutoverNextStep } from './work-cutover.ts';
 
 const steps=['Start work','Record outcome and proof','Independent review','Completed'];
 const roleLabels={owner:'Work owner',reviewer:'Compliance reviewer',author:'Regulatory Author',approver:'Independent approver'};
@@ -33,8 +34,9 @@ function reviewHandoff(detail,submission,proof){
 
 export function workProgress(detail,phase,submission,proof){
   const {action,permissions}=detail;
+  const transition=workCutoverNextStep(action.cutover);
   const recording=['IN_PROGRESS','RETURNED'].includes(phase.key);
-  const waitingForProof=recording&&detail.proof_request?.record_status==='OPEN';
+  const waitingForProof=recording&&!transition&&detail.proof_request?.record_status==='OPEN';
   const handoff={role:phase.role,next:phase.next,description:'',action:''};
   if(phase.key==='CANCELLATION_PENDING'){
     handoff.description=action.record_status==='OPEN'
@@ -43,6 +45,12 @@ export function workProgress(detail,phase,submission,proof){
         ? 'Independent review is paused while the approver reviews the cancellation request. You can view the submitted outcome and proof below.'
         : 'Work is paused while the approver reviews the cancellation request. You can view saved progress and proof below.';
     if(permissions.can_work&&action.record_status==='OPEN')handoff.action=button('delivery-start','Start work','disabled','primary','arrow');
+  }else if(transition){
+    const split=detail.cutover_split;
+    if(action.cutover.status==='PERIOD_SPLIT')handoff.role=split?.review?undefined:'reviewer';
+    handoff.next=split?.review?(split.replacement?'Open the post-cutover assignment':
+      split.review.replacement_required?'Follow the recorded split review':'Review the recorded decision'):transition;
+    handoff.description='See the clause change above for the next step on this assignment.';
   }else if(phase.key==='UPCOMING'){
     handoff.description='This assignment appears in the owner’s My tasks on '+date(action.period_from)+'.';
   }else if(phase.key==='OPEN'){

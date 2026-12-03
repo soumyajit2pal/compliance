@@ -22,6 +22,8 @@ import { note, detailFields } from '../../ui/widgets.ts';
 import { showWizardStep, validateWizardStep } from '../../ui/wizard.ts';
 import { referenceSelect, referenceAssignee } from '../../ui/reference-options.ts';
 import { relationshipHint } from '../../ui/relationship-guidance.ts';
+import { guidedField } from '../../ui/field-guidance.ts';
+import { instrumentGuidance as guidance } from './guidance.ts';
 const steps = [
   'Basic information',
   'Classification',
@@ -55,14 +57,15 @@ export async function instrumentWizard(query=new URLSearchParams()) {
       'full',
     ) +
     field('Short title', input('short_title', '', 'text', 'maxlength="250"')) +
-    field(
+    guidedField(
       'Official reference number',
       input('official_reference_number', '', 'text', 'maxlength="150"'),
+      ...guidance.reference,
       'Record it exactly as issued, when available.',
     ) +
     field('Issue date', input('issue_date', localDate(), 'date', 'required')) +
-    field('Effective date', input('effective_date', localDate(), 'date', 'required')) +
-    field('Applicability date, if different', input('applicability_date', '', 'date'));
+    guidedField('Effective date', input('effective_date', localDate(), 'date', 'required'), ...guidance.effective) +
+    guidedField('Applicability date, if different', input('applicability_date', '', 'date'), ...guidance.applicability);
   const classification =
     field(
       'Regulator',
@@ -70,9 +73,10 @@ export async function instrumentWizard(query=new URLSearchParams()) {
         parent?.regulator_id || state.masters.regulator.find(r => r.code === 'RBI')?.id, 'required', undefined,
         parent ? {only: [parent.regulator_id]} : {}),
     ) +
-    field(
+    guidedField(
       'Primary regulatory domain',
       referenceSelect('primary_domain_id', 'regulatory_domain', parent?.primary_domain_id || '', 'required', undefined, {format: 'domain'}) + `<div data-domain-guidance role="status" aria-live="polite">${domainGuidance(state.masters.regulatory_domain.find(row=>row.id===parent?.primary_domain_id))}</div>`,
+      ...guidance.domain,
       'Choose the required primary domain. The permanent instrument ID uses this domain; assign every other affected domain below.',
     ) +
     secondaryDomainPicker(state.masters.regulatory_domain) +
@@ -80,26 +84,29 @@ export async function instrumentWizard(query=new URLSearchParams()) {
       'Instrument type',
       referenceSelect('instrument_type_id', 'instrument_type', parent?.instrument_type_id || '', 'required'),
     ) +
-    field(
+    guidedField(
       'Materiality',
       fixedSelect('materiality', ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'], 'MEDIUM', 'required'),
+      ...guidance.materiality,
     ) +
-    field(
+    guidedField(
       'Confidentiality',
       referenceSelect('confidentiality_class_id', 'confidentiality_class',
         parent?.confidentiality_class_id || state.masters.confidentiality_class.find(r => r.code === 'INTERNAL')?.id, 'required'),
+      ...guidance.confidentiality,
     ) +
     field(
       'Search keywords',
       input('keywords', '', 'text', 'placeholder="Separate keywords with commas"'),
     ) + customFieldGroup('instrument');
   const account =
-    field(
+    guidedField(
       'Regulatory owner department',
       referenceSelect('regulatory_owner_unit_id', 'organisational_unit', unit, 'required', undefined, {format: 'hierarchy', authorScope: true}),
+      ...guidance.owner,
       'Choose the department responsible for maintaining this source.',
     ) +
-    field(
+    guidedField(
       'Interpretation contact',
       select(
         'interpretation_owner_user_id',
@@ -108,6 +115,7 @@ export async function instrumentWizard(query=new URLSearchParams()) {
         'full_name',
         referenceAssignee('AUTHOR', 'regulatory_owner_unit_id'),
       ),
+      ...guidance.contact,
       'Optional. Any Author scoped to the department can propose interpretations.',
     ) +
     `<div class="full">${note('The regulatory owner department is mandatory. Source interpretation, review and approval remain independently governed.')}</div>`;
@@ -122,7 +130,7 @@ export async function instrumentWizard(query=new URLSearchParams()) {
     ${field('Relationship',
       select('family_relationship_type', notificationRelationshipTypes, defaultType, 'name', `required aria-describedby="${hintId}"`) +
       relationshipHint('notification', hintId, defaultType))}
-    ${field('Relationship basis', area('family_basis', '', 'required minlength="10"'))}
+    ${guidedField('Relationship basis', area('family_basis', '', 'required minlength="10"'), ...guidance.relationship)}
     ${field('Family-link reviewer', select('family_reviewer_id', reviewers, '', 'full_name', 'required ' + referenceAssignee('REVIEWER', 'regulatory_owner_unit_id', true)))}
     ${field('Family-link approver', select('family_approver_id', approvers, '', 'full_name', 'required ' + referenceAssignee('APPROVER', 'regulatory_owner_unit_id', true)))}` : '';
   const fields = [

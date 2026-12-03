@@ -1,5 +1,7 @@
 import { badge, button, esc, versionLabel } from '../ui/components.ts';
-import { orderSourceEdition } from '../core/clause-order.ts';
+import { orderClausesByEdition as supportingClausesInSourceOrder } from '../core/clause-order.ts';
+
+export { supportingClausesInSourceOrder };
 
 export type SourceClause = {
   id: string;
@@ -19,23 +21,6 @@ export type SourceClause = {
 export const clauseTitle = (clause: SourceClause) =>
   [clause.source_clause_reference || clause.code, clause.heading].filter(Boolean).join(' · ');
 export const sourceLabel = (clause: SourceClause) => `${clause.instrument_title} · Edition ${versionLabel(clause.version_number)}`;
-
-const editionOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
-
-export function supportingClausesInSourceOrder(clauses: SourceClause[]) {
-  const editions = new Map<string, SourceClause[]>();
-  for (const clause of clauses) {
-    const edition = editions.get(clause.instrument_version_id);
-    if (edition) edition.push(clause);
-    else editions.set(clause.instrument_version_id, [clause]);
-  }
-  return [...editions.values()].sort(([a], [b]) =>
-    editionOrder.compare(a.instrument_title, b.instrument_title) ||
-    editionOrder.compare(a.instrument_id, b.instrument_id) ||
-    editionOrder.compare(b.version_number, a.version_number) ||
-    editionOrder.compare(a.instrument_version_id, b.instrument_version_id)
-  ).flatMap(orderSourceEdition);
-}
 
 export function supportingClauseIds(editor: HTMLFormElement): string[] {
   return [...editor.querySelectorAll<HTMLInputElement>('[data-obl-row=citations] [data-obl-field=clause_id]')]

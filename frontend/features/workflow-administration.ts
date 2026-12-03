@@ -4,6 +4,7 @@ import { area, badge, button, date, dateTime, esc, input, field, link, message, 
 import { close, modal } from '../ui/dialog.ts';
 import { canNavigate, heading } from '../ui/layout.ts';
 import { detailFields, note, panel, table } from '../ui/widgets.ts';
+import { guidedField } from '../ui/field-guidance.ts';
 
 const endpoint = '/workflow-administration';
 const page = 'workflow-administration';
@@ -82,7 +83,10 @@ export async function workflowAdministrationPage(_id, query) {
   const reference = query.get('reference') || '';
   const search = panel('Find a record', `<form id="workflow-admin-search"><div class="form-grid">
     ${field('Record type', select('kind', kinds, kind, 'name', 'required'))}
-    ${field('Record reference', input('reference', reference, 'text', 'required maxlength="240"'), 'Enter the reference shown in the work tracker, obligation register or regulatory library.')}
+    ${guidedField('Record reference', input('reference', reference, 'text', 'required maxlength="240"'),
+      'Choose the record type first, then enter the reference for the record you need to recover.',
+      'Choose Work assignment and enter the ACT reference from the work tracker, such as ACT-2026-000123.',
+      'Enter the reference shown in the work tracker, obligation register or regulatory library.')}
     </div><div class="actions"><button class="btn primary" type="submit">Find record</button>
     ${reference ? link(page, 'Clear', 'btn') : ''}</div></form>`);
   const intro = heading('Workflow Administration', 'Find who needs to act, resolve blocked handovers and route corrections through the existing approvals.',
@@ -128,14 +132,29 @@ export function workflowAdministrationHandlers({render}) {
           }
           const [name, caption] = operation === 'owner' ? ['owner_user_id', 'New work owner'] :
             ['target', 'cancel'].includes(operation) ? ['approver_id', 'Final approver'] : ['recipient_id', 'New recipient'];
-          fields += field(caption, select(name, people, '', 'label', 'required'));
+          const [context,example] = name === 'owner_user_id'
+            ? ['Select the eligible person taking responsibility for the existing assignment and its retained work.', 'Choose the incoming Deposit Operations officer when the original owner has moved teams.']
+            : name === 'approver_id'
+              ? ['Select the independent approver who will make the final decision on the request.', 'For cancellation, choose an eligible approver independent of the requester, assignment maker and work owner.']
+              : ['Select the eligible person who will take over this review or decision at its current stage.', 'Route a waiting review to another eligible Compliance reviewer when the current recipient is unavailable.'];
+          fields += guidedField(caption, select(name, people, '', 'label', 'required'), context, example);
         }
-        if (operation === 'period') fields += field('Period starts', input('period_from', record.period_from || '', 'date', 'required')) +
+        if (operation === 'period') fields += guidedField('Period starts', input('period_from', record.period_from || '', 'date', 'required'),
+          'Correct the first and last dates that the work and its evidence should cover. Use this action before work starts.',
+          'For the January reconciliation, correct the period to 1–31 January and keep the approved internal target.') +
           field('Period ends', input('period_to', record.period_to || '', 'date', 'required'));
-        if (operation === 'target') fields += field('Proposed internal target date', input('due_date', '', 'date', 'required'));
-        if (operation === 'cancel') fields += field('Replacement work reference (optional)',
-          input('replacement_reference', '', 'text', 'maxlength="240"'), 'Enter the reference of the new assignment to link it to this one.');
-        fields += field('Reason', area('reason', '', 'required minlength="10" maxlength="10000"'), 'The reason is saved in the audit history.');
+        if (operation === 'target') fields += guidedField('Proposed internal target date', input('due_date', '', 'date', 'required'),
+          'Enter the requested bank target for completing the assignment. The approved regulatory deadline and reporting period stay in force.',
+          'Request 10 February instead of 7 February when the source report is delayed and the regulatory deadline is 15 February.');
+        if (operation === 'cancel') fields += guidedField('Replacement work reference (optional)',
+          input('replacement_reference', '', 'text', 'maxlength="240"'),
+          'Use the reference of an existing follow-up assignment so the approver can trace what replaces the original.',
+          'Enter ACT-2026-000123 once the replacement assignment has been created.',
+          'Enter the reference of the new assignment to link it to this one.');
+        fields += guidedField('Reason', area('reason', '', 'required minlength="10" maxlength="10000"'),
+          'Explain what is blocked, why the intervention is appropriate, and the supporting work or decision reference.',
+          'The assigned reviewer is unavailable through month-end. Route the pending evidence review to the alternate reviewer.',
+          'The reason is saved in the audit history.');
         modal(label, `<input type="hidden" name="operation_path" value="${esc(post)}"><input type="hidden" name="expected_revision" value="${esc(record.edit_revision || 1)}">
           <p>${esc(description)}</p><div class="form-grid">${fields}</div>`, 'workflow-admin-change', label, record.code, clicked);
       },

@@ -364,6 +364,21 @@ function scheduleRefresh() {
   setTimeout(() => { pending = false; refreshSearchableSelects(); }, 0);
 }
 
+function focusDropdownLabel(event: MouseEvent) {
+  const target = event.target;
+  if (event.defaultPrevented || !(target instanceof Element)) return;
+  const label = target.closest('label');
+  const select = label?.control;
+  if (!(select instanceof HTMLSelectElement) || !eligible(select) || !select.closest('#app, #dialog')) return;
+  const interactive = target.closest('a[href], button, input, select, textarea, summary');
+  if (interactive && label.contains(interactive)) return;
+
+  // Cancel the label's forwarded click, which can open the native picker even when hidden.
+  event.preventDefault();
+  const control = controls.get(select);
+  if (!control?.contains(target)) (control?.input ?? select).focus();
+}
+
 /** One adapter covers imperative dialogs, async options and existing delegated form handlers. */
 export function installSearchableSelects() {
   if (installed) return;
@@ -376,6 +391,7 @@ export function installSearchableSelects() {
   observer.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true,
     attributeFilter: ['disabled', 'required', 'selected', 'value', 'hidden', 'label', 'data-search', 'data-option-title', 'data-option-detail',
       'multiple', 'size', 'aria-label', 'aria-labelledby', 'aria-describedby'] });
+  document.addEventListener('click', focusDropdownLabel, true);
   for (const event of ['input', 'change', 'click']) document.addEventListener(event, scheduleRefresh, true);
   document.addEventListener('reset', event => queueMicrotask(() => {
     for (const [select, control] of controls) if (select.form === event.target) control.reset();

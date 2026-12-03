@@ -4,6 +4,7 @@ import { pageRequest, sizeParam } from '../core/pagination.ts';
 import { apiColumnFilters, readColumnFilters, writeColumnFilters } from '../core/table-filters.ts';
 import { dateTime, esc, field, input, select, statusTag, title } from '../ui/components.ts';
 import { dashboardInfo } from '../ui/dashboard-info.ts';
+import { guidedField } from '../ui/field-guidance.ts';
 import { close, modal } from '../ui/dialog.ts';
 import { icon } from '../ui/icons.ts';
 import { heading, pageHelp } from '../ui/layout.ts';
@@ -170,10 +171,14 @@ export async function auditTrailPage(query: URLSearchParams, workflow = false) {
       ${field('Search', input('q', filters.get('q') || '', 'search', 'maxlength="160" placeholder="' + (workflow ? 'Record, actor, stage or decision' : 'Actor, action, request, record or IP') + '"'))}
       ${field('Record type', select('audit_record_type', data.types, filters.get('audit_record_type'), 'name', '', 'All record types'))}
       ${workflow ? field('Department', select('department', data.departments || [], filters.get('department'), 'name', '', 'All')) +
-        field('Stage', select('workflow_stage', data.stages || [], filters.get('workflow_stage'), 'name', '', 'All stages')) +
-        field('Decision', select('workflow_decision', data.decisions || [], filters.get('workflow_decision'), 'name', '', 'All decisions'))
-        : field('Event type', select('audit_event_type', data.event_types || [], filters.get('audit_event_type'), 'name', '', 'All types')) +
-        field('Outcome', select('audit_outcome', [{id:'success',name:'Success'},{id:'failed',name:'Failed'}], filters.get('audit_outcome'), 'name', '', 'All outcomes'))}
+        guidedField('Stage', select('workflow_stage', data.stages || [], filters.get('workflow_stage'), 'name', '', 'All stages'),
+          'Filter by the stage where the recorded decision took place.', 'Select Final approval to find decisions made at that stage.') +
+        guidedField('Decision', select('workflow_decision', data.decisions || [], filters.get('workflow_decision'), 'name', '', 'All decisions'),
+          'Filter the recorded action taken by a participant.', 'Select Returned for correction to find records sent back for changes.')
+        : guidedField('Event type', select('audit_event_type', data.event_types || [], filters.get('audit_event_type'), 'name', '', 'All types'),
+          'Choose the kind of system activity to investigate.', 'Select Authentication to review sign-in or sign-out events.') +
+        guidedField('Outcome', select('audit_outcome', [{id:'success',name:'Success'},{id:'failed',name:'Failed'}], filters.get('audit_outcome'), 'name', '', 'All outcomes'),
+          'Filter by the technical result recorded for the event.', 'Choose Authentication and Failed together to find failed sign-in attempts.')}
       ${field('From date', input('from', filters.get('from') || '', 'date'))}
       ${field('To date', input('to', filters.get('to') || '', 'date'))}
       <div class="audit-filter-actions"><button type="submit" class="btn primary">Apply filters</button>

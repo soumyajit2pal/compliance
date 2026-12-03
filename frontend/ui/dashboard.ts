@@ -1,6 +1,6 @@
 import { esc } from './components.ts';
 import { icon } from './icons.ts';
-import { dashboardInfo } from './dashboard-info.ts';
+import { dashboardInfo, type InfoText } from './dashboard-info.ts';
 
 export interface DashboardTile {
   title: string;
@@ -10,7 +10,7 @@ export interface DashboardTile {
   selected?: boolean;
   tone?: 'neutral' | 'attention';
   description?: string;
-  explanation: string;
+  explanation: InfoText;
 }
 
 export function dashboardTiles(label: string, tiles: DashboardTile[]) {

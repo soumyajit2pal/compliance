@@ -1,21 +1,27 @@
 import { api } from '../core/api.ts';
 import { state } from '../core/state.ts';
-import { esc, field, input, message } from '../ui/components.ts';
+import { esc, input, message } from '../ui/components.ts';
+import { guidedField } from '../ui/field-guidance.ts';
 import { heading } from '../ui/layout.ts';
 import { note, panel } from '../ui/widgets.ts';
 
 const path = '/admin/upload-settings';
 const limits = [
-  ['source_mib', 'Source documents', 'Regulatory sources, import attachments and retained result files.'],
-  ['evidence_mib', 'Evidence attachments', 'Files attached to work items as proof.'],
-  ['workbook_mib', 'Workbook and CSV imports', 'Regulatory records, obligations and supported master data uploads.'],
-  ['organisation_mib', 'Organisation import', 'Excel workbooks used to add organisation units.'],
+  ['source_mib', 'Source documents', 'Regulatory sources, import attachments and retained result files.',
+    'With a 10 MiB limit, each uploaded regulatory circular must fit within 10 MiB.'],
+  ['evidence_mib', 'Evidence attachments', 'Files attached to work items as proof.',
+    'With a 5 MiB limit, each evidence file attached to a monthly check must fit within 5 MiB.'],
+  ['workbook_mib', 'Workbook and CSV imports', 'Regulatory records, obligations and supported master data uploads.',
+    'With a 5 MiB limit, an obligation Excel workbook must fit within 5 MiB and meet the template’s row limits.'],
+  ['organisation_mib', 'Organisation import', 'Excel workbooks used to add organisation units.',
+    'With a 3 MiB limit, a workbook adding departments and sub-departments must fit within 3 MiB.'],
 ];
 
 export async function uploadSettingsPage() {
   const config = await api(path);
-  const fields = limits.map(([key, label, help]) => field(label + ' (MiB)',
-    input(key, config[key], 'number', `required min="1" max="${esc(config.max_file_mib)}" step="1"`), help)).join('');
+  const fields = limits.map(([key, label, help, example]) => guidedField(label + ' (MiB)',
+    input(key, config[key], 'number', `required min="1" max="${esc(config.max_file_mib)}" step="1"`),
+    'Set the per-file limit for this category of new uploads.', example, help)).join('');
   const formats = state.identity?.upload_policy?.document_extensions || [];
   return heading('Upload settings', 'Set the maximum size of each file the portal accepts.') +
     `<form id="upload-settings">

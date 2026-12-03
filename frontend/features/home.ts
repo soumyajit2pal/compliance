@@ -7,6 +7,7 @@ import { icon } from '../ui/icons.ts';
 import { dashboardInfo } from '../ui/dashboard-info.ts';
 import { stat, person } from '../ui/widgets.ts';
 import { canNavigate } from '../ui/layout.ts';
+import { reportViews } from '../core/navigation.ts';
 
 function taskLink(t) {
   if(t.action_path)return t.action_path;
@@ -18,9 +19,6 @@ function taskLink(t) {
 }
 function taskPresentation(t) {
   if(t.workflow_kind==='CLAUSE_INTERPRETATION')return {label:'Bank interpretation',description:'Review the proposed interpretation on the approved source clause.',action:'Open interpretation',icon:'file'};
-  if(t.workflow_kind==='MIGRATION_IMPORT')return t.kind==='DECISION'
-    ? {label:'Import content review',description:'Compare the imported rows with the authoritative source and confirm the review.',action:'Open import review',icon:'file'}
-    : {label:'Import ready to load',description:'Load the independently validated rows as Drafts.',action:'Open ready import',icon:'file'};
   if(t.workflow_kind==='LEAVE_DELEGATION')return {label:'Leave cover',description:'Check the existing roles, scope and dates before deciding.',action:'Review leave cover',icon:'users'};
   if(t.workflow_kind==='CONTROL')return {label:'Check and obligation link review',description:'Review the check or obligation link and record your named decision.',action:t.kind==='DRAFT'?'Continue preparation':'Review proposal',icon:'shield'};
   if(t.workflow_kind==='ACTION_PROOF')return {label:'Evidence request',description:'Upload proof and send it to the work owner.',action:t.stage==='CANCELLATION_PENDING'?'View cancellation status':'Provide proof',icon:'file'};
@@ -33,7 +31,7 @@ function taskPresentation(t) {
   return {label:t.stage?title(t.stage):'Review & approval',description:'Read the source and record the decision for your assigned stage.',action:'Open decision',icon:'shield'};
 }
 function workTitle(task,sources) {
-  return (['OBLIGATION','OWNERSHIP_CHANGE','ACTION','ACTION_EXTENSION','CONTROL','LEAVE_DELEGATION','MIGRATION_IMPORT'].includes(task.workflow_kind)?task.title:sources.find(r=>r.id===task.instrument_id)?.title||task.title)||'Assigned work';
+  return (['OBLIGATION','OWNERSHIP_CHANGE','ACTION','ACTION_EXTENSION','CONTROL','LEAVE_DELEGATION'].includes(task.workflow_kind)?task.title:sources.find(r=>r.id===task.instrument_id)?.title||task.title)||'Assigned work';
 }
 function dueLabel(task) {
   const overdue=task.due_at&&businessDate(task.due_at)<localDate();
@@ -193,7 +191,7 @@ export async function homePage() {
     <header class="home-intro"><div><span class="home-eyebrow">${admin?'ADMINISTRATION':oversight?'YOUR AUTHORISED OVERVIEW':'YOUR WORKSPACE'}</span>
       <h1>${admin?'Your administration workspace':`Welcome back, <span>${esc(state.identity.user.full_name)}</span>`}</h1>
       <p>${admin?'People, departments and access, brought into focus.':'Your assigned work, decisions and next steps. One clear view.'}</p></div>
-      <div class="actions">${canNavigate('team')?link('team','Team overview','btn'):''}<time class="home-today" datetime="${localDate()}">${icon('calendar')}${date(localDate())}</time></div>
+      <div class="actions">${canNavigate('team')?link('team?audience=operational',reportViews.operational.label,'btn'):''}<time class="home-today" datetime="${localDate()}">${icon('calendar')}${date(localDate())}</time></div>
     </header>
     <div class="home-summary">
       <section class="home-priority" aria-labelledby="home-priority-title"><div class="home-priority-top"><span class="home-eyebrow">${admin?'PEOPLE & ACCESS':next?'UP NEXT':oversight?'YOUR LIBRARY':'A CLEAR START'}</span>${!admin&&next?dueLabel(next):`<span class="home-priority-mark" aria-hidden="true">${icon(admin?'users':'book')}</span>`}</div>

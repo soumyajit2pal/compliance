@@ -1,17 +1,10 @@
 import { state } from '../core/state.ts';
+import { organisationUnitLabel, type OrganisationUnit } from '../core/hierarchy.ts';
 import { esc, title } from './components.ts';
-
-type OrganisationUnit = {
-  id: string;
-  name: string;
-  code?: string;
-  unit_type?: string;
-  parent_org_unit_id?: string | null;
-};
 
 /** Use the same authorised unit IDs with readable hierarchy labels in the shared search picker. */
 export function organisationUnitOptions(units: OrganisationUnit[], value = '') {
-  const directory = new Map<string, OrganisationUnit>(state.masters.organisational_unit.map(unit => [unit.id, unit]));
+  const directory = new Map<string, OrganisationUnit>([...(state.masters?.organisational_unit || []), ...units].map(unit => [unit.id, unit]));
   const groups = new Map<string, { order: string; markup: string }[]>([
     ['Departments', []],
     ['Sub-departments', []],
@@ -25,9 +18,10 @@ export function organisationUnitOptions(units: OrganisationUnit[], value = '') {
     const group = isDepartment ? 'Departments' : isSubDepartment ? 'Sub-departments' : 'Other organisation units';
     const type = title(unit.unit_type) || 'Organisation unit';
     const parentName = parent?.unit_type === 'BANK' ? '' : parent?.name;
-    const label = parentName ? `${parentName} / ${unit.name}` : unit.name;
-    const detail = parentName ? `${type} ${isSubDepartment ? 'of' : 'under'} ${parentName}` : type;
-    const markup = `<option value="${esc(unit.id)}" data-option-title="${esc(unit.name)}"
+    const subDepartment = organisationUnitLabel(unit, parent) || unit.id;
+    const label = isSubDepartment ? subDepartment : parentName ? `${parentName} / ${unit.name}` : unit.name || unit.id;
+    const detail = parentName && !isSubDepartment ? `${type} under ${parentName}` : type;
+    const markup = `<option value="${esc(unit.id)}" data-option-title="${esc(isSubDepartment ? label : unit.name)}"
       data-option-detail="${esc(detail)}" data-search="${esc([unit.code, parent?.code, parent?.name].join(' '))}"
       ${unit.id === value ? 'selected' : ''}>${esc(label)}</option>`;
     groups.get(group)!.push({ order: label, markup });

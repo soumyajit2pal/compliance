@@ -15,55 +15,7 @@ from .pagination import page_query,paginate
 from .table_filters import column_choices, column_query, fields, filter_rows, label
 from .events import audit
 from .access import actor_for,REGULATORY_ROLES
-from .obligation_export import csv_bytes, label as export_label, reference_values
-
-
-ISSUE_LABELS = {
-    'SOURCE_PERIOD_MISMATCH': 'Source edition does not cover the obligation start',
-    'PENDING_BUSINESS_VALIDATION': 'Owner confirmation pending',
-    'MISSING_REGULATORY_OWNER': 'No primary regulatory owner',
-    'MISSING_BUSINESS_OWNER': 'No primary business owner',
-    'MISSING_COMPLIANCE_REVIEWER_OWNER': 'No Compliance reviewer',
-    'INVALID_OWNER_ACCESS': 'Owner access requires review',
-    'MISSING_APPLICABILITY': 'Applicability not assessed',
-    'CONTENT_VALIDATION_PENDING': 'Content validation pending',
-    'MISSING_EVIDENCE_STANDARD': 'No evidence requirement',
-    'UNAPPROVED_SOURCE': 'Source approval required',
-    'SOURCE_REASSESSMENT_REQUIRED': 'Source changed — reassessment required',
-    'PRODUCT_REASSESSMENT_REQUIRED': 'Product changed — reassessment required',
-    'MISSING_OR_UNAVAILABLE_CLAUSE': 'Source clause unavailable',
-    'PARTIAL_APPLICABILITY': 'Partially applicable',
-    'UNAPPROVED_NON_APPLICABILITY': 'Non-applicability awaiting approval',
-    'REVIEW_OVERDUE': 'Review overdue',
-    'HIGH_CRITICAL': 'High / critical',
-    'ACTIVE_WITHOUT_MAPPED_CONTROLS': 'Active obligations without linked checks',
-}
-
-
-def obligation_columns(actor, today):
-    def stage(row):
-        status, approval = row['record_status'], row['approval_status']
-        if approval == 'WITHDRAWN' and status in {'DRAFT', 'RETIRED'}:
-            return 'Cancelled Draft'
-        if status != 'DRAFT':
-            return label(status)
-        if approval == 'APPROVED':
-            if row['effective_to'] and row['effective_to'] <= today:
-                return 'Approved · period ended'
-            if row['effective_from'] > today:
-                return 'Approved · not yet effective'
-            return 'Approved · awaiting activation'
-        return {'BUSINESS_VALIDATION': 'Owner acceptance'}.get(row['stage'], label(row['stage']))
-
-    return {
-        'obligation': lambda row: (row['title'], row['code'], f"v{row['version_number']}", 'Quick view'),
-        'regulatory_source': lambda row: (row['instrument_code'],
-            'Clause ' + (row['source_clause_reference'] or row['clause_code']), f"Edition {row['source_version']}"),
-        'accountable_department': lambda row: actor.units.get(row['business_owner_unit_id'], {}).get('name') or row['business_owner_unit_id'],
-        'stage': stage,
-        'criticality': fields('criticality'),
-        'findings': lambda row: [ISSUE_LABELS.get(issue, label(issue)) for issue in row['issues']] or 'None reported',
-    }
+from .obligation_export import csv_bytes, issue_label, label as export_label, obligation_columns, reference_values
 
 
 def install(app,get_db,current):
@@ -76,29 +28,34 @@ def install(app,get_db,current):
         if columns.options_for:
             rows=filter_rows(service.listing(db,actor,filters),columns,projections)
             return column_choices(rows,columns.options_for,projections)
-        if filters.get('tab')!='reports':
-            return paginate(filter_rows(service.listing(db,actor,filters),columns,projections),**pagination)
-        # Keep the summary useful while one finding is selected. Other filters
-        # and authorisation apply to both the full population and the page.
-        finding=filters.pop('exception',None)
+        report=filters.get('tab')=='reports'
+        # The report counts all findings in the authorised, filtered population, before the selected finding.
+        finding=filters.pop('exception',None) if report else None
         rows=filter_rows(service.listing(db,actor,filters),columns,projections)
-        counts=Counter(issue for row in rows for issue in row['issues'])
+        counts=Counter(issue for row in rows for issue in row['issues']) if report else None
         if finding:
             rows=[row for row in rows if finding in row['issues']]
-        return {**paginate(rows,**pagination),'finding_counts':dict(counts)}
+        result=paginate(rows,**pagination)
+        if report:
+            result['finding_counts']=dict(counts)
+        pending_reviews=service.pending_review_revisions(db,actor,[
+            row for row in result['items'] if 'pending_review_revision_id' not in row])
+        for row in result['items']:
+            row.setdefault('pending_review_revision_id',pending_reviews.get(row['id']))
+        return result
 
     @app.get('/api/obligations/report.csv')
-    def report(request:Request,db=Depends(get_db),actor=Depends(current)):
+    def report(request:Request,columns=Depends(column_query),db=Depends(get_db),actor=Depends(current)):
         actor.require(REGULATORY_ROLES)
-        rows=service.listing(db,actor,dict(request.query_params))
-        departments=reference_values(db,m.organisational_unit.c.name,(row['business_owner_unit_id'] for row in rows))
+        rows=filter_rows(service.listing(db,actor,dict(request.query_params)),columns,obligation_columns(actor,today()))
+        departments=reference_values(db,m.organisational_unit.c.name,(unit for row in rows for unit in row['business_department_ids']))
         headers=('Obligation reference','Revision','Obligation','Regulatory instrument','Clause reference','Source edition',
-                 'Accountable department','Workflow stage','Record status','Criticality','Content validation','Findings')
+                 'Business departments','Workflow stage','Record status','Criticality','Content validation','Findings')
         values=[
             (row['code'],row['version_number'],row['title'],row['instrument_code'],row.get('source_clause_reference') or row['clause_code'],
-             row['source_version'],departments.get(row['business_owner_unit_id']),export_label(row['stage']),export_label(row['record_status']),
+             row['source_version'],', '.join(departments.get(unit,unit) for unit in row['business_department_ids']),export_label(row['stage']),export_label(row['record_status']),
              export_label(row['criticality']),export_label(row['content_validation_status']),
-             '; '.join(ISSUE_LABELS.get(issue,export_label(issue)) for issue in row['issues']))
+             '; '.join(issue_label(issue) for issue in row['issues']))
             for row in rows
         ]
         audit(db,actor,'obligation_report','register','EXPORTED',new={'count':len(rows),'filters':dict(request.query_params)})

@@ -91,6 +91,8 @@ class ClauseHierarchyInput(Input):
 class ClauseCreateInput(ClauseInput):
     source_hierarchy:ClauseHierarchyInput|None=None
     item_label:str|None=Field(default=None,min_length=1,max_length=100)
+    manual_chapter_id:str|None=Field(default=None,min_length=1,max_length=36)
+    manual_chapter_name:str|None=Field(default=None,min_length=1,max_length=500)
 
 
 class Submit(Input):
@@ -156,8 +158,11 @@ class FamilyAmendmentInput(FamilyReviewInput):
     effective_from:date
     basis:str=Field(min_length=10,max_length=10000)
 class MigrationLoadInput(Input):
-    reviewer_id:str|None=Field(default=None,max_length=36)
-    approver_id:str|None=Field(default=None,max_length=36)
+    group_references:list[str]|None=Field(default=None,min_length=1,max_length=10000)
+class MigrationDiscardInput(Input):
+    reason:str=Field(min_length=3,max_length=1000)
+    group_references:list[str]|None=Field(default=None,min_length=1,max_length=10000)
+    replacement_batch_id:str|None=Field(default=None,min_length=1,max_length=36)
 class FamilyScopeInput(Input):
     org_unit_id:str
     owner_user_id:str

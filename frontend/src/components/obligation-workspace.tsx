@@ -4,14 +4,16 @@ import { type PageInfo, withoutPaging } from '../../core/pagination.ts';
 import { ownerRoles, ownerResponse, assignmentApproval } from '../../core/obligation-detail.ts';
 import { assessmentApproval, applicabilityChoices } from '../../features/applicability-register.ts';
 import { workspacePath } from '../../core/obligation-workspace.ts';
+import { organisationUnitLabel, type OrganisationUnit } from '../../core/hierarchy.ts';
 import { icon } from '../../ui/icons.ts';
 import { PaginatedCollection } from './paginated-collection';
 import { SearchableSelectField } from './searchable-select';
 import { referenceSelect, validateReferenceSelections } from '../../ui/reference-options.ts';
 import { esc } from '../../ui/components.ts';
+import { guidanceInfo } from '../../ui/field-guidance.ts';
 
 type View = 'applicability' | 'accountability';
-interface Named {id: string; name?: string; full_name?: string; active_flag?: number;}
+interface Named extends OrganisationUnit {full_name?: string; active_flag?: number;}
 interface Obligation {
   id: string; code: string; title: string; version_number: number;
   business_owner_unit_id?: string; regulatory_owner_unit_id?: string;
@@ -59,6 +61,18 @@ const responseOptions = [
   {id: 'ACCEPT', name: 'Accepted'},
   {id: 'OBJECT', name: 'Changes requested'},
 ];
+const filterGuidance: Record<string,[string,string]> = {
+  assessment: ['Filter by the recorded applicability decision for a department. Use the approval filter to distinguish a proposal from an approved decision.',
+    'Choose Applies to some activities to find scope that covers online applications and excludes branch applications.'],
+  role: ['Choose the responsibility recorded on the assignment.',
+    'Select Business owner to find the people responsible for carrying out the obligation in their departments.'],
+  response: ['Filter by what the named owner said when asked to accept an assignment.',
+    'Choose Awaiting response to find assignments the named owner still needs to respond to.'],
+  assessment_approval: ['Filter where the department assessment is in the approval process.',
+    'Select Approved to find assessments whose recorded scope or exclusion has received approval.'],
+  assignment_approval: ['Filter by approval of the assignment. The Owner response filter covers the named owner’s response.',
+    'Select Awaiting final approval to find proposals that have been reviewed and still need the final decision.'],
+};
 
 function Filters({view, query, masters}: Pick<Props, 'view' | 'masters'> & {query: URLSearchParams}) {
   const applicability = view === 'applicability';
@@ -94,7 +108,9 @@ function Filters({view, query, masters}: Pick<Props, 'view' | 'masters'> & {quer
     ...[...primary, ...advanced].map(filter => {
       const value = query.get(filter.name);
       const choice = filter.values.find(option => option.id === value);
-      return {name: filter.name, label: filter.label, value: choice?.name || choice?.full_name || value};
+      const text = filter.source === 'organisational_unit' && value
+        ? reference(masters, filter.source, value) : choice?.name || choice?.full_name || value;
+      return {name: filter.name, label: filter.label, value: text};
     }),
     {name: 'gap', label: gapLabel, value: query.get('gap') === '1' ? gapLabel : ''},
     {name: 'mine', label: mineLabel, value: query.get('mine') === '1' ? mineLabel : ''},
@@ -125,16 +141,22 @@ function Filters({view, query, masters}: Pick<Props, 'view' | 'masters'> & {quer
     location.hash = workspacePath(view, next);
   }
 
-  const select = ({name, label, values, empty, source}: FilterOption) =>
-    <label className="workspace-filter" key={name}>
-      <span>{label}</span>
-      {source ? <span dangerouslySetInnerHTML={{__html: referenceSelect(name, source, query.get(name) || '', `aria-label="${esc(label)}"`, empty)}} /> :
-      <SearchableSelectField name={name} defaultValue={query.get(name) || ''}>
+  const select = ({name, label, values, empty, source}: FilterOption) => {
+    const id = 'workspace-filter-' + name;
+    const explanation = filterGuidance[name];
+    return <div className="workspace-filter" key={name}>
+      <div className="workspace-filter-label">
+        <label htmlFor={id}>{label}</label>
+        {explanation && <span dangerouslySetInnerHTML={{__html: guidanceInfo(label, ...explanation)}} />}
+      </div>
+      {source ? <span dangerouslySetInnerHTML={{__html: referenceSelect(name, source, query.get(name) || '', `id="${id}" aria-label="${esc(label)}"`, empty)}} /> :
+      <SearchableSelectField id={id} name={name} defaultValue={query.get(name) || ''}>
         <option value="">{empty}</option>
         {values.filter(value => value.active_flag !== 0 || value.id === query.get(name)).map(value =>
           <option key={value.id} value={value.id}>{value.name || value.full_name}</option>)}
       </SearchableSelectField>}
-    </label>;
+    </div>;
+  };
 
   return <form id="view-filter" className="workspace-filters" data-reference-toolbar aria-label={labels[view] + ' filters'} onSubmit={submit}>
     <div className="workspace-filter-body">
@@ -193,11 +215,15 @@ function Filters({view, query, masters}: Pick<Props, 'view' | 'masters'> & {quer
 
 function reference(masters: Props['masters'], key: string, id?: string, fallback = 'Not recorded') {
   const match = masters[key]?.find(value => value.id === id);
+  if (key === 'organisational_unit') {
+    const parent = masters[key]?.find(unit => unit.id === match?.parent_org_unit_id);
+    return organisationUnitLabel(match, parent) || fallback;
+  }
   return match?.name || match?.full_name || id || fallback;
 }
 
 function AssessmentRow({row, masters}: {row: Row; masters: Props['masters']}) {
-  const department = row.department_name || reference(masters, 'organisational_unit', row.org_unit_id, 'Department not specified');
+  const department = reference(masters, 'organisational_unit', row.org_unit_id, row.department_name || 'Department not specified');
   const gap = row.kind === 'MISSING_ASSESSMENT';
   const approval = assessmentApproval(row.approval_status);
   const decision = row.applicability_status === 'NOT_APPLICABLE' ? row.approval_status === 'APPROVED' ? 'Exclusion approved' : row.approval_status === 'REJECTED' ? 'Exclusion rejected' : row.approval_status === 'WITHDRAWN' ? 'Exclusion withdrawn' : 'Exclusion proposed' : applicabilityChoices.find(value => value.id === row.applicability_status)?.name || 'Not assessed';
@@ -270,8 +296,8 @@ function DepartmentAssignments({obligation, records, masters}: {obligation: Obli
   const primaryRank = (row: Row) => Number(!row.retained && !!row.primary_owner_flag);
   const groups = [...departments].map(([id, assignments]) => ({
     id, assignments,
-    name: assignments.find(row => row.department_name)?.department_name || reference(masters, 'organisational_unit', id, 'Department not specified'),
-    business: id === obligation.business_owner_unit_id,
+    name: reference(masters, 'organisational_unit', id, assignments.find(row => row.department_name)?.department_name || 'Department not specified'),
+    business: id === obligation.business_owner_unit_id || assignments.some(row => !row.retained && row.owner_role === 'BUSINESS'),
     regulatory: id === obligation.regulatory_owner_unit_id,
   })).sort((a, b) => Number(b.business) - Number(a.business) || Number(b.regulatory) - Number(a.regulatory) || a.name.localeCompare(b.name));
   return <>

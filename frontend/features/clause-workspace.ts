@@ -6,6 +6,8 @@ import { selectSourceEdition, sourceEditionStatus } from '../core/source-edition
 import { state } from '../core/state.ts';
 import { covered, has } from '../core/access.ts';
 import { clauseExplorerLayout } from './clause-explorer.ts';
+import { clauseDocumentHierarchy } from './clause-document-hierarchy.ts';
+import { clauseAncestors, isClauseChapter } from './clause-source-location.ts';
 
 type ClauseRow = Record<string, any> & { id: string };
 interface WorkingViewOptions {
@@ -131,15 +133,17 @@ export function renderClauseWorkingView({ rows, allRows, editionId, allEditions 
   const selected = rows.find((row) => row.id === selectedId) || rows[0];
   const navigation = hierarchy(rows, allRows, selected, pathFor, navigationControls);
   if (!selected) return clauseExplorerLayout(navigation, `<section class="panel clause-workspace-empty"><span>${icon('layers')}</span><h2>No clauses to display</h2><p>Adjust the search or filters, or add a clause to a Draft source edition.</p>${emptyAction}</section>`, true);
-  const parent = allRows.find((row) => row.id === selected.parent_clause_id && row.instrument_id === selected.instrument_id && row.instrument_version_id === selected.instrument_version_id);
+  const editionRows = allRows.filter(row => row.instrument_id === selected.instrument_id && row.instrument_version_id === selected.instrument_version_id);
+  const ancestors = clauseAncestors(selected, editionRows);
   const carry=provenance.find(row=>row.target_clause_id===selected.id);
   const original=carry&&allRows.find(row=>row.id===carry.source_clause_id);
-  return clauseExplorerLayout(navigation, childEditor || renderClauseDetail({ selected, parent, carry, original, pathFor, editAction, sourceDocument, interpretationPanel }), true);
+  return clauseExplorerLayout(navigation, childEditor || renderClauseDetail({ selected, parent: ancestors.at(-1), ancestors, carry, original, pathFor, editAction, sourceDocument, interpretationPanel }), true);
 }
 
 export function renderClauseDetail({ selected, parent, carry, original, pathFor, editAction, sourceDocument, ancestors = [], interpretationPanel = '' }) {
   const flags = ['mandatory', 'conditional', 'reporting', 'disclosure', 'retention'].filter((flag) => selected[flag + '_flag']);
   const headingOnly = Boolean(selected.heading_only_flag);
+  const root = ancestors[0] || selected;
   const parentLabel = parent?.heading_only_flag ? parent.heading || 'Document heading' : selected.parent_code || 'Parent clause';
   const versionQuery = new URLSearchParams({ version: selected.instrument_version_id, tab: 'versions' });
   const workflowQuery = new URLSearchParams({ version: selected.instrument_version_id, tab: 'workflow' });
@@ -154,8 +158,11 @@ export function renderClauseDetail({ selected, parent, carry, original, pathFor,
         <li aria-current="location">${esc(selected.source_clause_reference || selected.heading || selected.code)}</li>
       </ol></nav>` : ''}
       <div class="clause-working-heading"><h2 id="working-clause-heading" tabindex="-1">${esc(selected.heading || 'Source clause / para')}</h2></div>
-      <div class="clause-working-meta">${headingOnly ? '' : `<span>Clause code <code class="clause-reference-chip">${esc(selected.code)}</code></span>`}${selected.source_clause_reference ? `<span>Source clause / para ${esc(selected.source_clause_reference)}</span>` : ''}<span class="clause-location-text">Source page reference <span>${esc(selected.source_page_reference || 'Not recorded')}</span></span>${clauseEditionBadges(selected)}<span class="clause-approval-label">Clause approval ${badge(selected.approval_status || 'DRAFT')}</span></div>
+      <div class="clause-working-meta">${headingOnly ? '' : `<span>Clause code <code class="clause-reference-chip">${esc(selected.code)}</code></span>`}${clauseEditionBadges(selected)}<span class="clause-approval-label">Clause approval ${badge(selected.approval_status || 'DRAFT')}</span></div>
       ${!headingOnly && selected.legacy_codes?.length ? `<p class="clause-working-meta">Legacy references: ${selected.legacy_codes.map(esc).join(', ')}</p>` : ''}
+      ${!headingOnly || selected.source_page_reference || selected.source_clause_reference
+        ? clauseDocumentHierarchy({ chapter: isClauseChapter(root) ? root.heading : undefined,
+          sourcePageReference: selected.source_page_reference, clauseNumber: selected.source_clause_reference }) : ''}
       ${editAction ? `<div class="clause-heading-actions actions" role="group" aria-label="Clause actions">${editAction}</div>` : ''}
       ${headingOnly ? '<p class="clause-wording-note">Document heading. Expand this branch to read its source clauses.</p>' : `<div class="clause-wording-columns">
         ${carry?`<div class="carry-provenance full">Carried forward from ${original?`<a class="text-link" href="#${esc(pathFor(original))}">${esc(original.source_clause_reference || original.heading || 'Source clause')} · Edition ${esc(versionLabel(original.version_number))}</a>`:'an earlier source clause'}. ${esc(carry.basis)}</div>`:''}

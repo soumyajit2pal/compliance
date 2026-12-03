@@ -9,6 +9,7 @@ from .events import audit
 from . import delivery_early_review as early_review
 from . import delivery_proof_requests as proof_requests
 from . import delivery_batch as batch
+from . import delivery_split
 from .pagination import page_query,paginate
 from .storage import stored_path
 from . import upload_policy
@@ -75,6 +76,9 @@ def install(app,get_db,current):
   return early_review.decide(db,actor,identifier,review_id,payload)
  @app.post('/api/actions/{identifier}/decision')
  def decide(identifier:str,payload:c.Decision,request:Request,db=Depends(get_db),actor=Depends(current)):return d.decide_work(db,actor,identifier,payload,request.app.state.settings.storage)
+ @app.post('/api/actions/{identifier}/cutover-split-review')
+ def cutover_split_review(identifier:str,payload:c.CutoverSplitReview,db=Depends(get_db),actor=Depends(current)):
+  return delivery_split.record_review(db,actor,identifier,payload)
  @app.get('/api/actions/{identifier}/cancellation-approvers')
  def cancellation_approvers(identifier:str,db=Depends(get_db),actor=Depends(current)):return d.cancellation_approvers(db,actor,identifier)
  @app.post('/api/actions/{identifier}/cancellation-requests')

@@ -1,6 +1,7 @@
 /** Shared read-only summary for the workspace and mapped Excel validation preview. */
 import {classificationName} from '../ui/dropdown-fields.ts';
-import { dateTime, esc,ref,title,badge,date,statusTag,link,localDate } from '../ui/components.ts';
+import { bankDateAfter } from '../core/bank-time.ts';
+import { dateTime, esc,ref,title,badge,date,statusTag,link,localDate,organisationScopeLabel,businessDepartmentNames } from '../ui/components.ts';
 import { detailFields,table,recordCell } from '../ui/widgets.ts';
 import { ownerRoles,ownerResponse,assignmentApproval,statusLabel } from '../core/obligation-detail.ts';
 
@@ -14,6 +15,35 @@ export function timingEntries(o){
 }
 export function classificationEntries(o){return [['Category',esc(ref('obligation_category',o.category_id))],['Domain',esc(ref('regulatory_domain',o.primary_domain_id))],...timingEntries(o),['Nature',esc(classificationName('obligation_nature',o.obligation_nature))]];}
 
+export const obligationReviewStatuses = {
+  UPCOMING: 'Upcoming review',
+  PENDING: 'Pending review',
+  OVERDUE: 'Review overdue',
+};
+
+export function obligationStatusTags(obligation, stage, {today = localDate(), returnPath = ''} = {}) {
+  const status = statusLabel(obligation, stage, today);
+  const stageTag = statusTag(status.label, status.tone);
+  const effective = obligation.record_status === 'ACTIVE' && obligation.approval_status === 'APPROVED'
+    && obligation.effective_from <= today && (!obligation.effective_to || today < obligation.effective_to);
+  if (!effective) return stageTag;
+
+  const badges = [stageTag];
+  const reviewDate = obligation.next_review_date;
+  const pendingRevision = obligation.pending_review_revision_id;
+  if (reviewDate && reviewDate < today) {
+    badges.push(`<span class="tag badge red obligation-review-overdue">${obligationReviewStatuses.OVERDUE}</span>`);
+  } else if (!pendingRevision && reviewDate && reviewDate <= bankDateAfter(7, Date.parse(today))) {
+    badges.push(`<span class="tag badge amber obligation-review-upcoming">${obligationReviewStatuses.UPCOMING}</span>`);
+  }
+  if (pendingRevision) {
+    const query = returnPath ? '?' + new URLSearchParams({return_to: returnPath}) : '';
+    badges.push(link('obligations/' + encodeURIComponent(pendingRevision) + query,
+      obligationReviewStatuses.PENDING, 'tag badge blue obligation-review-pending'));
+  }
+  return badges.length > 1 ? `<span class="obligation-stage-badges">${badges.join(' ')}</span>` : stageTag;
+}
+
 export function obligationSummary(o,stage=o.approval_status||'PROPOSED'){
   return detailFields([
     ...(o.code?[['Obligation reference',esc(o.code)+' · revision '+esc(o.version_number)]]:[]),
@@ -22,7 +52,7 @@ export function obligationSummary(o,stage=o.approval_status||'PROPOSED'){
     ...requirementEntries(o).map(([label,value])=>[label,`<div class="source-wording">${esc(value)}</div>`,true]),
     ...classificationEntries(o),['Criticality',badge(o.criticality)],
     ['Lead regulatory department',esc(ref('organisational_unit',o.regulatory_owner_unit_id))],
-    ['Accountable business department',esc(ref('organisational_unit',o.business_owner_unit_id))],
+    ['Business departments',businessDepartmentNames(o).map(esc).join('<br>')||'—'],
     ['Compliance reviewer',esc(ref('user',o.compliance_reviewer_user_id))],
     ['Effective period',date(o.effective_from)+' → '+(o.effective_to?date(o.effective_to):'Open-ended')],
     ['Next review',date(o.next_review_date)],...(o.content_validation_status?[['Content validation',badge(o.content_validation_status)]]:[]),
@@ -46,7 +76,7 @@ export function ownershipSummary(rows,tableOptions={},context:any={}){
     const recordedOn = dateTime(r.created_at, 'Date not recorded');
     return [...(context.register?[registerObligation(r,context,'owners')]:[]),...(history?[esc('Revision '+(version?.version_number||'not recorded'))+'<small>Saved on '+esc(recordedOn)+'</small>']:[]),
       esc(ownerRoles[r.owner_role]||title(r.owner_role))+(r.primary_owner_flag?'<small>Primary owner</small>':''),
-      esc(r.department_name||ref('organisational_unit',r.org_unit_id)),r.user_id?esc(r.owner_name||ref('user',r.user_id)):'Not assigned',
+      esc(organisationScopeLabel(r.org_unit_id,r.department_name||r.org_unit_id||'—')),r.user_id?esc(r.owner_name||ref('user',r.user_id)):'Not assigned',
       statusTag(response.label,response.tone)+(last?.comments?'<small>'+esc(last.comments)+'</small>':''),statusTag(approval.label,approval.tone)+(r.ended_by_change_id?'<small>Previous assignment · replaced</small>':''),
       r.effective_from?(r.approval_status==='APPROVED'?'Approved from ':'Proposed from ')+date(r.effective_from)+'<small>'+(r.ended_by_change_id?'Replaced from '+date(r.replacement_effective_from):r.effective_to?'Ends before '+date(r.effective_to):'No end date')+'</small>':'Set with the obligation dates'];
   }),tableOptions);
@@ -56,7 +86,8 @@ export function applicabilitySummary(rows,tableOptions={},context:any={}){return
   ...(context.register?[registerObligation(a,context,'applicability')]:[]),
   ['legal_entity','organisational_unit','product','channel','customer_segment','geography'].map((key,i)=>{
     const name=['legal_entity_id','org_unit_id','product_id','channel_id','customer_segment_id','geography_id'][i];
-    return a[name]?`<small>${esc(title(key))}: ${esc(a.scope?.[key]||ref(key,a[name]))}</small>`:'';
+    const value=key==='organisational_unit'?organisationScopeLabel(a[name],a.scope?.[key]||a[name]):a.scope?.[key]||ref(key,a[name]);
+    return a[name]?`<small>${esc(title(key))}: ${esc(value)}</small>`:'';
   }).join(''),badge(a.applicability_status),esc(a.basis)+(a.conditions?'<p>'+esc(a.conditions)+'</p>':''),
   a.assessed_by?esc(a.assessor_name||ref('user',a.assessed_by))+'<small>'+date(a.assessed_date)+'</small>':'Proposed assessment',
   statusTag(assignmentApproval(a.approval_status).label,assignmentApproval(a.approval_status).tone)+(a.reviewed_by?'<small>Reviewed by '+esc(ref('user',a.reviewed_by))+'</small>':'')+(a.approved_by?'<small>Approved by '+esc(ref('user',a.approved_by))+'</small>':''),date(a.next_review_date),

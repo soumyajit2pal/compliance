@@ -55,7 +55,6 @@ PENDING_EVENTS = {
     'OWNERSHIP_DECISION_ASSIGNED', 'LEAVE_COVER_REVIEW', 'LEAVE_COVER_REVIEWED',
     'CONTROL_REVIEW', 'EXTENSION_REVIEW', 'EXTENSION_APPROVAL', 'ACTION_REVIEW_REQUIRED', 'ACTION_CANCELLATION_REQUESTED',
     'ACTION_EARLY_REVIEW_REQUESTED',
-    migration_work.REVIEW_EVENT, migration_work.READY_EVENT,
 }
 ACTION_REMINDERS = {
     'ACTION_ASSIGNED', 'ACTION_PERIOD_STARTED', 'ACTION_UPCOMING', 'ACTION_OVERDUE',
@@ -195,8 +194,6 @@ def event_path(item):
 def still_pending(db, actor, item):
     identifier = item['entity_id']
     entity = item['entity_type']
-    if entity == 'migration':
-        return migration_work.notification_pending(db, item)
     key = {'version': 'version_id', 'metadata_correction': 'correction_id', 'obligation': 'obligation_id',
            'clause_interpretation': 'interpretation_id',
            'action': 'action_id', 'action_extension': 'extension_id'}.get(entity, 'proposal_id' if entity.startswith('family_') else 'id')
@@ -242,6 +239,11 @@ class SkipMail(Exception):
 
 
 def event_content(kind, item):
+    if kind == 'OBLIGATION_CLAUSE_SUPERSESSION':
+        effective_from = item['effective_from']
+        return MailContent('Obligation reassessment required', 'Action required',
+            f'A clause replacement takes effect on {effective_from:%d %b %Y}. Open the portal to review the affected obligations.',
+            'Open affected obligations')
     if kind == 'ACTION_ASSIGNED':
         title = event_label(kind)
         if item.get('mail_can_start_work'):
@@ -313,6 +315,8 @@ def message_for(db, job, cfg, timestamp):
             if timestamp - job['created_at'] > EVENT_LIFETIME:
                 raise SkipMail('EXPIRED')
             source = repo.one(db, m.notification, job['notification_id'])
+            if source['entity_type'] == 'migration' and source['notification_type'] in migration_work.RETIRED_EVENTS:
+                raise SkipMail('EVENT_OUTDATED')
             own_access_notice = source['entity_type'] == 'user' and source['entity_id'] == actor.id
             if (blocked(user) or user['must_change_password_flag'] or user['needs_department_selection_flag']) and not own_access_notice:
                 raise SkipMail('ACCOUNT_UNAVAILABLE')

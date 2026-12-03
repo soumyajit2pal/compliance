@@ -4,11 +4,12 @@ import {customFieldGroup, captureCustom, formFields} from '../ui/dropdown-fields
 import { state } from '../core/state.ts';
 import { api, downloadProtected } from '../core/api.ts';
 import { dialog } from '../core/dom.ts';
-import { childIndex } from '../core/hierarchy.ts';
+import { childIndex, organisationUnitLabel } from '../core/hierarchy.ts';
 import { esc, title, ref, badge, button, field, select, input, area, fixedSelect, localDate, message } from '../ui/components.ts';
 import { modal, close } from '../ui/dialog.ts';
 import { icon } from '../ui/icons.ts';
 import { heading } from '../ui/layout.ts';
+import { guidanceInfo, guidedField } from '../ui/field-guidance.ts';
 import { domainStatus } from '../ui/domains.ts';
 import { organisationImportTree, type OrganisationImportRow } from '../ui/organisation-import-tree.ts';
 import { masterImportButtons, masterImportHandlers } from './master-import.ts';
@@ -39,6 +40,8 @@ function organisationView(query) {
   if (!selected) return heading('Organisation hierarchy', '', actions) +
     panel('No organisation units', '<p>Add the first organisation unit to start the hierarchy.</p>');
   const indexed = childIndex(all, 'parent_org_unit_id');
+  const byId = new Map(all.map(unit => [unit.id, unit]));
+  const unitLabel = unit => organisationUnitLabel(unit, byId.get(unit.parent_org_unit_id));
   const children = indexed.get(selected.id) || [];
   function branch(parent = null, seen = new Set(), units = indexed.get(parent) || []) {
     return units
@@ -46,14 +49,14 @@ function organisationView(query) {
         if (seen.has(u.id)) return '';
         const next = new Set(seen);
         next.add(u.id);
-        return `<div class="runtime-tree-branch"><a class="tree-node ${u.id === selected.id ? 'active' : ''}" href="#masters?tab=organisation&unit=${u.id}">${icon(u.unit_type === 'BRANCH' ? 'home' : 'org')}<span>${esc(u.name)}${u.active_flag ? '' : ' · inactive'}</span></a><div class="runtime-tree-children">${branch(u.id, next)}</div></div>`;
+        return `<div class="runtime-tree-branch"><a class="tree-node ${u.id === selected.id ? 'active' : ''}" href="#masters?tab=organisation&unit=${u.id}">${icon(u.unit_type === 'BRANCH' ? 'home' : 'org')}<span>${esc(unitLabel(u))}${u.active_flag ? '' : ' · inactive'}</span></a><div class="runtime-tree-children">${branch(u.id, next)}</div></div>`;
       })
       .join('');
   }
   const roots = indexed.get(null) || [];
   const root = roots.length === 1 ? roots[0] : null;
   const branches = root ? indexed.get(root.id) || [] : roots;
-  const byId = new Map(all.map(unit => [unit.id, unit])), ancestry = new Set<string>();
+  const ancestry = new Set<string>();
   for (let unit = selected; unit && !ancestry.has(unit.id); unit = byId.get(unit.parent_org_unit_id)) ancestry.add(unit.id);
   const revealIndex = branches.findIndex(unit => ancestry.has(unit.id));
   const pages = pagedCollection(branches.map(unit => branch(null, new Set(root ? [root.id] : []), [unit])),
@@ -66,7 +69,7 @@ function organisationView(query) {
       actions,
     ) +
     `<div class="tree-layout">${panel('Organisation units', `<div class="tree">${tree}</div>`, { sub: all.length + ' active and retained units' })}<div class="stack">${panel(
-      selected.name,
+      unitLabel(selected),
       detailFields([
         ['Code', esc(selected.code)],
         ['Unit type', esc(title(selected.unit_type))],
@@ -81,7 +84,7 @@ function organisationView(query) {
       table(
         ['Unit', 'Type', 'Status', ''],
         children.map((c) => [
-          esc(c.name),
+          esc(unitLabel(c)),
           esc(title(c.unit_type)),
           badge(c.active_flag ? 'ACTIVE' : 'INACTIVE'),
           `<a class="btn small" href="#masters?tab=organisation&unit=${c.id}">Open unit</a>`,
@@ -101,7 +104,9 @@ function organisationUploadDialog() {
       esc(config.lists[rule.source].options.filter(option => option.active).map(option => option.code).join(', ')),
     ]), { caption: 'Additional organisation fields', pageKey: 'org-import-fields', summary: false },
   )}</details>` : '';
-  templateUploadModal('Upload organisation units', field('Excel workbook', input('file', '', 'file', 'accept=".xlsx" required'),
+  templateUploadModal('Upload organisation units', guidedField('Excel workbook', input('file', '', 'file', 'accept=".xlsx" required'),
+    'Use the organisation template to add units in bulk. Preview the hierarchy and correct any parent codes before importing.',
+    'To add Customer Services under TMD, use the existing TMD code as the parent and select Sub-department for Customer Services.',
     'Up to 2,000 rows. ' + fileLimitHint('organisation_mib')) + instructions, {
     formId: 'organisation-import-upload',
     submitLabel: 'Preview import',
@@ -208,6 +213,12 @@ async function masterDialog(key, id = '', parent = '') {
       `${required} ${immutable ? 'readonly' : ''} ${f.max_length ? `maxlength="${f.max_length}"` : ''} ${f.minimum !== null ? `min="${f.minimum}"` : ''} ${f.maximum !== null ? `max="${f.maximum}"` : ''} ${f.kind === 'number' ? 'step="1"' : ''}`);
     const hint = immutable ? 'Permanent code.' : key === 'organisational_unit' && f.name === 'unit_type'
       ? 'A Sub-department belongs under a Department and can be selected for applicability and work.' : '';
+    if (key === 'organisational_unit' && f.name === 'unit_type') return guidedField(f.label, control,
+      'Choose the kind of unit this record represents in the bank hierarchy.',
+      'Use Department for TMD and Sub-department for its Customer Services team.', hint);
+    if (key === 'organisational_unit' && f.name === 'parent_org_unit_id') return guidedField(f.label, control,
+      'Choose the unit directly above this one. This relationship determines its position in the hierarchy.',
+      'For Customer Services under TMD, choose TMD as the parent.', hint);
     return field(f.label, control, hint, f.kind === 'textarea' ? 'full' : '');
   }).join('');
   modal((row ? 'Edit ' : 'Add ') + definition.label.toLowerCase(),
@@ -255,10 +266,14 @@ export function masterHandlers({ render }) {
         state.view.domain = id;
         modal(
           'Configure domain ownership',
-          `<div class="source-column mb16"><h4>REGULATORY DOMAIN</h4><p>${esc(d.code)} · ${esc(d.name)}</p></div><div class="form-grid">${field(
+          `<div class="source-column mb16"><h4>REGULATORY DOMAIN</h4><p>${esc(d.code)} · ${esc(d.name)}</p></div><div class="form-grid">${guidedField(
             'Bank-approved owning department',
             referenceSelect('domain_owner_unit_id','organisational_unit',d.domain_owner_unit_id ?? defaultOwner,'required',undefined,{unitTypes: ['DEPARTMENT']}),
-          )}<label class="check-label"><input type="checkbox" name="active_flag" ${d.active_flag ? 'checked' : ''}> Allow submissions for Compliance review</label></div><div class="mt24"><h4 class="mb16">Current saved status</h4>${domainStatus(d)}</div><div class="mt24">${note('Choose the bank-approved owning department and tick “Allow submissions for Compliance review” when the domain is ready. Leaving it unticked keeps the domain available for Drafts only. Your changes take effect when you save. A department’s presence in the hierarchy does not nominate it as domain owner.')}</div>`,
+            'Select the bank-approved department accountable for maintaining this domain. New obligations use it as the regulatory department.',
+            'If Compliance Department is approved to maintain Credit Facilities, select it here. Record the departments that carry out each requirement on the obligation.',
+          )}<div class="field-label-row"><label class="check-label"><input type="checkbox" name="active_flag" ${d.active_flag ? 'checked' : ''}> Allow submissions for Compliance review</label>
+          ${guidanceInfo('Allow submissions for Compliance review', 'Enable this after the domain and its owning department have been approved for use in submissions.',
+            'Keep a new domain available for Drafts while its owning department is being confirmed. Enable submissions once the setup is ready.')}</div></div><div class="mt24"><h4 class="mb16">Current saved status</h4>${domainStatus(d)}</div><div class="mt24">${note('Choose the bank-approved owning department and tick “Allow submissions for Compliance review” when the domain is ready. Leaving it unticked keeps the domain available for Drafts only. Your changes take effect when you save. A department’s presence in the hierarchy does not nominate it as domain owner.')}</div>`,
           'domain',
           'Save master configuration',
           'Complete the domain setup before Authors submit notifications for review.',

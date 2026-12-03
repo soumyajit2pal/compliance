@@ -12,6 +12,14 @@ class ColumnSelection(dict):
         self.options_for = options_for
 
 
+class ColumnLabel(str):
+    """Display current text and accept a previous exact filter value."""
+    def __new__(cls, value, previous):
+        label = super().__new__(cls, value)
+        label.previous = previous
+        return label
+
+
 def normalize(value):
     return ' '.join(str(value).casefold().split())
 
@@ -56,14 +64,16 @@ def choice_key(value):
     return term
 
 
-def choice_labels(value):
+def choice_labels(value, *, include_previous=False):
     if isinstance(value, (tuple, list)):
-        parts = [label for part in value if part is not None for label in choice_labels(part)]
+        parts = [label for part in value if part is not None for label in choice_labels(part, include_previous=include_previous)]
         yield from parts or ['—']
     else:
         label = choice_label(value)
         if label:
             yield label
+        if include_previous and isinstance(value, ColumnLabel):
+            yield value.previous
 
 
 def column_predicate(filters, columns):
@@ -78,7 +88,7 @@ def column_predicate(filters, columns):
         for project, term in checks:
             value = project(row)
             if isinstance(term, frozenset):
-                if not any(choice_key(label) in term for label in choice_labels(value)):
+                if not any(choice_key(label) in term for label in choice_labels(value, include_previous=True)):
                     return False
             elif term not in normalize(search_text(value)):
                 return False

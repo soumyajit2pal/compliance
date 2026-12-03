@@ -2,15 +2,16 @@ import {customDetails} from '../ui/dropdown-fields.ts';
 import { dateTime } from '../ui/components.ts';
 import {state} from '../core/state.ts';
 /** Obligation reading experience, shared with existing summary, table and pagination components. */
-import { esc,title,ref,badge,button,link,date,localDate,statusTag } from '../ui/components.ts';
+import { esc,title,ref,badge,button,link,date,localDate,statusTag,businessDepartmentNames } from '../ui/components.ts';
 import { panel,table,tabs,pagedCollection } from '../ui/widgets.ts';
 import { icon } from '../ui/icons.ts';
 import { detailTab,statusLabel,activationChecklistItems,ownerRoles,decisionLabel,stageLabel } from '../core/obligation-detail.ts';
-import { ownershipSummary,applicabilitySummary,requirementEntries,classificationEntries } from './obligation-summary.ts';
+import { ownershipSummary,applicabilitySummary,requirementEntries,classificationEntries,obligationStatusTags } from './obligation-summary.ts';
 import { renderObligationApplicability } from './obligation-applicability.ts';
 import { partitionOwnerAssignments } from '../core/obligation-ownership.ts';
 import { renderLinkedRegulatoryClauses } from './obligation-sources.ts';
 import { obligationExportButton } from '../ui/obligation-export.ts';
+import { renderClauseReassessments } from './obligation-reassessment.ts';
 import { workflowActionGroup, workflowButton, workflowLink } from '../ui/workflow-actions.ts';
 import { activityDate, activityFlag, activityReference, activityStatus, recordActivity, type ActivityFields } from '../ui/record-activity.ts';
 
@@ -94,14 +95,14 @@ function readiness(d,p){
   return `<section class="obligation-readiness needs-attention" aria-labelledby="obligation-readiness-title"><header><div><h2 id="obligation-readiness-title">${o.record_status==='ACTIVE'?'Review checklist':'Activation checklist'} — ${items.length} ${items.length===1?'item':'items'} outstanding</h2><p>${esc(counts)}</p></div>${icon('alert')}</header><ul class="obligation-checks" aria-label="Outstanding ${o.record_status==='ACTIVE'?'review':'activation'} checks">${rows.join('')}</ul></section>`;
 }
 export function renderObligationOverview(d){
-  const o=d.obligation,primaryOwner=d.owners.find(r=>r.owner_role==='BUSINESS'&&r.primary_owner_flag),instrument=d.instrument,clause=d.clause;
+  const o=d.obligation,businessOwners=d.owners.filter(r=>r.owner_role==='BUSINESS'&&r.user_id),instrument=d.instrument,clause=d.clause;
   const source=instrument?link('repository/'+instrument.id+'?version='+d.edition.id,instrument.title)+`<small>${esc(instrument.code)}</small>`:'Source unavailable';
   const sourceClause=clause?link('clauses?instrument='+instrument.id+'&edition='+d.edition.id+'&clause='+clause.id,(clause.source_clause_reference?clause.source_clause_reference+' · ':'')+clause.heading)+`<small>${esc(clause.code)} · Edition ${esc(d.edition.version_number)}</small>`:'Source unavailable';
   const key=fields([
     ['Instrument',source],['Primary clause',sourceClause],
     ...classificationEntries(o),
-    ['Accountable department',esc(ref('organisational_unit',o.business_owner_unit_id))],
-    ['Primary business owner',primaryOwner?.user_id?esc(ref('user',primaryOwner.user_id)):'Not assigned'],
+    ['Business departments',businessDepartmentNames(o).map(esc).join('<br>')||'—'],
+    ['Business owners',businessOwners.map(owner=>`${esc(ref('organisational_unit',owner.org_unit_id))} · ${esc(ref('user',owner.user_id))}`).join('<br>')||'—'],
     ['Lead regulatory department',esc(ref('organisational_unit',o.regulatory_owner_unit_id))],['Compliance reviewer',esc(ref('user',o.compliance_reviewer_user_id))],
     ['Effective period',(o.effective_from?'From '+date(o.effective_from):'Start not recorded')+'<small>'+(o.effective_to?'Ends before '+date(o.effective_to):'No end date')+'</small>'],
     ['Next review',o.next_review_date?date(o.next_review_date):'Not scheduled'],
@@ -137,7 +138,6 @@ function ownershipRequest(change,d,p,history=false){
     ['Status',statusTag(label,change.approval_status==='APPROVED'?'green':change.workflow_status==='OPEN'?'amber':'neutral')],
     ['Requested by',esc(ref('user',change.created_by))+'<small>'+when(change.created_at)+'</small>'],
     ...(change.proposed_lead_unit_id?[[history?'Recorded lead regulatory department':'Proposed lead regulatory department',esc(ref('organisational_unit',change.proposed_lead_unit_id))]]:[]),
-    ['Accountable business department',esc(ref('organisational_unit',change.business_owner_unit_id))],
     ['Compliance reviewer',esc(ref('user',change.compliance_reviewer_user_id))],['Independent final Approver',esc(ref('user',change.approver_user_id))],
     ['Reason',esc(change.reason)],...(change.effective_from?[['Ownership effective from',date(change.effective_from)]]:[]),
   ]);
@@ -201,14 +201,14 @@ function history(d){
     fold('Revisions · '+d.versions.length,table(['Revision','Status','Effective from','Author'],d.versions.map(v=>[link('obligations/'+v.id,'Revision '+v.version_number)+(v.id===d.obligation.id?'<small>Viewing this revision</small>':''),statusTag(statusLabel(v,v.approval_status,localDate()).label,statusLabel(v,v.approval_status,localDate()).tone),date(v.effective_from),esc(ref('user',v.created_by))]),{pageKey:'obligation-revisions'}));
 }
 export function renderObligationDetail(d,p,query,returnPath='obligations'){
-  const o=d.obligation,today=localDate(),status=statusLabel(o,p.stage,today),guidance=nextStep(d,p,today),tab=detailTab(query.get('tab'));
+  const o=d.obligation,today=localDate(),guidance=nextStep(d,p,today),tab=detailTab(query.get('tab'));
   const recordActions=obligationExportButton(o.id)+(state.identity?.menu.some(i=>i.id==='control-mappings')?link('control-mappings?obligation='+o.id,'Checks and coverage','btn quiet','shield'):'')+(p.canRevise?button('obl-revise','Create revision','','primary','plus'):'')+(p.canWithdraw?workflowButton('obl-decision','Withdraw to draft','WITHDRAW','data-decision="WITHDRAW"'):'')+(p.canCancel?button('obl-cancel','Cancel Draft','','danger','x'):'');
   const contents=tab==='overview'?renderObligationOverview(d)+customDetails(d.obligation.custom_answers):tab==='owners'?owners(d,p):tab==='applicability'?applicability(d,p):tab==='sources'?renderLinkedRegulatoryClauses(d.citations):history(d);
   const checks=readiness(d,p),foldChecks=o.approval_status!=='APPROVED'&&checks;
   const checklist=foldChecks?`<details class="obligation-setup-checks"><summary>Setup and activation checks · ${activationChecklistItems(d,p,today).length} outstanding</summary>${checks}</details>`:checks;
   return `<article class="obligation-detail">${link(returnPath,obligationBackLabel(returnPath),'back-link')}
     <header class="obligation-detail-header page-header"><div><h1>${esc(o.title)}</h1><div class="obligation-reference"><code>${esc(o.code)}</code><button type="button" class="btn small" data-action="obl-copy-reference" aria-label="Copy obligation reference">Copy reference</button></div><div class="obligation-title-meta"><span>Revision ${esc(o.version_number)}</span>${statusTag(title(o.criticality),o.criticality==='CRITICAL'?'red':o.criticality==='HIGH'?'amber':'neutral')}</div></div>${recordActions?'<div class="obligation-record-actions">'+recordActions+'</div>':''}</header>
-    ${obligationLifecycle(d,p)}<section class="obligation-next-step" aria-labelledby="obligation-next-step-title"><div class="obligation-status">${statusTag(status.label,status.tone)}</div><div class="obligation-guidance"><h2 id="obligation-next-step-title">${esc(guidance.heading)}</h2><p>${esc(guidance.text)}</p></div><div class="obligation-workflow-actions">${workflowActions(d,p)}</div></section>
-    ${checklist}${tabs([['overview','Overview'],['owners','Owners',partitionOwnerAssignments(d.owners).current.length],['applicability','Where it applies',d.applicability.length],['sources','Sources'],['history','History & decisions']],tab,'obligations/'+o.id,query)}<div class="obligation-tab-content">${contents}</div></article>`;
+    ${obligationLifecycle(d,p)}<section class="obligation-next-step" aria-labelledby="obligation-next-step-title"><div class="obligation-status">${obligationStatusTags(o,p.stage,{today,returnPath})}</div><div class="obligation-guidance"><h2 id="obligation-next-step-title">${esc(guidance.heading)}</h2><p>${esc(guidance.text)}</p></div><div class="obligation-workflow-actions">${workflowActions(d,p)}</div></section>
+    ${renderClauseReassessments(d.clause_reassessments)}${checklist}${tabs([['overview','Overview'],['owners','Owners',partitionOwnerAssignments(d.owners).current.length],['applicability','Where it applies',d.applicability.length],['sources','Sources'],['history','History & decisions']],tab,'obligations/'+o.id,query)}<div class="obligation-tab-content">${contents}</div></article>`;
 }
 import { obligationBackLabel } from '../core/obligation-workspace.ts';

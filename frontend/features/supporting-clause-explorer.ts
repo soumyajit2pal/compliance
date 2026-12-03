@@ -6,10 +6,18 @@ import { clauseTitle, selectedSupportingClauses, sourceLabel, supportingClauseId
 const limit = 100;
 
 export function openSupportingClauseExplorer(editor: HTMLFormElement, clauses: SourceClause[], trigger: HTMLElement) {
-  const primaryId = (editor.elements.namedItem('primary_clause_id') as HTMLSelectElement).value;
-  const eligible = supportingClausesInSourceOrder(clauses).filter(clause => clause.id !== primaryId);
+  const documentSelect = editor.elements.namedItem('wizard_instrument_id') as HTMLSelectElement;
+  const primary = editor.elements.namedItem('primary_clause_id') as HTMLSelectElement;
+  const documentId = documentSelect.value;
+  if (!documentId) return;
+  const primaryId = primary.value;
+  const eligible = supportingClausesInSourceOrder(clauses.filter(clause =>
+    clause.instrument_id === documentId && clause.id !== primaryId));
   const byId = new Map(eligible.map(clause => [clause.id, clause]));
-  const selected = new Set(supportingClauseIds(editor).filter(id => id !== primaryId));
+  const existing = supportingClauseIds(editor).filter(id => id !== primaryId);
+  const selected = new Set(existing.filter(id => byId.has(id)));
+  const retained = existing.filter(id => !byId.has(id));
+  const selectionLimitReached = () => selected.size + retained.length >= limit;
   const searchable = eligible.map(clause => ({
     clause,
     search: [clauseTitle(clause), clause.code, sourceLabel(clause)].join(' ').toLocaleLowerCase(),
@@ -19,14 +27,15 @@ export function openSupportingClauseExplorer(editor: HTMLFormElement, clauses: S
   modal('Choose supporting clauses', `
     <div class="supporting-clause-tools">
       <div class="field"><label for="supporting-clause-search">Search approved clauses</label>
-        <input type="search" id="supporting-clause-search" placeholder="Document, clause number or heading">
+        <input type="search" id="supporting-clause-search" placeholder="Clause number, heading or edition">
       </div>
       <p role="status" aria-live="polite" data-clause-selection-count></p>
     </div>
     <div class="supporting-clause-explorer">
       <ul class="supporting-clause-results" aria-label="Approved clauses" data-clause-results></ul>
       <section class="supporting-clause-preview" aria-label="Clause preview" id="supporting-clause-preview" tabindex="0"></section>
-    </div>`, 'supporting-clause-explorer', 'Apply selection', 'Read the wording and check the clauses that support the same requirement.', trigger);
+    </div>`, 'supporting-clause-explorer', 'Apply selection',
+    'Approved clauses from ' + documentSelect.selectedOptions[0].text.trim() + '.', trigger);
 
   const form = dialog.querySelector<HTMLFormElement>('#supporting-clause-explorer');
   const search = form.querySelector<HTMLInputElement>('#supporting-clause-search');
@@ -34,7 +43,7 @@ export function openSupportingClauseExplorer(editor: HTMLFormElement, clauses: S
   const preview = form.querySelector<HTMLElement>('#supporting-clause-preview');
   const count = form.querySelector<HTMLElement>('[data-clause-selection-count]');
   const showCount = () => {
-    count.textContent = `${selected.size} selected${selected.size >= limit ? ' · Selection limit reached' : ''}`;
+    count.textContent = `${selected.size} selected${selectionLimitReached() ? ' · Selection limit reached' : ''}`;
   };
   const showPreview = () => {
     const clause = byId.get(previewId);
@@ -57,7 +66,7 @@ export function openSupportingClauseExplorer(editor: HTMLFormElement, clauses: S
       <button type="button" data-preview-clause="${esc(clause.id)}" aria-controls="supporting-clause-preview">
         <strong>${esc(clauseTitle(clause))}</strong><small>${esc(sourceLabel(clause))}</small>
       </button>
-    </li>`).join('') || `<li class="muted">${eligible.length ? 'No clauses match this search.' : 'No other approved clauses are available.'}</li>`;
+    </li>`).join('') || `<li class="muted">${eligible.length ? 'No clauses match this search.' : 'No other approved clauses are available in this document.'}</li>`;
     showPreview();
   };
 
@@ -72,7 +81,7 @@ export function openSupportingClauseExplorer(editor: HTMLFormElement, clauses: S
   });
   results.addEventListener('change', event => {
     const checkbox = event.target as HTMLInputElement;
-    if (checkbox.checked && selected.size >= limit) checkbox.checked = false;
+    if (checkbox.checked && selectionLimitReached()) checkbox.checked = false;
     if (checkbox.checked) selected.add(checkbox.value);
     else selected.delete(checkbox.value);
     showCount();
@@ -80,7 +89,9 @@ export function openSupportingClauseExplorer(editor: HTMLFormElement, clauses: S
   form.addEventListener('submit', event => {
     event.preventDefault();
     const list = editor.querySelector('[data-obl-list=citations]');
-    if (editor.isConnected && list) list.innerHTML = selectedSupportingClauses([...selected], clauses);
+    if (editor.isConnected && list && documentSelect.value === documentId && primary.value === primaryId) {
+      list.innerHTML = selectedSupportingClauses([...selected, ...retained], clauses);
+    }
     close();
   });
   showCount();

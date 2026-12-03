@@ -3,6 +3,7 @@ import { choosePeople } from '../../core/assignees.ts';
 import { state } from '../../core/state.ts';
 import { dateTime, area, badge, button, date, esc, field, input, message, preservedText, ref, select, title } from '../../ui/components.ts';
 import { close, modal } from '../../ui/dialog.ts';
+import { guidedField } from '../../ui/field-guidance.ts';
 import { workflowActionGroup, workflowButton, workflowSubmit } from '../../ui/workflow-actions.ts';
 
 const decisionLabels = {
@@ -53,7 +54,9 @@ export function interpretationHandlers(render) {
         }
         const previous = state.record.interpretation_requests?.requests.find(request => request.started_by === actor);
         modal('Submit bank interpretation for review',
-          field('Bank interpretation', area('interpretation', previous?.interpretation || '', 'required maxlength="50000"')) +
+          guidedField('Bank interpretation', area('interpretation', previous?.interpretation || '', 'required maxlength="50000"'),
+            'Explain how the approved wording applies to the bank. Name the covered activity and the way staff will meet the requirement.',
+            'Retail Banking checks the customer’s identity before account opening and retains the completed verification checklist.') +
           field('Submission notes', area('comments', '', 'required minlength="3" maxlength="10000"')) +
           field('Compliance reviewer', select('reviewer_id', reviewers, '', 'full_name', 'required')) +
           field('Final approver', select('approver_id', approvers, '', 'full_name', 'required')),

@@ -2,27 +2,33 @@ import { esc } from './components.ts';
 import { icon } from './icons.ts';
 
 let sequence = 0;
+export type InfoText = string | readonly (readonly [string, string])[];
 
-export function dashboardInfo(label: string, explanation: string | readonly (readonly [string, string])[]) {
-  const id = 'dashboard-info-' + ++sequence;
-  const content = typeof explanation === 'string' ? esc(explanation) : explanation.map(([heading, text]) =>
+export function dashboardInfoContent(explanation: InfoText) {
+  return typeof explanation === 'string' ? esc(explanation) : explanation.map(([heading, text]) =>
     `<span class="dashboard-info-section"><strong>${esc(heading)}</strong> ${esc(text)}</span>`).join(' ');
+}
+
+export function dashboardInfo(label: string, explanation: InfoText) {
+  const id = 'dashboard-info-' + ++sequence;
   return `<span class="dashboard-info" data-dashboard-info>
     <button type="button" class="dashboard-info-button" aria-label="${esc('About ' + label)}"
       aria-describedby="${id}" aria-controls="${id}" aria-expanded="false">${icon('info')}</button>
-    <span class="dashboard-info-popup" id="${id}" role="tooltip" hidden>${content}</span>
+    <span class="dashboard-info-popup" id="${id}" role="tooltip" hidden>${dashboardInfoContent(explanation)}</span>
   </span>`;
 }
 
 export function installDashboardInfo() {
   let active: { wrapper: HTMLElement; button: HTMLButtonElement; popup: HTMLElement; pinned: boolean } | null = null;
   let hideTimer = 0;
+  const popupSize = new ResizeObserver(position);
   const wrapperFor = (target: EventTarget | null) =>
     target instanceof Element ? target.closest<HTMLElement>('[data-dashboard-info]') : null;
 
   function close() {
     window.clearTimeout(hideTimer);
     if (!active) return;
+    popupSize.unobserve(active.popup);
     active.popup.hidden = true;
     active.button.setAttribute('aria-expanded', 'false');
     active = null;
@@ -53,6 +59,7 @@ export function installDashboardInfo() {
     active = { wrapper, button, popup, pinned };
     popup.hidden = false;
     button.setAttribute('aria-expanded', 'true');
+    popupSize.observe(popup);
     position();
   }
 

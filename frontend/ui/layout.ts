@@ -6,12 +6,12 @@ import { root } from '../core/dom.ts';
 import { esc, title, ref } from './components.ts';
 import { icon } from './icons.ts';
 import { note } from './widgets.ts';
-import {navigationModel,navigationLabel} from '../core/navigation.ts';
+import {navigationModel,navigationLabel,reportViews} from '../core/navigation.ts';
 import {employeeWarning} from './employee-profile.ts';
 
 const names = {
   controls: 'Checks and procedures', 'control-mappings': 'Obligation links', evidence: 'Evidence vault',
-  actions: 'Compliance work tracker', team: 'Team overview', library: 'Compliance library',
+  actions: 'Compliance work tracker', team: reportViews.operational.label, library: 'Compliance library',
   home: 'Home',
   tasks: 'My tasks',
   approvals: 'My decisions',

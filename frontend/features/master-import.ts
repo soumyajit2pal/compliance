@@ -1,7 +1,8 @@
 import { api, downloadProtected } from '../core/api.ts';
 import { dialog } from '../core/dom.ts';
 import { fileLimitHint } from '../core/upload-policy.ts';
-import { area, badge, button, esc, field, input, message } from '../ui/components.ts';
+import { area, badge, button, esc, input, message } from '../ui/components.ts';
+import { guidedField } from '../ui/field-guidance.ts';
 import { close, modal } from '../ui/dialog.ts';
 import { templateUploadModal } from '../ui/template-upload.ts';
 import { note, table } from '../ui/widgets.ts';
@@ -56,7 +57,9 @@ export function masterImportHandlers({ render }) {
       return cells;
     });
     const review = table(headings, rows, { pageKey: 'master-import-preview', caption: 'New reference records' });
-    const reason = field('Reason for import', area('reason', '', 'required minlength="5" maxlength="2000"'));
+    const reason = guidedField('Reason for import', area('reason', '', 'required minlength="5" maxlength="2000"'),
+      'Record why these new master data records are being added. The reason is retained for audit.',
+      'Add the regulatory domains approved for the next circular classification review.');
     const count = result.ready === 1 ? '1 record' : result.ready + ' records';
     modal('Master data import preview', `<div class="organisation-import-findings">${review}</div><div class="mt16">${reason}${replace}</div>`,
       'master-import-confirm', 'Import ' + count, 'Ready to add ' + count + '.');
@@ -68,7 +71,9 @@ export function masterImportHandlers({ render }) {
       'master-import-template': ({ key }) => downloadProtected(templateUrl(key)),
       'master-import-upload': ({ key, label }) => templateUploadModal('Upload Excel',
         input('key', key, 'hidden') + input('label', label, 'hidden') +
-        field('Excel workbook', input('file', '', 'file', 'accept=".xlsx" required'),
+        guidedField('Excel workbook', input('file', '', 'file', 'accept=".xlsx" required'),
+          'Use the template for the selected master data category. The preview checks codes, required values and any custom columns before you import.',
+          'For new regulatory domains, use the domain template and include a distinct code for each row.',
           'Up to 2,000 rows. ' + fileLimitHint('workbook_mib')), {
           formId: 'master-import-upload',
           submitLabel: 'Preview import',

@@ -6,6 +6,8 @@ from .access import READ_ROLES
 from .pagination import page_query,paginate
 from .table_filters import column_choices, column_query, fields, filter_rows, label
 from .obligation_workspace import workspace_rows,workspace_summary,workspace_groups,workspace_counts,current as current_owner,response as coverage_owner_response
+from .organisation_labels import unit_label
+from .department_ownership import COVERED
 
 
 def selected(db,table,column,identifiers):
@@ -45,7 +47,6 @@ def obligation_parents(db,actor,filters):
 def ownership(db,actor,filters,parents=None):
     actor.require(READ_ROLES);parents=obligation_parents(db,actor,filters) if parents is None else parents;rows=[]
     people={r['id']:r['full_name'] for r in db.execute(sa.select(m.user.c.id,m.user.c.full_name)).mappings()}
-    units={r['id']:r['name'] for r in db.execute(sa.select(m.organisational_unit.c.id,m.organisational_unit.c.name)).mappings()}
     endings={r['id']:r['effective_from'] for r in db.execute(sa.select(m.obligation_owner_change.c.id,m.obligation_owner_change.c.effective_from).where(m.obligation_owner_change.c.applied_at.is_not(None))).mappings()}
     tasks={};identifiers=list(parents)
     for start in range(0,len(identifiers),900):
@@ -62,7 +63,7 @@ def ownership(db,actor,filters,parents=None):
         obligations.ownership_period(row,parent['obligation']['effective_to'])
         row.update(validation_decision=obligations.owner_validation(row,[task] if task else [],parent['obligation']['created_by']),
             validation_task={key:task[key] for key in ['workflow_status','decision','comments','acted_at']} if task else None,
-            owner_name=people.get(row['user_id']),department_name=units.get(row['org_unit_id']))
+            owner_name=people.get(row['user_id']),department_name=unit_label(row['org_unit_id'],actor.units))
         row.update(parent)
         if matches(row,filters,{'role':'owner_role','owner':'user_id','department':'org_unit_id','approval':'approval_status'}):rows.append(row)
     return rows
@@ -70,7 +71,8 @@ def ownership(db,actor,filters,parents=None):
 
 def applicability(db,actor,filters,parents=None):
     actor.require(READ_ROLES);parents=obligation_parents(db,actor,filters) if parents is None else parents;rows=[]
-    names={key:{r['id']:r['name'] for r in db.execute(sa.select(getattr(m,key).c.id,getattr(m,key).c.name)).mappings()} for key in ['legal_entity','organisational_unit','product','channel','customer_segment','geography']}
+    names={key:{r['id']:r['name'] for r in db.execute(sa.select(getattr(m,key).c.id,getattr(m,key).c.name)).mappings()} for key in ['legal_entity','product','channel','customer_segment','geography']}
+    names['organisational_unit']={identifier:unit_label(identifier,actor.units) for identifier in actor.units}
     people={r['id']:r['full_name'] for r in db.execute(sa.select(m.user.c.id,m.user.c.full_name)).mappings()}
     for row in obligations.written_assessments(db,selected(db,m.obligation_applicability,m.obligation_applicability.c.obligation_id,parents)):
         if row['approval_status']=='WITHDRAWN' and not retained(filters):continue
@@ -86,7 +88,15 @@ def coverage_totals(groups):
     seen=set()
     for group in groups:
         owners=[row for unit in group['departments'] for row in unit['owners'] if current_owner(row)]
-        if not any(row.get('owner_role')=='BUSINESS' and row.get('primary_owner_flag') and coverage_owner_response(row)=='ACCEPT' for row in owners):counts['without_accepted_business']+=1
+        accepted=[row for row in owners if row.get('owner_role')=='BUSINESS' and coverage_owner_response(row)=='ACCEPT']
+        obligation=group.get('obligation',{})
+        if obligation.get('business_owner_unit_id') or 'business_owner_unit_id' not in obligation:
+            missing=not any(row.get('primary_owner_flag') for row in accepted)
+        else:
+            covered={unit['id'] for unit in group['departments'] if any(
+                current_owner(row) and row['applicability_status'] in COVERED for row in unit['assessments'])}
+            missing=bool(covered-{row['org_unit_id'] for row in accepted})
+        if missing:counts['without_accepted_business']+=1
         for row in owners:
             if row['id'] in seen:continue
             seen.add(row['id']);key={'PENDING':'awaiting','ACCEPT':'accepted','OBJECT':'objected'}.get(coverage_owner_response(row))
@@ -166,9 +176,16 @@ def relationship_sources(db,actor):
     for row in repo.clause_listing(db,actor):
         version=versions.get(row['instrument_version_id']);instrument=instruments.get(row['instrument_id'])
         if not version or not instrument or not actor.covers(instrument['regulatory_owner_unit_id'],{'AUTHOR'}):continue
-        if row['clause_status']=='DELETED' or version.get('cancelled_draft') or version['approval_status'] not in {'DRAFT','APPROVED'}:continue
+        if row['heading_only_flag'] or row['clause_status']=='DELETED' or version.get('cancelled_draft') or version['approval_status'] not in {'DRAFT','APPROVED'}:continue
         repo.read_version(db,actor,version['id'])
-        result.append({key:row.get(key) for key in ['id','instrument_id','instrument_title','source_clause_reference','code','heading','version_number']})
+        candidate = {key: row[key] for key in (
+            'id', 'instrument_id', 'instrument_version_id', 'instrument_title', 'instrument_short_title',
+            'instrument_code', 'official_reference_number', 'version_number', 'source_page_reference',
+            'source_clause_reference', 'code', 'legacy_codes', 'heading', 'sequence_number')}
+        if not (row['heading'] or '').strip():
+            wording = ' '.join((row['clause_text'] or '').split())
+            candidate['wording_excerpt'] = wording if len(wording) <= 96 else wording[:95].rstrip() + '…'
+        result.append(candidate)
     return result
 
 

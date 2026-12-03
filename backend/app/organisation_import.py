@@ -23,6 +23,7 @@ from . import dropdowns, master_data, models as m
 from .config import ROOT
 from .events import audit, new_id
 from .import_choices import current_master
+from .organisation_labels import unit_label
 
 KEY = 'organisational_unit'
 CUSTOM_FORM = 'master.' + KEY
@@ -39,8 +40,8 @@ COLUMNS = {
 
 
 def workbook_template(db):
-    parents = sorted((unit for unit in master_data.master_rows(db, m.organisational_unit)
-                      if current_master(unit)), key=lambda unit: unit['code'].casefold())
+    units = {unit['id']: unit for unit in master_data.master_rows(db, m.organisational_unit)}
+    parents = sorted((unit for unit in units.values() if current_master(unit)), key=lambda unit: unit['code'].casefold())
     _, config = dropdowns.configuration(db)
     custom_fields = [(key, field) for key, field in config['fields'].items()
                      if field['form'] == CUSTOM_FORM and field['active']]
@@ -81,8 +82,8 @@ def workbook_template(db):
             for column, label, width in [(1, 'Parent code', 30), (2, 'Organisation unit', 44), (3, 'Unit type', 24)]:
                 header(choices, column, label, width)
             for row, unit in enumerate(parents, 2):
-                for column, field in enumerate(('code', 'name', 'unit_type'), 1):
-                    choices.cell(row, column, unit[field]).data_type = 's'
+                for column, value in enumerate((unit['code'], unit_label(unit['id'], units), unit['unit_type']), 1):
+                    choices.cell(row, column, value).data_type = 's'
             named_choices('OrganisationParentCodes', 'D', 1, len(parents))
 
             for index, (key, field) in enumerate(custom_fields, 1):

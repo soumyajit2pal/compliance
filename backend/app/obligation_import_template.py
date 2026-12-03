@@ -20,7 +20,6 @@ FIELDS={
   ('breach_consequence','What happens if this is missed?',True,'Explain the consequence of failing this requirement.','An account may be opened without complete identification evidence.'),
   ('evidence_standard','What records will prove the task was done?',True,'Describe the records needed to demonstrate that the requirement was met.','Retain the checked identification record and reviewer confirmation.'),
   ('regulatory_owner_unit_id','Lead regulatory department',False,'Blank uses the approved domain owner or Compliance when no owner is assigned. Select a department for an approved exception.','Leave blank to use the default'),
-  ('business_owner_unit_id','Accountable business department',True,'Choose the department accountable for execution. Add all named owners in Owners.','Choose from Choices'),
   ('compliance_reviewer_user_id','Compliance reviewer',True,'Choose a person with Reviewer access for the lead regulatory department, independent of the maker and final approver.','Choose from Choices'),
   ('effective_from','Effective from',True,'Use an Excel date, DD/MM/YYYY or YYYY-MM-DD.','01/11/2026'),
   ('effective_to','End date (first day it no longer applies)',False,'Optional. This date is excluded from the effective period and must be later than Effective from.',''),
@@ -33,10 +32,10 @@ FIELDS={
  ],
  'Owners':[
   ('import_reference','Import reference',True,'Match one Obligations row. Add one row per named assignment.','OBL-001'),
-  ('owner_role','Owner role',True,'Choose Regulatory owner, Business owner, Check owner, Evidence owner or Data owner. A Check owner row is optional. Choose the Compliance reviewer on Obligations.','Business owner'),
+  ('owner_role','Assigned role',True,'Add one Business owner for each department marked Applies or Applies to some activities before submission. Add Check, Evidence or Data owners where needed. Select the Compliance reviewer on Obligations.','Business owner'),
   ('org_unit_id','Owner department',True,'Choose the department for this assignment. The person must hold the required role for this department.','Choose from Choices'),
   ('user_id','Named owner',True,'Choose a person from Choices. Business, Check, Evidence and Data owners must be independent of the maker and reviewer.','Choose from Choices'),
-  ('primary_owner_flag','Primary owner',False,'Choose Yes for exactly one Regulatory owner and one Business owner per obligation. Other assignments can be No.','Yes'),
+  ('primary_owner_flag','Primary owner',False,'Choose Yes for one Regulatory owner per obligation. Leave blank for Business, Check, Evidence and Data owners.','Leave blank for a Business owner'),
  ],
  'Applicability':[
   ('import_reference','Import reference',True,'Match one Obligations row. Add one row per assessed business scope.','OBL-001'),
@@ -47,14 +46,15 @@ FIELDS={
   ('customer_segment_id','Customer segment',False,'Optional. Choose a customer segment when it limits this assessment.',''),
   ('geography_id','Geography',False,'Optional. Choose a geography when it limits this assessment.',''),
   ('applicability_status','Applicability',True,'Choose Applies, Applies to some activities or Does not apply — exclusion proposed.','Applies to some activities'),
-  ('basis','Why have you made this decision?',True,'Explain how the requirement relates to this department’s work. For a proposed exclusion, enter at least 20 characters.','Retail Banking handles online applications covered by this requirement.'),
+  ('basis','Why have you made this decision?',False,'Optional for Applies. If you enter a reason, use at least 10 characters. For Applies to some activities, enter at least 10 characters explaining why only those activities are covered. For Does not apply — exclusion proposed, enter at least 20 characters explaining why the department is outside the requirement.','The requirement covers online onboarding only. Branch staff follow a separate rule.'),
   ('conditions','Which activities are included, and which are excluded?',False,'Required for Applies to some activities. Describe what is included and excluded in at least 10 characters.','Online account applications are included. Applications submitted at a branch are excluded from this assessment.'),
   ('next_review_date','Next assessment review',True,'Use a date on or after the obligation Effective from.','01/02/2027'),
  ],
 
 }
 SHEETS={sheet:[field[0] for field in fields] for sheet,fields in FIELDS.items()}
-READ_SHEETS={**SHEETS,'Applicability':[*SHEETS['Applicability'],'process_id']}
+READ_SHEETS={**SHEETS,'Obligations':[*SHEETS['Obligations'],'business_owner_unit_id'],
+             'Applicability':[*SHEETS['Applicability'],'process_id']}
 ARCHIVED_SHEETS={'Processes'}
 GUIDANCE_SHEETS={'How to fill','Example','Choices','References'}
 ENUMS={
@@ -78,7 +78,8 @@ def canonical_header(sheet,value):
         value={'nature':'obligation_nature','review / execution frequency':'frequency_id','title':'title',
                'requirement':'statement','internal interpretation':'internal_interpretation','criticality':'criticality',
                'breach consequence':'breach_consequence','evidence requirement':'evidence_standard',
-               'effective to (exclusive)':'effective_to'}.get(value,value)
+               'effective to (exclusive)':'effective_to','accountable business department':'business_owner_unit_id'}.get(value,value)
+    if sheet=='Owners' and value=='owner role':return 'owner_role'
     if sheet=='Applicability':
         value={'process':'process_id','process limit':'process_id','assessment basis / justification':'basis',
                'applicable component / limitations':'conditions'}.get(value,value)

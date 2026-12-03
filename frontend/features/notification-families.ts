@@ -1,9 +1,11 @@
+import { businessDepartmentNames } from '../ui/components.ts';
 import { referenceSelect } from '../ui/reference-options.ts';
 import { api } from '../core/api.ts';
 import { apiPageQuery } from '../core/pagination.ts';
 import { state } from '../core/state.ts';
 import { covered } from '../core/access.ts';
 import { choosePeople } from '../core/assignees.ts';
+import { relationshipClauseOption, showSelectedClauseDocument, type RelationshipClause } from '../ui/relationship-clause.ts';
 import { clauseRelationshipTypes } from '../core/clause-relationships.ts';
 import { notificationRelationshipTypes } from '../core/notification-relationships.ts';
 import { esc, date, localDate, badge, statusTag, title, link, field, input, select, options, area, versionLabel, ref, message } from '../ui/components.ts';
@@ -12,7 +14,10 @@ import { panel, table, tablePanel, tabs, note, pagedCollection } from '../ui/wid
 import { modal, close } from '../ui/dialog.ts';
 import { icon } from '../ui/icons.ts';
 import { workflowActionGroup, workflowButton, workflowSubmit } from '../ui/workflow-actions.ts';
-import { relationshipHint } from '../ui/relationship-guidance.ts';
+import { dashboardInfo } from '../ui/dashboard-info.ts';
+import { guidedField } from '../ui/field-guidance.ts';
+import { instrumentGuidance as guidance } from './repository/guidance.ts';
+import { clauseBasisInfo, relationshipHint } from '../ui/relationship-guidance.ts';
 import { reportError } from '../ui/feedback.ts';
 import { openImplementationStage, renderImplementationProgress } from './repository/implementation-progress.ts';
 
@@ -149,6 +154,7 @@ export async function notificationFamiliesPage(id,query=new URLSearchParams()) {
   if(query.has('tab')&&!['implementation','sources','deadlines','obligations'].includes(query.get('tab')))query.set('tab','sources');
   const when=query.get('as_of')||localDate();const q=query.get('q')||'';const domain=query.get('domain_id')||'';
   const filters=new URLSearchParams(query);
+  for (const key of ['link_child', 'link_relationship', 'link_effective_from']) filters.delete(key);
   filters.set('as_of',when);
   if (id) filters.set('include_implementation_progress','true');
   else filters.set('library','true');
@@ -158,7 +164,9 @@ export async function notificationFamiliesPage(id,query=new URLSearchParams()) {
   const dateForm=(route)=>`<form id="family-filters" class="family-filters ${id?'family-filters-date':'family-filters-register'}" data-route="${esc(route)}" aria-label="Notification family filters"><div class="family-filter-controls">
     ${id ? '' : field('Search notifications',input('q',q,'search','placeholder="Search any notification in the family"')) +
       field('Domain',referenceSelect('domain_id','regulatory_domain',domain,'aria-label="Domain"','All domains',{only: data.domain_ids || []}))}
-    ${field('As of date',input('as_of',when,'date','required'))}<button type="submit" class="btn primary family-filter-apply">Apply filters</button>
+    ${guidedField('As of date',input('as_of',when,'date','required'),
+      'Show the family links, source editions and regulatory deadlines in effect on the chosen date.',
+      'Choose 15 January to see which edition was current before a 16 January amendment.')}<button type="submit" class="btn primary family-filter-apply">Apply filters</button>
     </div>${id?`<input type="hidden" name="notification" value="${esc(query.get('notification')||id)}"><input type="hidden" name="tab" value="${esc(query.get('tab')||'sources')}">`:''}</form>`;
   if(!id) return familyRegister(data, when, q, domain, dateForm('notification-families'), requestUrl);
   const selected=data.members.find(row=>row.id===(query.get('notification')||id))||data.members[0];
@@ -167,11 +175,12 @@ export async function notificationFamiliesPage(id,query=new URLSearchParams()) {
   const tab=query.get('tab')||'sources';const current=when===localDate();
   const selectedQuery=new URLSearchParams({as_of:when,notification:selected.id});
   const canAuthor=current&&author(selected);
+  const linkDefaults = `data-link-child="${esc(query.get('link_child') || '')}" data-link-relationship="${esc(query.get('link_relationship') || '')}" data-link-effective-from="${esc(query.get('link_effective_from') || '')}"`;
   const reviewHistory=proposalTable(data,when,query.get('proposal'));
   const showDecisionsFirst=current&&data.decision_tasks.length>0;
   let body='';
   if(tab==='obligations')body=panel('Approved linked obligations',table(['Obligation','Source citation','Accountable department','Criticality','Status'],(data.obligations?.[selected.id]||[]).map(o=>[
-    link('obligations/'+o.id,o.code+' · '+o.title),o.citations.map(c=>esc(c.clause_code)+' · '+esc(title(c.role))).join('<br>'),esc(ref('organisational_unit',o.business_owner_unit_id)),badge(o.criticality),badge(o.record_status),
+    link('obligations/'+o.id,o.code+' · '+o.title),o.citations.map(c=>esc(c.clause_code)+' · '+esc(title(c.role))).join('<br>'),esc(businessDepartmentNames(o).join(', ')||'—'),badge(o.criticality),badge(o.record_status),
   ]),{empty:'No approved linked obligations in your scope.'}),{sub:'Includes primary and approved supporting citations in your authorised scope.',action:link('obligations?instrument='+selected.id,'Open obligation register','btn small')});
   else if(tab==='sources')body=panel('Source editions',table(['Edition','Effective from / to','Approval','Open source record'],selected.versions.map(v=>[
     esc(versionLabel(v.version_number)),date(v.effective_from)+(v.effective_to?' → '+date(v.effective_to)+' (exclusive)':''),badge(v.approval_status)+(v.effective_from>when?badge('UPCOMING'):v.id===selected.source_version_id?badge('CURRENT'):''),link('repository/'+selected.id+'?version='+v.id+'&tab=clauses','Open source edition','text-link')
@@ -184,7 +193,7 @@ export async function notificationFamiliesPage(id,query=new URLSearchParams()) {
     link('notification-families?' + new URLSearchParams({as_of:when}),'← Notification families','back-link')+
     heading(root.short_title || root.title,counted(data.members.length,'notification')+' in this family · Position on '+date(when),
       `<button type="button" id="family-obligations" class="btn" data-action="family-progress-stage" data-stage="obligations" aria-haspopup="dialog">Family obligations</button>`+
-      (canAuthor?link('repository/new?family_parent='+selected.id,'Register amendment','btn primary')+action('family-link','Link existing notification',`data-id="${esc(selected.id)}"`):''))+
+      (canAuthor?link('repository/new?family_parent='+selected.id,'Register amendment','btn primary')+action('family-link','Link existing notification',`data-id="${esc(selected.id)}" ${linkDefaults}`):''))+
     (root.restricted_parent?note('This is your authorised branch of the notification family.'):'')+
     (showDecisionsFirst?reviewHistory:'')+
     familyProgress(data)+
@@ -210,20 +219,24 @@ export function notificationFamilyHandlers({render}) {
   };
   return {actions:{
     'family-progress-stage': (data, trigger) => openImplementationStage(data, trigger, state.view.family),
-    'family-link':async({id})=>{
+    'family-link':async({id,linkChild,linkRelationship,linkEffectiveFrom})=>{
       const parent=member(id);const records=await api('/instruments');
       const candidates=records.filter(row=>!state.view.family.members.some(member=>member.id===row.id)&&row.regulator_id===parent.regulator_id&&author(row));
-      const defaultType = 'AMENDS';
+      const suggestedChild = candidates.find(row => row.id === linkChild);
+      const defaultType = suggestedChild && notificationRelationshipTypes.some(type => type.id === linkRelationship) ? linkRelationship : 'AMENDS';
+      const defaultDate = suggestedChild && /^\d{4}-\d{2}-\d{2}$/.test(linkEffectiveFrom) ? linkEffectiveFrom : suggestedChild?.effective_date || localDate();
       modal('Link existing notification', `<div class="grid">
         ${field('Existing notification', select('child_id', candidates.map(row => ({
           ...row, name: row.code + ' · ' + row.title,
-        })), '', 'name', 'required'), 'Choose the newer notification that relates to the one you opened.')}
+        })), suggestedChild?.id || '', 'name', 'required'), 'Choose the newer notification that relates to the one you opened.')}
         ${field('Relationship',
           select('relationship_type', notificationRelationshipTypes, defaultType, 'name', `required aria-describedby="${notificationHintId}"`) +
           relationshipHint('notification', notificationHintId, defaultType))}
-        ${field('Effective from', input('effective_from', localDate(), 'date', 'required'))}
-        ${field('Relationship basis', area('basis', '', 'required minlength="10"'))}
-        ${await reviewers(parent.regulatory_owner_unit_id)}
+        ${guidedField('Effective from', input('effective_from', defaultDate, 'date', 'required'),
+          'Enter the first date the relationship applies according to the newer notification.',
+          'If the amendment was issued on 10 January and changes the requirement from 1 February, choose 1 February.')}
+        ${guidedField('Relationship basis', area('basis', '', 'required minlength="10"'), ...guidance.relationship)}
+        ${await reviewers(suggestedChild?.regulatory_owner_unit_id || parent.regulatory_owner_unit_id)}
       </div><p>Independent review and final approval are required. Existing source editions and implementation decisions are retained.</p>`, 'family-proposal', 'Submit relationship for review');
       setForm('family-proposal','/notification-families/'+id+'/links');
       const form=document.querySelector<HTMLFormElement>('#family-proposal');
@@ -243,13 +256,27 @@ export function notificationFamilyHandlers({render}) {
     },
     'family-deadline':async({id})=>{
       const row=member(id);const versions=state.view.family.members.flatMap(item=>item.versions.filter(v=>v.approval_status==='APPROVED').map(v=>({...v,name:item.code+' · v'+versionLabel(v.version_number)})));
-      modal('Propose regulatory deadline',`<div class="grid">${field('Cited approved source edition',select('source_version_id',versions,'','name','required'))}${field('Regulatory due date',input('due_date','','date','required'))}${field('Effective from',input('effective_from',localDate(),'date','required'))}${field('Regulatory basis / source citation',area('basis','','required minlength="10"'))}${await reviewers(row.regulatory_owner_unit_id)}</div><p>Pending proposals leave the current deadline unchanged. This is separate from an internal action extension.</p>`,'family-proposal','Submit deadline for review');
+      modal('Propose regulatory deadline',`<div class="grid">${field('Cited approved source edition',select('source_version_id',versions,'','name','required'))}
+        ${guidedField('Regulatory due date',input('due_date','','date','required'),
+          'Enter the deadline stated by the regulator. Work items have a separate internal target date.',
+          'If the circular requires a submission by 31 March and the team aims to finish on 20 March, enter 31 March.')}
+        ${guidedField('Effective from',input('effective_from',localDate(),'date','required'),
+          'Set the first day the regulator’s new deadline applies.',
+          'An amendment in force from 1 February can set 31 March as the new due date. Enter 1 February here.')}
+        ${guidedField('Regulatory basis / source citation',area('basis','','required minlength="10"'),
+          'Point to the exact provision in the selected edition that sets or changes the deadline.',
+          'Paragraph 8 on page 4 says the bank must file the report by 31 March.')}
+        ${await reviewers(row.regulatory_owner_unit_id)}</div><p>Pending proposals leave the current deadline unchanged. This is separate from an internal action extension.</p>`,'family-proposal','Submit deadline for review');
       setForm('family-proposal','/notification-families/'+id+'/deadlines');
     },
     'family-assessment':async({id,instrument,version})=>{
       if(!version)throw new Error('An approved source edition must be effective today before assessment.');
       const row=member(instrument);
-      modal('Assess notification implementation',`<input type="hidden" name="source_version_id" value="${esc(version)}"><div class="grid">${field('Outcome',select('outcome',[{id:'COMPLETED',name:'Completed'},{id:'NO_IMPACT',name:'No impact'}],'','name','required'))}${field('Source-specific rationale',area('rationale','','required minlength="10"'))}${await reviewers(row.regulatory_owner_unit_id,id)}</div><p>Completion requires every exact-source delivery action to be completed with accepted independent evidence. No impact is unavailable while those delivery actions exist.</p>`,'family-proposal','Submit assessment for review');
+      modal('Assess notification implementation',`<input type="hidden" name="source_version_id" value="${esc(version)}"><div class="grid">
+        ${guidedField('Outcome',select('outcome',[{id:'COMPLETED',name:'Completed'},{id:'NO_IMPACT',name:'No impact'}],'','name','required'),
+          'Record whether the exact edition’s delivery actions were completed or whether it has no impact on this scope.',
+          'Choose No impact if a circular only covers branch lending and this scope handles deposits. Explain that boundary below.')}
+        ${field('Source-specific rationale',area('rationale','','required minlength="10"'))}${await reviewers(row.regulatory_owner_unit_id,id)}</div><p>Completion requires every exact-source delivery action to be completed with accepted independent evidence. No impact is unavailable while those delivery actions exist.</p>`,'family-proposal','Submit assessment for review');
       setForm('family-proposal','/notification-scopes/'+id+'/assessments');
     },
     'family-decision':({id,kind,decision},trigger)=>{
@@ -258,23 +285,30 @@ export function notificationFamilyHandlers({render}) {
       const form=document.querySelector<HTMLFormElement>('#family-decision');form.dataset.route='/family-proposals/'+kind+'/'+id+'/decision';form.dataset.decision=decision;
     },
     'link-earlier-clause':async({id,instrument})=>{
-      const candidates=await api('/clauses/'+id+'/related-candidates');
-      const record=await api('/instruments/'+instrument);
+      const candidates=(await api<RelationshipClause[]>('/clauses/'+id+'/related-candidates')).filter(row=>!row.heading_only_flag);
       if(!candidates.length){modal('Link an earlier clause','<p>No approved earlier clauses are available in this notification family. Choose a different source clause or register and approve the earlier source first.</p>');return;}
+      const record=await api('/instruments/'+instrument);
       const defaultType = 'AMENDS';
+      const basisLabel = 'Regulatory relationship basis';
+      const targetField = field('Related approved clause', `<select name="target_clause_id" required
+        data-search-placeholder="Search by number, heading, document or edition" data-popup-min-width="480">
+        <option value="">Select a related clause</option>${candidates.map(relationshipClauseOption).join('')}
+        </select><p class="related-clause-selection" hidden></p>`, '', 'related-clause-field');
       const relationshipField = field('Relationship',
         select('relationship_type', clauseRelationshipTypes, defaultType, 'name', `required aria-describedby="${clauseHintId}"`) +
         relationshipHint('clause', clauseHintId, defaultType));
       modal('Link an earlier clause', `<div class="grid">
-        ${field('Related approved clause', select('target_clause_id', candidates.map(row => ({
-          ...row, name: row.instrument_code + ' · ' + row.code + ' · ' + (row.source_clause_reference || '') + ' · v' + versionLabel(row.version_number),
-        })), '', 'name', 'required'))}
+        ${targetField}
         ${relationshipField}
-        ${field('Effective from', input('effective_from', localDate(), 'date', 'required'))}
-        ${field('Regulatory relationship basis', area('description', '', 'required minlength="10"'))}
+        ${guidedField('Effective from', input('effective_from', localDate(), 'date', 'required'),
+          'Use the first date the newer clause changes, clarifies, replaces or withdraws the earlier wording.',
+          'If Clause 1.1 replaces Clause 1 on 16 January, enter 16 January.')}
+        ${field(basisLabel, area('description', '', 'required minlength="10"'), '', 'clause-relationship-basis',
+          dashboardInfo(basisLabel, clauseBasisInfo(defaultType)))}
         ${await reviewers(record.instrument.regulatory_owner_unit_id)}
       </div><p>Use Parent clause for numbering within the same source edition.</p>`, 'family-proposal', 'Submit relationship for review');
-      setForm('family-proposal', '/clauses/' + id + '/relationships');
+      const form = setForm('family-proposal', '/clauses/' + id + '/relationships');
+      showSelectedClauseDocument(form, 'target_clause_id');
     },
   },forms:{
     'family-filters':(form)=>{const data=new URLSearchParams(new FormData(form) as any);location.hash=form.dataset.route+'?'+data;},

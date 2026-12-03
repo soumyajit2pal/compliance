@@ -10,14 +10,17 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from .bank_time import today
 from . import models as m,repository as repo,business_ids,team_workflow
+from . import clause_reassessment
 from .access import actor_for,READ_ROLES,REGULATORY_ROLES
 from .events import audit,history,notify,new_id,now,record_audit
 from .obligation_schemas import Applicability, ObligationInput, PRIMARY_OWNER_ROLES, REQUIRED_OWNER_ROLES
+from .department_ownership import COVERED, business_departments, missing_department_owners
 
 ROLE={'REGULATORY':'AUTHOR','BUSINESS':'BUSINESS_OWNER','CONTROL':'CONTROL_OWNER',
       'EVIDENCE':'EVIDENCE_OWNER','DATA':'BUSINESS_OWNER','COMPLIANCE_REVIEWER':'REVIEWER'}
 CHILDREN=(m.obligation_owner,m.obligation_applicability)
 PENDING=('DRAFT','IN_REVIEW','REVIEWED')
+REVIEW_STATUS_LABELS={'UPCOMING':'Upcoming review','PENDING':'Pending review','OVERDUE':'Review overdue'}
 
 
 def rows(db,table,identifier,current=True):
@@ -124,7 +127,10 @@ def instrument_links_by_source(db,actor,instrument_ids,clause_ids=None):
                     except HTTPException:authorised[identifier]=False
             if not authorised[identifier]:continue
             group=result.setdefault(row['instrument_id'],{})
-            record=group.setdefault(identifier,{**{key:row[key] for key in fields},'citations':[]})
+            if identifier not in group:
+                group[identifier]={**{key:row[key] for key in fields},'citations':[],
+                    'business_department_ids':business_departments(row,rows(db,m.obligation_applicability,identifier))}
+            record=group[identifier]
             record['citations'].append({'clause_id':row['clause_id'],
                 'role':'PRIMARY' if row['clause_id']==row['primary_clause_id'] else 'SUPPORTING'})
     return {instrument:list(records.values()) for instrument,records in result.items()}
@@ -134,7 +140,7 @@ def instrument_links(db,actor,instrument_id,clause_ids):
     """List exact revisions citing an instrument already authorised by repository.detail."""
     if not clause_ids:return []
     rows=instrument_links_by_source(db,actor,[instrument_id],clause_ids).get(instrument_id,[])
-    return [{key:row[key] for key in (*INSTRUMENT_LINK_FIELDS,'citations')} for row in rows]
+    return [{key:row[key] for key in (*INSTRUMENT_LINK_FIELDS,'business_department_ids','citations')} for row in rows]
 
 
 def record(db,identifier,lock=False):
@@ -155,6 +161,67 @@ def read(db,actor,identifier,lock=False):
     row=record(db,identifier,lock)
     require_visible(db,actor,row)
     return row
+
+
+def pending_review_revisions(db, actor, records):
+    """Find the accessible successor with Compliance for each requested active revision."""
+    active = {row['id']: row['code'] for row in records
+              if row['record_status'] == 'ACTIVE' and row['approval_status'] == 'APPROVED'}
+    codes = sorted(set(active.values()))
+    obligation = m.compliance_obligation.c
+    workflow = m.workflow_instance.c
+    with_compliance = sa.exists().where(
+        workflow.entity_id == obligation.id, workflow.entity_type == 'obligation',
+        workflow.record_status == 'OPEN', workflow.current_stage == 'COMPLIANCE_REVIEW')
+    result = {}
+    for start in range(0, len(codes), 900):
+        revisions = list(db.execute(sa.select(
+            obligation.id, obligation.code, obligation.version_number, obligation.supersedes_obligation_id,
+            obligation.approval_status, obligation.primary_clause_id, obligation.regulatory_owner_unit_id,
+            obligation.business_owner_unit_id,
+        ).where(
+            obligation.code.in_(codes[start:start + 900]), obligation.record_status == 'DRAFT',
+            obligation.supersedes_obligation_id.is_not(None),
+            sa.or_(obligation.approval_status == 'APPROVED',
+                   sa.and_(obligation.approval_status == 'IN_REVIEW', with_compliance)),
+        ).order_by(obligation.version_number.desc())).mappings())
+        approved = {revision['id']: revision for revision in revisions if revision['approval_status'] == 'APPROVED'}
+        for revision in revisions:
+            if revision['approval_status'] != 'IN_REVIEW':
+                continue
+            predecessor_id = revision['supersedes_obligation_id']
+            version = revision['version_number']
+            # An approved future revision can sit between the operative record and this submission.
+            while predecessor_id in approved:
+                predecessor = approved[predecessor_id]
+                if predecessor['code'] != revision['code'] or predecessor['version_number'] >= version:
+                    break
+                version = predecessor['version_number']
+                predecessor_id = predecessor['supersedes_obligation_id']
+            if active.get(predecessor_id) != revision['code'] or predecessor_id in result:
+                continue
+            try:
+                require_visible(db, actor, revision)
+            except HTTPException:
+                continue
+            result[predecessor_id] = revision['id']
+    return result
+
+
+def filter_register_review_status(db, actor, records, status):
+    if status not in REVIEW_STATUS_LABELS:
+        raise HTTPException(422, 'Choose Upcoming review, Pending review or Review overdue.')
+    day = today()
+    effective = [row for row in records if row['record_status'] == 'ACTIVE' and row['approval_status'] == 'APPROVED'
+                 and row['effective_from'] <= day and (not row['effective_to'] or day < row['effective_to'])]
+    if status == 'OVERDUE':
+        return [row for row in effective if row['next_review_date'] and row['next_review_date'] < day]
+    if status == 'UPCOMING':
+        through = day + timedelta(days=7)
+        effective = [row for row in effective if row['next_review_date'] and day <= row['next_review_date'] <= through]
+    pending = pending_review_revisions(db, actor, effective)
+    return [{**row, 'pending_review_revision_id': pending.get(row['id'])} for row in effective
+            if (row['id'] in pending) == (status == 'PENDING')]
 
 
 def eligible(db,user_id,role,unit,exclude=()):
@@ -219,9 +286,12 @@ def validate(db,actor,payload,retained=None,*,draft=False,reviewing=False,lead_t
     if payload.category_id != retained.get('category_id'):
         repo.active(db,m.obligation_category,payload.category_id)
     repo.active(db,m.regulatory_domain,payload.primary_domain_id)
-    accountable=repo.active(db,m.organisational_unit,payload.business_owner_unit_id)
-    if accountable['unit_type']=='SUB_DEPARTMENT' and accountable['id']!=retained.get('business_owner_unit_id'):
-        raise HTTPException(422,'Choose the parent Department for business accountability and record the Sub-department in Applicability.')
+    if payload.business_owner_unit_id:
+        if retained.get('id') and not retained.get('business_owner_unit_id'):
+            raise HTTPException(422,'Use department Business owners for this obligation.')
+        accountable=repo.active(db,m.organisational_unit,payload.business_owner_unit_id)
+        if accountable['unit_type']=='SUB_DEPARTMENT' and accountable['id']!=retained.get('business_owner_unit_id'):
+            raise HTTPException(422,'Choose the parent Department for business accountability and record the Sub-department in Applicability.')
     domains={instrument['primary_domain_id'],*db.execute(sa.select(m.instrument_domain_map.c.domain_id).where(
         m.instrument_domain_map.c.instrument_id==instrument['id'],m.instrument_domain_map.c.effective_to.is_(None))).scalars()}
     if payload.primary_domain_id not in domains:raise HTTPException(422,'Choose an affected regulatory domain from the primary instrument.')
@@ -234,13 +304,24 @@ def validate(db,actor,payload,retained=None,*,draft=False,reviewing=False,lead_t
             raise HTTPException(422,'Approve the bank interpretation on every cited clause before sending this obligation for review.')
         # Draft revisions may retain a historical citation while the maker maps
         # the replacement source. Submission/activation enforce source periods.
+    covered_units={scope.org_unit_id for scope in payload.applicability if scope.applicability_status in COVERED}
+    if not payload.business_owner_unit_id:
+        outside=[owner for owner in payload.owners if owner.owner_role=='BUSINESS' and owner.org_unit_id not in covered_units]
+        if outside:
+            saved={(owner['org_unit_id'],owner['user_id']) for owner in rows(db,m.obligation_owner,retained['id'])
+                   if owner['owner_role']=='BUSINESS'} if retained.get('id') else set()
+            if any((owner.org_unit_id,owner.user_id) not in saved for owner in outside):
+                raise HTTPException(422,'Assign Business owners only to departments covered by the obligation.')
     for owner in payload.owners:
         repo.active(db,m.organisational_unit,owner.org_unit_id)
         eligible(db,owner.user_id,ROLE[owner.owner_role],owner.org_unit_id)
         if owner.owner_role=='REGULATORY' and owner.primary_owner_flag and owner.org_unit_id!=payload.regulatory_owner_unit_id:
             raise HTTPException(422,'The primary regulatory owner must belong to the lead regulatory department scope.')
-        if owner.owner_role=='BUSINESS' and owner.primary_owner_flag and owner.org_unit_id!=payload.business_owner_unit_id:
-            raise HTTPException(422,'The primary business owner must match the accountable business department.')
+        if owner.owner_role=='BUSINESS':
+            if not payload.business_owner_unit_id:
+                owner.primary_owner_flag=False
+            elif owner.primary_owner_flag and owner.org_unit_id!=payload.business_owner_unit_id:
+                raise HTTPException(422,'The primary business owner must match the accountable business department.')
         if owner.owner_role=='COMPLIANCE_REVIEWER' and (owner.user_id!=payload.compliance_reviewer_user_id or owner.org_unit_id!=payload.regulatory_owner_unit_id):
             raise HTTPException(422,'The reviewer ownership row must match the named Compliance reviewer and lead department.')
     for role in ['REGULATORY','BUSINESS']:
@@ -254,7 +335,19 @@ def validate(db,actor,payload,retained=None,*,draft=False,reviewing=False,lead_t
                 reference=repo.active(db,getattr(m,field[:-3]),identifier)
                 if field=='product_id' and (reference['launch_date']>payload.effective_from or reference['retirement_date'] and reference['retirement_date']<=payload.effective_from):
                     raise HTTPException(422,'The product must be available during the obligation period.')
+    if not draft and not payload.business_owner_unit_id:
+        require_department_owners(db,payload.applicability,payload.owners)
     return instrument
+
+
+def require_department_owners(db,assessments,owners):
+    missing=missing_department_owners(
+        [row.model_dump() if isinstance(row,Applicability) else row for row in assessments],
+        [row.model_dump() if not isinstance(row,dict) else row for row in owners],
+    )
+    if missing:
+        names=[repo.one(db,m.organisational_unit,unit)['name'] for unit in missing]
+        raise HTTPException(422,'Choose exactly one Business owner for each covered department. Check '+', '.join(names)+'.')
 
 
 def scalar_values(payload):
@@ -336,6 +429,9 @@ def input_for(db,row):
 def issues(db,actor,row,eligibility=None,stage=None,*,assigned_work=False):
     result=[];owners=rows(db,m.obligation_owner,row['id']);apps=rows(db,m.obligation_applicability,row['id'])
     for role in REQUIRED_OWNER_ROLES:
+        if role=='BUSINESS' and not row['business_owner_unit_id']:
+            if missing_department_owners(apps,owners):result.append('MISSING_BUSINESS_OWNER')
+            continue
         selected=[o for o in owners if o['owner_role']==role and (role not in PRIMARY_OWNER_ROLES or o['primary_owner_flag'])]
         if not selected or any(not o['user_id'] for o in selected):result.append('MISSING_'+role+'_OWNER')
     for owner in owners:
@@ -393,6 +489,8 @@ def submit(db,actor,identifier,payload):
     blocking=set(issues(db,actor,row))-{'CONTENT_VALIDATION_PENDING','PARTIAL_APPLICABILITY','UNAPPROVED_NON_APPLICABILITY','HIGH_CRITICAL'}
     if 'UNAPPROVED_SOURCE' in blocking:
         raise HTTPException(422,'Approve every cited clause, its source edition and the bank interpretation before sending for review.')
+    if 'MISSING_BUSINESS_OWNER' in blocking and not row['business_owner_unit_id']:
+        require_department_owners(db,rows(db,m.obligation_applicability,identifier),rows(db,m.obligation_owner,identifier))
     if blocking:raise HTTPException(422,'Resolve before submission: '+', '.join(sorted(blocking)).replace('_',' ').lower()+'.')
     from .dropdowns import save_answers
     save_answers(db,actor,'obligation',identifier,{})
@@ -420,12 +518,15 @@ def submit(db,actor,identifier,payload):
 
 
 def make_owner_tasks(db,row,workflow,preparers):
+    count=0
     for owner in rows(db,m.obligation_owner,row['id']):
         if not needs_owner_validation(owner,preparers):continue
         task=new_id()
         db.execute(m.workflow_action.insert().values(id=task,instance_id=workflow['id'],stage='BUSINESS_VALIDATION',assignee_user_id=owner['user_id'],due_at=now()+timedelta(days=3)))
         db.execute(m.obligation_validation_task.insert().values(id=new_id(),owner_id=owner['id'],task_id=task))
         notify(db,'obligation',row['id'],owner['user_id'],'OBLIGATION_OWNER_VALIDATION',workflow['id']+':OWNER:'+owner['id'])
+        count+=1
+    return count
 
 
 def owner_for_task(db,task):
@@ -521,7 +622,7 @@ def decide(db,actor,identifier,payload,*,administrative=False):
         values.update(approval_status='REVIEWED',reviewed_by=actor.id,reviewed_at=at,content_validation_status='VALIDATED')
         for table in CHILDREN:db.execute(table.update().where(table.c.obligation_id==identifier,table.c.approval_status=='IN_REVIEW').values(
             approval_status='REVIEWED',reviewed_by=actor.id,reviewed_at=at))
-        make_owner_tasks(db,row,workflow,preparers);next_stage='BUSINESS_VALIDATION'
+        next_stage='BUSINESS_VALIDATION' if make_owner_tasks(db,row,workflow,preparers) else 'FINAL_APPROVAL'
     elif decision=='ACCEPT':
         if len(tasks)==1:next_stage='FINAL_APPROVAL'
     elif decision=='APPROVE':
@@ -530,7 +631,8 @@ def decide(db,actor,identifier,payload,*,administrative=False):
         blocking=set(issues(db,actor,row))-{'PARTIAL_APPLICABILITY','HIGH_CRITICAL','UNAPPROVED_NON_APPLICABILITY'}
         if blocking:raise HTTPException(422,'Activation prerequisites changed: '+', '.join(sorted(blocking)))
         owner_tasks=db.execute(sa.select(m.workflow_action).where(m.workflow_action.c.instance_id==workflow['id'],m.workflow_action.c.stage=='BUSINESS_VALIDATION')).mappings().all()
-        if not owner_tasks or any(t['decision']!='ACCEPT' for t in owner_tasks):raise HTTPException(409,'Every named owner must accept the proposed ownership and applicability.')
+        if (not owner_tasks and validation_owners(rows(db,m.obligation_owner,identifier),preparers)) or any(t['decision']!='ACCEPT' for t in owner_tasks):
+            raise HTTPException(409,'Every named owner must accept the proposed ownership and applicability.')
         values.update(approval_status='APPROVED',approved_by=actor.id,approved_at=at)
         for table in CHILDREN:db.execute(table.update().where(table.c.obligation_id==identifier,table.c.approval_status=='REVIEWED').values(
             approval_status='APPROVED',approved_by=actor.id,approved_at=at))
@@ -605,6 +707,9 @@ def revision_input(db,row,reason):
 def revise(db,actor,identifier,payload):
     row=read(db,actor,identifier,True);actor.require({'AUTHOR'},row['regulatory_owner_unit_id'])
     data,version,predecessor=revision_input(db,row,payload.reason)
+    data['business_owner_unit_id']=None
+    covered_units={item['org_unit_id'] for item in data['applicability'] if item['applicability_status'] in COVERED}
+    data['owners']=[owner for owner in data['owners'] if owner['owner_role']!='BUSINESS' or owner['org_unit_id'] in covered_units]
     return create(db,actor,ObligationInput(**data),code=row['code'],version=version,supersedes=predecessor,copy_fields_from=identifier)
 
 
@@ -622,6 +727,9 @@ def assign_owners(db,actor,identifier,payload):
         if ownership_changes.pending(db,identifier):raise HTTPException(409,'An ownership change is already pending for this obligation.')
     old=input_for(db,row)
     payload.regulatory_owner_unit_id=payload.regulatory_owner_unit_id or row['regulatory_owner_unit_id']
+    if not payload.business_owner_unit_id:
+        for owner in payload.owners:
+            if owner.owner_role=='BUSINESS':owner.primary_owner_flag=False
     change={key:getattr(payload,key) for key in ['regulatory_owner_unit_id','business_owner_unit_id','compliance_reviewer_user_id']}
     change['owners']=[o.model_dump() for o in payload.owners]
     def signature(value):
@@ -708,17 +816,24 @@ def detail(db,actor,identifier):
             citations.append({**mapping,'clause':c,'edition':v,'instrument':i})
         except HTTPException:citations.append({'id':mapping['id'],'link_type':mapping['link_type'],'restricted':True})
     from .dropdowns import read_answers
-    row={**row,'custom_answers':read_answers(db,'obligation',identifier)}
+    assessments=rows(db,m.obligation_applicability,identifier)
+    row={**row,'custom_answers':read_answers(db,'obligation',identifier),
+        'business_department_ids':business_departments(row,assessments),
+        'pending_review_revision_id':pending_review_revisions(db,actor,[row]).get(identifier)}
+    reassessments=clause_reassessment.project(db,actor,[row]).get(identifier,[])
+    findings=issues(db,actor,row)
+    if reassessments:findings.append(clause_reassessment.FINDING)
     return {'obligation':row,'instrument':instrument,'clause':clause,'edition':edition,'citations':citations,
-        'owners':current_owners,'ownership_history':own,'applicability':written_assessments(db,rows(db,m.obligation_applicability,identifier)),
+        'owners':current_owners,'ownership_history':own,'applicability':written_assessments(db,assessments),
         'applicability_history':written_assessments(db,rows(db,m.obligation_applicability,identifier,False)),
-        'versions':versions,'tasks':tasks,'preparer_ids':sorted(preparers[identifier]),'owner_changes':changes,'input':input_for(db,row),'issues':issues(db,actor,row),
+        'versions':versions,'tasks':tasks,'preparer_ids':sorted(preparers[identifier]),'owner_changes':changes,'input':input_for(db,row),'issues':findings,
+        'clause_reassessments':reassessments,
         'history':[dict(r) for r in db.execute(sa.select(m.status_history).where(m.status_history.c.entity_type=='obligation',m.status_history.c.entity_id.in_(version_ids)).order_by(m.status_history.c.changed_at.desc())).mappings()],
         'audit':record_audit(db, (m.audit_log.c.entity_type=='obligation') & m.audit_log.c.entity_id.in_(version_ids), m.audit_log.c.event_at.desc())}
 
 
 def listing(db,actor,filters=None):
-    filters=filters or {};result=[];eligibility={};legacy=business_ids.aliases(db,'obligation')
+    filters=filters or {};candidates=[];eligibility={};legacy=business_ids.aliases(db,'obligation')
     report=filters.get('tab')=='reports'
     coverage_finding='ACTIVE_WITHOUT_MAPPED_CONTROLS'
     check_coverage=report or filters.get('exception')==coverage_finding
@@ -751,11 +866,23 @@ def listing(db,actor,filters=None):
                 mapped_obligations=controls.obligations_with_current_check_links(db,actor)
             if row['id'] not in mapped_obligations:
                 row['issues'].append(coverage_finding)
+        if filters.get('q') and filters['q'].casefold() not in json.dumps(row,default=str).casefold():continue
+        candidates.append(row)
+    reassessments=clause_reassessment.project(db,actor,candidates)
+    supersession=filters.get('supersession')
+    result=[]
+    for row in candidates:
+        notices=reassessments.get(row['id'],[])
+        if supersession and not any(notice.get('relationship_id')==supersession for notice in notices):continue
+        if notices:
+            row['clause_reassessments']=notices
+            row['issues'].append(clause_reassessment.FINDING)
         if report and not row['issues']:continue
         if filters.get('exception') and filters['exception'] not in row['issues']:continue
-        if filters.get('q') and filters['q'].casefold() not in json.dumps(row,default=str).casefold():continue
+        row['business_department_ids']=business_departments(row,rows(db,m.obligation_applicability,row['id']))
         result.append(row)
-    return result
+    review_status=filters.get('review_status')
+    return filter_register_review_status(db,actor,result,review_status) if review_status else result
 
 
 def notify_reassessment(db,actor,kind,identifier):
@@ -780,7 +907,7 @@ def tasks(db,actor):
             try:clause,edition,instrument=source(db,actor,row['primary_clause_id'])
             except HTTPException:continue
             result.append({'kind':'DRAFT','workflow_kind':'OBLIGATION','obligation_id':row['id'],'instrument_id':instrument['id'],
-                'title':row['title'],'code':row['code'],'department_id':row['business_owner_unit_id'],'due_at':None})
+                'title':row['title'],'code':row['code'],'department_id':row['regulatory_owner_unit_id'],'due_at':None})
     query=sa.select(m.workflow_action,m.workflow_instance.c.entity_id,m.workflow_instance.c.current_stage,m.workflow_instance.c.started_by).join(m.workflow_instance,
         m.workflow_instance.c.id==m.workflow_action.c.instance_id).where(m.workflow_instance.c.entity_type=='obligation',m.workflow_instance.c.record_status=='OPEN',
         m.workflow_action.c.assignee_user_id==actor.id,m.workflow_action.c.decision.is_(None),m.workflow_action.c.stage==m.workflow_instance.c.current_stage)
@@ -792,6 +919,6 @@ def tasks(db,actor):
         except HTTPException:continue
         clause,version,instrument=source(db,actor,row['primary_clause_id'])
         result.append({**task,'kind':'DECISION','workflow_kind':'OBLIGATION','obligation_id':row['id'],'instrument_id':instrument['id'],
-            'title':row['title'],'code':row['code'],'department_id':row['business_owner_unit_id']})
+            'title':row['title'],'code':row['code'],'department_id':owner_for_task(db,task)['org_unit_id'] if task['stage']=='BUSINESS_VALIDATION' else row['regulatory_owner_unit_id']})
     from . import ownership_changes
     return result+ownership_changes.tasks(db,actor)

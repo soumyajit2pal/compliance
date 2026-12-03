@@ -1,4 +1,4 @@
-import { childIndex } from '../core/hierarchy.ts';
+import { childIndex, organisationUnitLabel } from '../core/hierarchy.ts';
 import { badge, esc, title } from './components.ts';
 import { icon } from './icons.ts';
 
@@ -24,7 +24,7 @@ interface ExistingUnit {
 interface PreviewNode {
   code: string;
   name: string;
-  type: string;
+  unit_type: string;
   parent: string | null;
   uploaded?: OrganisationImportRow;
 }
@@ -37,7 +37,7 @@ export function organisationImportTree(rows: OrganisationImportRow[], existing: 
   const byCode = new Map(existing.map(unit => [key(unit.code), unit]));
   const nodes = new Map<string, PreviewNode>();
   for (const row of rows) nodes.set(key(row.code), {
-    code: row.code, name: row.name, type: row.unit_type, parent: key(row.parent_code), uploaded: row,
+    code: row.code, name: row.name, unit_type: row.unit_type, parent: key(row.parent_code), uploaded: row,
   });
 
   // Show only the existing branches that lead to a proposed unit.
@@ -47,7 +47,7 @@ export function organisationImportTree(rows: OrganisationImportRow[], existing: 
       const unit = byCode.get(parent);
       const ancestor = unit?.parent_org_unit_id ? byId.get(unit.parent_org_unit_id) : undefined;
       const next = ancestor ? key(ancestor.code) : null;
-      nodes.set(parent, {code: unit?.code ?? parent, name: unit?.name ?? parent, type: unit?.unit_type ?? '', parent: next});
+      nodes.set(parent, {code: unit?.code ?? parent, name: unit?.name ?? parent, unit_type: unit?.unit_type ?? '', parent: next});
       parent = next;
     }
   }
@@ -61,13 +61,13 @@ export function organisationImportTree(rows: OrganisationImportRow[], existing: 
     const row = node.uploaded;
     const parent = node.parent ? nodes.get(node.parent) : undefined;
     const dateRange = row ? row.effective_from + ' → ' + (row.effective_to || 'Open-ended') : '';
-    const metadata = [node.code, title(node.type), row && 'Excel row ' + row.row, dateRange].filter(Boolean).join(' · ');
-    const parentLabel = parent
+    const metadata = [node.code, title(node.unit_type), row && 'Excel row ' + row.row, dateRange].filter(Boolean).join(' · ');
+    const parentLabel = parent && node.unit_type !== 'SUB_DEPARTMENT'
       ? `<span class="${depth > indentLimit ? 'organisation-import-parent' : 'sr-only'}">Child of ${esc(parent.name)}</span>` : '';
     items.push(`<li class="organisation-import-branch" data-code="${esc(node.code)}" data-depth="${Math.min(depth, indentLimit)}"${parent ? ` data-parent-code="${esc(parent.code)}"` : ''}>
       <div class="organisation-import-node${row ? '' : ' is-existing'}">
-        <span class="organisation-import-icon">${icon(node.type === 'BRANCH' ? 'home' : 'org')}</span>
-        <div class="organisation-import-label"><strong>${esc(node.name)}</strong><small>${esc(metadata)}</small>${parentLabel}</div>
+        <span class="organisation-import-icon">${icon(node.unit_type === 'BRANCH' ? 'home' : 'org')}</span>
+        <div class="organisation-import-label"><strong>${esc(organisationUnitLabel(node, parent))}</strong><small>${esc(metadata)}</small>${parentLabel}</div>
         ${row ? badge(row.active_flag ? 'ACTIVE' : 'INACTIVE') : '<span class="tag neutral">Existing</span>'}
       </div>
     </li>`);

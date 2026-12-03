@@ -1,3 +1,7 @@
+.obligation-stage-badges { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+.obligation-stage-badges .tag.badge:is(.obligation-review-overdue, .obligation-review-upcoming, .obligation-review-pending) { font-size: 12px; font-weight: 650; }
+.obligation-stage-badges .obligation-review-pending { text-decoration: underline; text-underline-offset: 2px; }
+
 .obligation-form-row { margin: 0 0 18px; padding: 18px; border: 1px solid var(--border, #ded5e5); border-radius: 10px; min-width: 0; }
 .obligation-form-row legend { padding: 0 8px; font-weight: 650; }
 .obligation-form-row .btn { margin-top: 12px; }
@@ -63,17 +67,14 @@
 }
 .obligation-editor-group { margin:24px 0 0; }
 .obligation-editor-group:first-child { margin-top:0; }
-.obligation-business-accountability { padding:22px; border:1px solid var(--plum-line); border-radius:12px; background:#fff; }
-.obligation-business-accountability>.form-grid { margin:0; }
-.obligation-primary-business { padding-top:20px; margin-top:22px; border-top:1px solid var(--line); }
-.obligation-primary-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:12px; }
-.obligation-primary-heading h3 { font-size:17px; margin:0; }
-.obligation-primary-explanation { font-size:14px; line-height:1.7; margin:0 0 20px; }
-.obligation-primary-business .form-grid { margin-top:0; }
-.obligation-primary-status { color:var(--primary-dark); font-size:13px; line-height:1.7; margin:16px 0 0; }
-.obligation-primary-draft-note,.obligation-additional-hint { color:var(--muted); font-size:13px; line-height:1.8; margin:12px 0 0; }
-.obligation-additional-hint { margin:0 0 20px; }
-.obligation-primary-business>[hidden],.obligation-form-row [data-additional-primary-setting][hidden],.obligation-form-row [data-additional-business-note][hidden] { display:none!important; }
+.obligation-department-owner-card { padding:20px; border:1px solid var(--plum-line); border-radius:12px; margin:16px 0; }
+.obligation-department-owner-card h4 { margin:0; }
+.obligation-department-owner-row { border-top:1px solid var(--line); padding-top:16px; margin-top:16px; }
+.obligation-department-owner-row:first-child { border-top:0; margin-top:8px; }
+.obligation-department-owner-row .form-grid { margin-top:0; }
+.obligation-department-owner-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.obligation-department-owner-card [data-department-owner-legacy] { color:var(--muted); margin:8px 0; }
+.obligation-additional-hint { color:var(--muted); font-size:13px; line-height:1.8; margin:12px 0 0; }
 .obligation-form-row [data-additional-primary-setting] input[type=checkbox] { width:18px; height:18px; min-height:18px; padding:0; margin:8px 0 0; }
 .obligation-form-row [data-additional-business-note] { margin:0; color:var(--muted); }
 .obligation-group-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px; }
@@ -98,6 +99,8 @@
 .obligation-extra-details { margin-top:22px; padding-top:18px; border-top:1px solid var(--line); min-width:0; }
 .obligation-extra-details>summary { color:var(--primary-dark); font-size:14px; font-weight:600; cursor:pointer; min-height:30px; }
 .obligation-extra-details>div { margin-top:18px; min-width:0; }
+.obligation-assessment-reason>summary { color:var(--primary-dark); font-weight:600; cursor:pointer; }
+.obligation-assessment-reason>summary:not([hidden])+.field { margin-top:12px; }
 .obligation-wizard .field textarea[name=breach_consequence] { min-height:72px; }
 .obligation-control-owners { padding-top:2px; }
 .obligation-department-edit { border:1px solid var(--plum-line); border-radius:10px; margin:0 0 14px; background:var(--white,#fff); }
@@ -141,7 +144,7 @@
   .obligation-progress-note { margin:12px 0 0; }
 }
 @media(max-width:600px) {
-  .obligation-business-accountability { padding:16px; }
+  .obligation-department-owner-card { padding:12px; }
   .obligation-wizard nav ol { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .obligation-wizard .wizard-step-panel { padding:20px 16px; }
   .obligation-wizard .wizard-footer { align-items:stretch; }

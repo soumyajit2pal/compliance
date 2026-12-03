@@ -1760,8 +1760,8 @@ pre {
   align-items: center;
   gap: 10px 14px;
   margin: 18px 0 22px;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--text);
+  font-size: 14px;
 }
 .clause-reference-chip {
   padding: 5px 8px;
@@ -1776,8 +1776,11 @@ pre {
   flex-wrap: wrap;
   gap: 8px;
 }
-.clause-working-meta .badge {
-  font-size: 12px;
+.clause-working-meta :is(.badge, .clause-edition-label) {
+  font-size: 13px;
+}
+.clause-working-detail > .clause-document-hierarchy {
+  margin-bottom: 18px;
 }
 .clause-wording-columns {
   display: grid;
@@ -1936,6 +1939,17 @@ pre {
 .clause-relationship-list p {
   font-size: 13px;
 }
+.related-clause-field .searchable-select-option-detail { font-family: inherit; }
+.related-clause-selection {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--primary-dark);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .clause-workspace-empty {
   padding: 40px 24px;
   text-align: center;
@@ -2083,6 +2097,19 @@ pre {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
+.clause-manual-create {
+  grid-template-columns: minmax(0, 1fr);
+}
+.clause-chapter-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+.clause-chapter-control .btn {
+  min-height: 44px;
+  justify-self: start;
+}
 .clause-control-flags > div {
   display: flex;
   flex-wrap: wrap;
@@ -2121,9 +2148,46 @@ pre {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.clause-placement-preview,
+.clause-document-hierarchy {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--text);
+}
+.clause-placement-preview h3,
+.clause-document-hierarchy h3 {
+  margin: 0 0 8px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.clause-placement-preview p,
+.clause-document-hierarchy dd {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.5;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.clause-document-hierarchy dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(10.5rem, 100%), 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+.clause-document-hierarchy dt {
+  margin-bottom: 2px;
+  font-size: 14px;
+  line-height: 1.4;
+}
 @media (max-width: 600px) {
   .clause-source-hierarchy :is(.clause-heading-parts, .clause-number-parts),
-  .clause-manual-placement {
+  .clause-manual-placement,
+  .clause-chapter-control {
     grid-template-columns: minmax(0, 1fr);
   }
   .clause-placement-choice {

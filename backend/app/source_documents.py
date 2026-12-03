@@ -1,21 +1,27 @@
 """Shared source validation and transaction-bound private file creation."""
 import hashlib
+import logging
 from contextlib import contextmanager
 
 from . import models as m, repository as repo
 from .events import audit, new_id, now
+from .import_cleanup import COMMIT_QUEUE, cleanup_pending
 from .storage import write_stored_file
 from .upload_formats import inspect_document
 
 FILE_LEDGER = 'cbd_created_storage_files'
+LOG = logging.getLogger('cbd.import_cleanup')
 
 
 @contextmanager
 def file_transaction(db):
-    """Remove only exclusively created files if the enclosing DB work fails."""
+    """Undo file creation on rollback and process staged-file cleanup after commit."""
     previous = db.info.get(FILE_LEDGER)
+    parent_cleanup = db.info.get(COMMIT_QUEUE)
     created = []
+    cleanup = {}
     db.info[FILE_LEDGER] = created
+    db.info[COMMIT_QUEUE] = cleanup
     try:
         yield
     except BaseException:
@@ -26,11 +32,24 @@ def file_transaction(db):
     else:
         if previous is not None:
             previous.extend(created)
+        if parent_cleanup is not None:
+            parent_cleanup.update(cleanup)
+        elif cleanup and not db.in_transaction():
+            for batch_id, storage in cleanup.items():
+                try:
+                    with db.begin():
+                        cleanup_pending(db, storage, batch_id=batch_id)
+                except Exception:
+                    LOG.exception('Could not process staged-file cleanup for batch %s. The worker will retry.', batch_id)
     finally:
         if previous is None:
             db.info.pop(FILE_LEDGER, None)
         else:
             db.info[FILE_LEDGER] = previous
+        if parent_cleanup is None:
+            db.info.pop(COMMIT_QUEUE, None)
+        else:
+            db.info[COMMIT_QUEUE] = parent_cleanup
 
 
 def preserve_bytes(db, storage, identifier, filename, data, *, staging=False):

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { api, SessionExpired } from '../../core/api.ts';
 import { state } from '../../core/state.ts';
-import { obligationReturnPath, statusLabel } from '../../core/obligation-detail.ts';
+import { obligationReturnPath } from '../../core/obligation-detail.ts';
 import { rememberObligationLocation } from '../../core/obligation-navigation.ts';
 import { renderObligationOverview } from '../../features/obligation-detail.ts';
-import { badge, localDate, statusTag } from '../../ui/components.ts';
+import { renderClauseReassessments } from '../../features/obligation-reassessment.ts';
+import { obligationStatusTags } from '../../features/obligation-summary.ts';
+import { badge } from '../../ui/components.ts';
 import { icon } from '../../ui/icons.ts';
 import { loadingMarkup } from '../../ui/loading.ts';
 import { HtmlFragment } from '../html-fragment';
@@ -119,7 +121,8 @@ export function ObligationQuickView({viewRevision}:{viewRevision:number}) {
     return () => {app.inert = wasInert; document.body.style.overflow = overflow;};
   },[isOpen,mobile]);
   if (!preview) return null;
-  const d = preview.data, status = d && statusLabel(d.obligation,d.tasks?.find(t=>t.entity_id===d.obligation.id&&t.workflow_status==='OPEN')?.current_stage || d.obligation.approval_status,localDate());
+  const d = preview.data;
+  const stage = d?.tasks?.find(task => task.entity_id === d.obligation.id && task.workflow_status === 'OPEN')?.current_stage ?? d?.obligation.approval_status;
   return createPortal(<div className="instrument-quick-view-layer">
     {mobile && <div className="instrument-quick-view-backdrop" aria-hidden="true" onClick={() => close()}/>}
     <aside id="obligation-quick-view" ref={pane} className="instrument-quick-view obligation-quick-view" role="dialog" aria-modal={mobile ? 'true' : 'false'} aria-labelledby="obligation-quick-view-title" data-obligation-id={preview.id}>
@@ -131,8 +134,8 @@ export function ObligationQuickView({viewRevision}:{viewRevision:number}) {
         {preview.loading ? <div className="instrument-quick-view-loading"><HtmlFragment markup={loadingMarkup('Loading obligation…')}/>
           <div className="instrument-quick-view-skeleton" aria-hidden="true">{Array.from({length:6},(_,i)=><span key={i}/>)}</div></div> :
           preview.error ? <div className="notice error" role="alert"><p>{preview.error}</p><button type="button" className="btn small" onClick={() => trigger.current && open(trigger.current)}>Retry</button></div> : <>
-            <div className="instrument-quick-view-badges"><HtmlFragment markup={statusTag(status.label,status.tone)+badge(d.obligation.criticality)}/></div>
-            <HtmlFragment markup={renderObligationOverview(d)}/>
+            <div className="instrument-quick-view-badges"><HtmlFragment markup={obligationStatusTags(d.obligation,stage,{returnPath:preview.returnPath})+badge(d.obligation.criticality)}/></div>
+            <HtmlFragment markup={renderClauseReassessments(d.clause_reassessments)+renderObligationOverview(d)}/>
           </>}
       </div>
       <footer className="instrument-quick-view-footer"><span>Read-only overview</span>

@@ -13,6 +13,7 @@ export interface CollectionOptions {
   className?: string;
   empty?: string;
   columnOptionsUrl?: string;
+  columnFilters?: boolean;
 }
 /** Items are complete records or whole hierarchy groups; no child is sliced from its parent. */
 function attributes(count: number, options: CollectionOptions) {
@@ -30,5 +31,5 @@ export function pagedCollection(items: string[], options: CollectionOptions) {
 export function pagedTable(content: string, count: number, options: CollectionOptions) {
   const cursor = options.cursors ? ` data-page-cursors="${esc(JSON.stringify(options.cursors))}"` : '';
   const choices = options.columnOptionsUrl ? ` data-column-options-url="${esc(options.columnOptionsUrl)}"` : '';
-  return `<div ${attributes(count, options)} data-page-table${cursor}${choices}>${content}</div>`;
+  return `<div ${attributes(count, options)} data-page-table${options.columnFilters === false ? ' data-page-no-column-filters' : ''}${cursor}${choices}>${content}</div>`;
 }

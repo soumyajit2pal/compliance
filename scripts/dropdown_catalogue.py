@@ -13,7 +13,6 @@ DYNAMIC = {
     'ui/dropdown-fields.ts': {"'custom.'+key": ''},
     'features/masters.ts': {'f.name': 'unit_type criticality parent_org_unit_id parent_regulator_id parent_domain_id scheme_id owner_unit_id domain_owner_unit_id channel_id customer_segment_id'},
     'features/obligations.ts': {"key(name+'_id')": 'product_id channel_id customer_segment_id geography_id', 'name': ''},
-    'features/delivery.ts': {'key': ''},
     'features/workflow-administration.ts': {'name': 'owner_user_id approver_id recipient_id'},
     'features/regulation-registers.ts': {'name': ''},
     'src/components/obligation-workspace.tsx': {

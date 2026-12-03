@@ -1,13 +1,9 @@
-"""Validate workbook notification links and assign their existing decision workflow."""
+"""Validate notification relationship references supplied in workbooks."""
 from collections import defaultdict, deque
-import json
 
-import sqlalchemy as sa
 from fastapi import HTTPException
 
-from . import business_ids, models as m, repository as repo
-from .access import actor_for, can_read_instrument
-from .employee_identity import blocked
+from . import business_ids, repository as repo
 from .import_template import FAMILY_FIELDS, FAMILY_RELATIONSHIPS, import_date
 
 
@@ -90,51 +86,3 @@ def validate_links(db, uploader, records, groups, loaded_targets, canonical):
             for row in groups[reference]:
                 if not row['errors']:
                     row['errors'].append('This record and its clauses are pending corrections in another row of the group')
-
-
-def assignees(db, uploader, rows):
-    profiles = {profile['group_reference']: (row, profile)
-                for row in rows if row['target_entity_type'] == 'instrument'
-                or row['validation_status'] == 'MIGRATION_READY'
-                for profile in [json.loads(row['validation_errors'])] if profile['entity_type'] == 'instrument'}
-    links = []
-    for row, profile in profiles.values():
-        link = profile.get('family_link')
-        if row['validation_status'] != 'MIGRATION_READY' or not link:
-            continue
-        if link.get('parent_id'):
-            parent = repo.read_instrument(db, uploader, link['parent_id'])
-        else:
-            parent_group = profiles.get(link['parent_reference'])
-            if not parent_group:
-                raise HTTPException(409, 'The parent notification is unavailable. Refresh the validation preview.')
-            parent_row, parent_profile = parent_group
-            parent_id = parent_row['target_entity_id'] or parent_profile['normalised'].get('instrument_id')
-            parent = repo.read_instrument(db, uploader, parent_id) if parent_id else parent_profile['normalised']
-        links.append((profile['normalised'], parent))
-    result = {'reviewers': [], 'approvers': []}
-    if not links:
-        return result
-    ranks = dict(db.execute(sa.select(m.confidentiality_class.c.id, m.confidentiality_class.c.rank_number)).all())
-    candidates = db.execute(sa.select(m.user.c.id, m.user.c.full_name, m.user.c.username)
-        .where(m.user.c.id != uploader.id, m.user.c.active_flag == 1,
-            m.user.c.needs_email_confirmation_flag == 0, m.user.c.needs_department_selection_flag == 0,
-            m.user.c.id.in_(sa.select(m.user_role.c.user_id).join(m.role, m.role.c.id == m.user_role.c.role_id)
-                .where(m.role.c.active_flag == 1, m.role.c.code.in_(('REVIEWER', 'APPROVER')))))
-        .order_by(m.user.c.full_name, m.user.c.username)).mappings()
-    for user in candidates:
-        try:
-            candidate = actor_for(db, user['id'])
-        except HTTPException as exc:
-            if exc.status_code == 401:
-                continue
-            raise
-        if blocked(candidate.user):
-            continue
-        if not all(can_read_instrument(candidate, record, ranks[record['confidentiality_class_id']])
-                   for link in links for record in link):
-            continue
-        for role, key in [('REVIEWER', 'reviewers'), ('APPROVER', 'approvers')]:
-            if all(candidate.covers(child['regulatory_owner_unit_id'], {role}) for child, _ in links):
-                result[key].append(dict(user))
-    return result

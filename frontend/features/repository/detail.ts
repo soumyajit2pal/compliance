@@ -1,3 +1,4 @@
+import { businessDepartmentNames } from '../../ui/components.ts';
 import {customDetails} from '../../ui/dropdown-fields.ts';
 import { state } from '../../core/state.ts';
 import { renderInstrumentSummary } from './summary.ts';
@@ -159,7 +160,7 @@ function obligationView(i, versions, clauses, obligations, registerPath) {
             'text-link',
           ) + '<small>' + esc(title(role)) + ' citation</small>';
         }).join(''),
-        esc(ref('organisational_unit', obligation.business_owner_unit_id)),
+        esc(businessDepartmentNames(obligation).join(', ')||'—'),
         badge(obligation.record_status),
         badge(obligation.approval_status),
       ]),

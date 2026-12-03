@@ -1,4 +1,19 @@
 /** Shared indexes for master trees and parent choices; API validation remains authoritative. */
+export type OrganisationUnit = {
+  id: string;
+  name?: string;
+  code?: string;
+  unit_type?: string;
+  parent_org_unit_id?: string | null;
+};
+
+export function organisationUnitLabel(unit: Pick<OrganisationUnit, 'name' | 'unit_type'> | undefined, parent?: Pick<OrganisationUnit, 'name'>) {
+  if (unit?.name && unit.unit_type === 'SUB_DEPARTMENT' && parent?.name) {
+    return parent.name + ' / ' + unit.name;
+  }
+  return unit?.name;
+}
+
 export function childIndex<T extends Record<string, any>>(rows: T[], parentField: keyof T) {
   const children = new Map<string | null, T[]>();
   for (const row of rows) {

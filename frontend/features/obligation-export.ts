@@ -3,11 +3,12 @@ import { state } from '../core/state.ts';
 import { canExportObligations as allowed } from '../ui/obligation-export.ts';
 import { throwApiError } from '../core/api.ts';
 import { obligationView } from '../core/obligation-workspace.ts';
+import { apiColumnFilters } from '../core/table-filters.ts';
 import { dialog } from '../core/dom.ts';
 import { esc, field, message } from '../ui/components.ts';
 import { modal, close } from '../ui/dialog.ts';
 
-const registerFilters = ['q','domain','department','status','criticality','owner','exception','instrument','clause','tab'];
+const registerFilters = ['q','domain','department','status','review_status','supersession','criticality','owner','exception','instrument','clause','tab'];
 const childFilters = ['q','department','assessment','legal_entity','assessment_approval','role','owner','assignment_approval','approval','response','mine','history','gap'];
 
 export function obligationExportHandlers() {
@@ -19,10 +20,11 @@ export function obligationExportHandlers() {
       const query = new URLSearchParams(text), view = id ? 'register' : obligationView(query);
       const filters = new URLSearchParams();
       if (!id) for (const key of view === 'register' ? registerFilters : childFilters) if (query.get(key)) filters.set(key,query.get(key));
+      if (!id && view === 'register') apiColumnFilters(filters,query,'obligations');
       filters.set('view',view);
       if (id) filters.set('obligation_id',id);
       state.view.obligationExport = {hash:location.hash,userId:state.identity.user.id,query:filters.toString()};
-      const scope = id ? 'This obligation revision' : (view==='register' ? query.get('tab')==='reports' ? 'Register · Exceptions' : 'Register · All obligations' : view==='applicability' ? 'Applicability' : 'Accountability');
+      const scope = id ? 'This obligation revision' : (view==='register' ? query.get('tab')==='reports' ? 'Exception reports' : 'Register · All obligations' : view==='applicability' ? 'Applicability' : 'Accountability');
       modal(id ? 'Export obligation' : 'Export obligations',
         `<div class="obligation-export-scope"><strong>${esc(scope)}</strong><p>${id?'Includes this revision and its recorded details.':'Includes all authorised records matching the applied filters, across every page. Apply any filter changes before exporting.'}</p></div>`+
         field('File format','<select name="format" aria-label="File format"><option value="xlsx" selected>Excel workbook (.xlsx)</option><option value="csv">CSV (.csv)</option></select>')+

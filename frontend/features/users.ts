@@ -17,6 +17,7 @@ import {
 } from '../ui/components.ts';
 import { modal, close } from '../ui/dialog.ts';
 import { heading } from '../ui/layout.ts';
+import { guidanceInfo, guidedField } from '../ui/field-guidance.ts';
 import { table, tablePanel, person, searchForm, note, tabs } from '../ui/widgets.ts';
 import { reviewSummary, reviewTime, reviewValues, userDepartmentDetails, departmentStatusNotice } from './ldap-department.ts';
 import { ldapDepartmentState, matchesDepartmentFilter } from '../core/ldap-readiness.ts';
@@ -158,10 +159,12 @@ async function openUser(id) {
         )}${field(
           'Display name',
           input('full_name', user.full_name || '', 'text', 'required'),
-        )}${field('Email', input('email', user.email || '', 'email'))}${field(
+        )}${field('Email', input('email', user.email || '', 'email'))}${guidedField(
           'Home department',
           referenceSelect('org_unit_id', 'organisational_unit', user.org_unit_id, '', undefined, {unitTypes: ['DEPARTMENT'], retainSelectedType: true}),
-        )}${field(
+          'Choose where the user belongs in the organisation. The role assignments below control which records the user can access.',
+          'A user can have Retail Banking as their home department and a Compliance Reviewer role scoped to another approved department.',
+        )}${guidedField(
           'Login type',
           fixedSelect(
             'login_type',
@@ -169,6 +172,8 @@ async function openUser(id) {
             user.login_type || (new URLSearchParams(location.hash.split('?')[1]).get('tab') === 'LDAP' ? 'LDAP' : 'STANDARD'),
             id ? 'disabled' : '',
           ),
+          'Standard accounts use a portal password. LDAP accounts authenticate through the bank directory. Choose the account type when creating it.',
+          'Choose LDAP for an employee who signs in with a bank directory account.',
         )}${field(
           id ? 'Reset temporary password (optional)' : 'Temporary password for Standard account',
           input(
@@ -206,7 +211,20 @@ async function openUser(id) {
 function roleLine(r: Record<string, any> = {}) {
   const workflow = state.masters.role.find(role => role.id === r.role_id)?.code === 'WORKFLOW_ADMIN';
   const global = !workflow && r.global_scope_flag;
-  return `<div class="role-line role-assignment"><div class="role-field">${field('Role', referenceSelect('role_id', 'role', r.role_id, 'required'))}</div><label class="check-label"><input type="checkbox" name="global_scope_flag" ${global ? 'checked' : ''} ${workflow ? 'disabled' : ''}> Global scope</label>${button('remove-role', 'Remove', '', 'small')}<div class="scope-field" ${global ? 'hidden' : ''}>${field('Organisation scope', referenceSelect('scope_org_unit_id', 'organisational_unit', r.scope_org_unit_id, global ? 'disabled' : 'required', undefined, {excludeSubDepartments: true}), 'This unit and its authorised descendants, including its Sub-departments.')}<p class="small muted" data-workflow-scope-help ${workflow ? '' : 'hidden'}>Use the accountable department for work recovery or the lead regulatory department for independent decision routing. For a central recovery team, choose the approved parent organisation scope.</p></div></div>`;
+  return `<div class="role-line role-assignment">
+    <div class="role-field">${guidedField('Role', referenceSelect('role_id', 'role', r.role_id, 'required'),
+      'Choose the actions this person is authorised to take. Set the scope separately for each role.',
+      'Assign Compliance Reviewer to a person responsible for independent review of regulatory submissions.')}</div>
+    <div class="field-label-row"><label class="check-label"><input type="checkbox" name="global_scope_flag" ${global ? 'checked' : ''} ${workflow ? 'disabled' : ''}> Global scope</label>
+      ${guidanceInfo('Global scope', 'Use global scope when the selected role is approved across the organisation. Workflow Administrator always requires a defined scope.',
+        'A bank-wide Regulatory Author can use global scope. A reviewer assigned only to Retail Banking should use Organisation scope.')}</div>
+    ${button('remove-role', 'Remove', '', 'small')}
+    <div class="scope-field" ${global ? 'hidden' : ''}>${guidedField('Organisation scope',
+      referenceSelect('scope_org_unit_id', 'organisational_unit', r.scope_org_unit_id, global ? 'disabled' : 'required', undefined, {excludeSubDepartments: true}),
+      'Choose the scope authorised for this role. It can be different from the user’s Home department.',
+      'Assign Business Owner to Retail Banking to cover that department and its authorised sub-departments.',
+      'This unit and its authorised descendants, including its Sub-departments.')}
+      <p class="small muted" data-workflow-scope-help ${workflow ? '' : 'hidden'}>Use the accountable department for work recovery or the lead regulatory department for independent decision routing. For a central recovery team, choose the approved parent organisation scope.</p></div></div>`;
 }
 async function departmentHistory(id, trigger: HTMLElement) {
   const route = state.routeNumber;
@@ -252,7 +270,9 @@ function reviewDepartment(id, trigger) {
       <p>Review the employee details and record your reason. Approval requires the employee to sign in again.</p>
       ${request.request_reason && request.request_reason !== 'Automatically submitted after an employee profile observation.' ? `<p class="review-reason"><strong>Employee explanation</strong>${esc(request.request_reason)}</p>` : ''}
       ${field('Decision', fixedSelect('decision', ['APPROVE','REJECT'], '', 'required'))}
-      ${field('Decision reason', '<textarea name="reason" rows="3" minlength="3" maxlength="1000" required></textarea>')}
+      ${guidedField('Decision reason', '<textarea name="reason" rows="3" minlength="3" maxlength="1000" required></textarea>',
+        'Explain how you verified the submitted employee details or which field needs a correction.',
+        'The personnel record confirms the transfer to Retail Banking and matches the submitted department code.')}
       <p class="small muted">Manage roles and scope separately in Edit access.</p></section></div>
     <details class="review-disclosure"><summary>Source and refresh details</summary><p>Profile observed · ${reviewTime(request.observed_at)}</p><p>Last complete employee API result · ${reviewTime(request.api_observed_at)}</p>
       ${request.using_cached_api ? '<p>The current lookup is incomplete. This review includes retained employee details.</p>' : ''}</details></div>`,

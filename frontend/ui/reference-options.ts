@@ -1,9 +1,9 @@
 import { covered } from '../core/access.ts';
 import { api } from '../core/api.ts';
 import { choosePeople } from '../core/assignees.ts';
-import { subtreeIds } from '../core/hierarchy.ts';
+import { organisationUnitLabel, subtreeIds } from '../core/hierarchy.ts';
 import { state } from '../core/state.ts';
-import { button, esc, localDate, message, options, organisationScopeLabel, select } from './components.ts';
+import { button, esc, localDate, message, options, select } from './components.ts';
 import { domainChoices, refreshSecondaryDomains } from './domains.ts';
 import { refreshCustomFields } from './dropdown-fields.ts';
 import { organisationUnitOptions, organisationUnitSelect } from './organisation-select.ts';
@@ -11,8 +11,9 @@ import { refreshSelectMarkup, refreshSelectOptions, unavailableChoiceMessage } f
 
 type ReferenceRules = {
   label?: string;
-  format?: 'hierarchy' | 'scope' | 'code' | 'domain' | 'classification';
+  format?: 'hierarchy' | 'code' | 'domain' | 'classification';
   unitTypes?: string[];
+  hideUnitTypes?: string[];
   excludeSubDepartments?: boolean;
   retainSelectedType?: boolean;
   authorScope?: boolean;
@@ -38,18 +39,25 @@ function referenceChoices(source: string, rules: ReferenceRules, selected = '', 
   // Instrument drafts can use domains whose review submissions are disabled.
   const includeDraftDomains = source === 'regulatory_domain' && (rules.format === 'domain' || rules.draftDomains);
   const eligible = row => available(row, today, includeDraftDomains);
+  // A hidden unit type may still be the current value on an existing record.
+  const hiddenType = row => rules.hideUnitTypes?.includes(row.unit_type);
   const choices = rows.filter(row => !excluded.has(row.id) && (!rules.only || rules.only.includes(row.id)) &&
     (!rules.authorScope || covered(row.id, ['AUTHOR'])) &&
+    (!hiddenType(row) || row.id === selected) &&
     ((!rules.unitTypes || rules.unitTypes.includes(row.unit_type)) &&
     (!rules.excludeSubDepartments || row.unit_type !== 'SUB_DEPARTMENT') || rules.retainSelectedType && row.id === selected) &&
     (eligible(row) || rules.historical || (!fresh && (rules.format === 'classification' ? row.code : row.id) === selected)));
   if (rules.format === 'domain') return domainChoices(choices);
   if (rules.format === 'classification') return choices.map(row => ({...row, id: row.code, option_status: eligible(row) ? '' : 'Unavailable'}))
     .sort((a, b) => a.display_sequence - b.display_sequence || a.name.localeCompare(b.name));
-  return choices.map(row => ({ ...row,
-    name: rules.format === 'scope' ? organisationScopeLabel(row.id) : rules.format === 'code' ? `${row.code} · ${row.name}` : row.name,
-    option_status: eligible(row) ? '' : 'Unavailable',
-  }));
+  const directory = source === 'organisational_unit' && rules.format !== 'hierarchy'
+    ? new Map([...(state.masters?.organisational_unit || []), ...rows].map(row => [row.id, row]))
+    : undefined;
+  return choices.map(row => {
+    const name = directory ? organisationUnitLabel(row, directory.get(row.parent_org_unit_id)) : row.name;
+    return {...row, name: rules.format === 'code' ? `${row.code} · ${name}` : name,
+      option_hidden: hiddenType(row), option_status: eligible(row) ? '' : 'Unavailable'};
+  });
 }
 
 /** Declare the authoritative source alongside the native field so it can be refreshed in place. */

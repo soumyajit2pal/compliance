@@ -1,6 +1,7 @@
 """Read-only assessment/assignment projections over already authorised obligation groups."""
 
 from .obligation_schemas import PRIMARY_OWNER_ROLES, REQUIRED_OWNER_ROLES
+from .department_ownership import missing_department_owners
 
 
 def current(row):
@@ -66,6 +67,17 @@ def workspace_rows(groups, perspective, filters, actor_id):
                         continue
                     candidates.append(({**row, **context, 'department_name': unit['name'], 'kind': 'ASSIGNMENT' if row.get('user_id') else 'MISSING_OWNER'}, unit))
             for role in REQUIRED_OWNER_ROLES:
+                if role == 'BUSINESS' and not obligation.get('business_owner_unit_id'):
+                    missing = missing_department_owners(
+                        [{**row, 'org_unit_id': unit['id']} for unit in departments for row in unit['assessments'] if current(row)],
+                        [{**row, 'org_unit_id': unit['id']} for unit in departments for row in unit['owners'] if current(row)],
+                    )
+                    for unit in departments:
+                        if unit['id'] in missing:
+                            candidates.append(({'id': 'missing-owner:' + obligation['id'] + ':BUSINESS:' + unit['id'],
+                                                **context, 'kind': 'MISSING_OWNER', 'owner_role': 'BUSINESS',
+                                                'primary_owner_flag': 0, 'org_unit_id': unit['id'], 'department_name': unit['name']}, unit))
+                    continue
                 selected = [row for row in owners if current(row) and row['owner_role'] == role and (role not in PRIMARY_OWNER_ROLES or row.get('primary_owner_flag'))]
                 if selected:
                     continue

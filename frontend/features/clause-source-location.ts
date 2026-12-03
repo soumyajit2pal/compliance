@@ -1,4 +1,5 @@
-import { area, field } from '../ui/components.ts';
+import { area } from '../ui/components.ts';
+import { guidedField } from '../ui/field-guidance.ts';
 
 const maxLength = 1200;
 const locationHint = (automatic: boolean) => automatic ? 'Filled from the source hierarchy. You can edit it or add a PDF page number.'
@@ -6,8 +7,10 @@ const locationHint = (automatic: boolean) => automatic ? 'Filled from the source
 
 export function sourceLocationField(value = '', required = true, automatic = false) {
   return `<div class="full clause-source-location">
-    ${field('Source page reference', area('source_page_reference', value,
+    ${guidedField('Source page reference', area('source_page_reference', value,
       `data-clause-location rows="2" maxlength="${maxLength}" ${required ? 'required' : ''}`),
+      'Give a location a reviewer can find in the attached source. Use the page, section or printed reference.',
+      'PDF page 12, Chapter II, paragraph 4(1)(a).',
       locationHint(automatic))}
     ${automatic ? '<button type="button" class="btn small" data-action="use-clause-hierarchy" hidden>Use hierarchy</button>' : ''}
   </div>`;
@@ -47,11 +50,15 @@ export function restoreSourceLocation(button: HTMLButtonElement) {
   location.focus();
 }
 
-type SourceAncestor = { id: string; parent_clause_id?: string; heading?: string; source_clause_reference?: string };
+type SourceAncestor = { id: string; parent_clause_id?: string; heading?: string; source_clause_reference?: string; heading_only_flag?: number | boolean };
 
-export function clauseAncestors(clause: SourceAncestor, editionRows: SourceAncestor[]) {
-  const byId = new Map(editionRows.map(row => [row.id, row]));
-  const ancestors: SourceAncestor[] = [];
+export function isClauseChapter(row?: SourceAncestor) {
+  return Boolean(row?.heading_only_flag && !row.parent_clause_id && !row.source_clause_reference && row.heading);
+}
+
+export function clauseAncestors<Row extends SourceAncestor>(clause: Row, editionRows: Row[] | ReadonlyMap<string, Row>) {
+  const byId = Array.isArray(editionRows) ? new Map(editionRows.map(row => [row.id, row])) : editionRows;
+  const ancestors: (Row & SourceAncestor)[] = [];
   const seen = new Set([clause.id]);
   for (let parent = byId.get(clause.parent_clause_id); parent && !seen.has(parent.id); parent = byId.get(parent.parent_clause_id)) {
     ancestors.unshift(parent);

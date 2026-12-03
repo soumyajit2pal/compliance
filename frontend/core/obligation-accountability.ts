@@ -1,12 +1,16 @@
-/** A single explicit primary Business assignment; other owner roles remain independent. */
-export const isPrimaryBusinessOwner=(row)=>row.owner_role==='BUSINESS'&&Boolean(row.primary_owner_flag);
-export const accountableUnits=(units,currentId)=>units.filter(unit=>unit.unit_type!=='SUB_DEPARTMENT'||unit.id===currentId);
-export function splitBusinessAccountability(owners){
-  const primary=owners.find(isPrimaryBusinessOwner)||null;
-  return {primary,additional:owners.filter(row=>row!==primary&&row.owner_role!=='COMPLIANCE_REVIEWER')};
+type AssessmentScope = {org_unit_id: string | null; applicability_status: string | null};
+type Owner = {org_unit_id: string; owner_role: string; user_id?: string | null};
+
+export function coveredDepartmentIds(assessments: AssessmentScope[]): string[] {
+  return [...new Set(assessments.filter(scope =>
+    scope.org_unit_id && ['APPLICABLE','PARTIALLY_APPLICABLE'].includes(scope.applicability_status)
+  ).map(scope=>scope.org_unit_id))];
 }
-export function primaryBusinessOwnerError(department,assignmentDepartment,user,eligible){
-  if(!user)return '';
-  if(department!==assignmentDepartment)return 'The primary Business owner must be assigned to the accountable business department. Choose the owner again for this department.';
-  return eligible.includes(user)?'':'This person is no longer an eligible Business owner for this department. Choose an eligible person.';
+
+export function departmentsNeedingBusinessOwner(covered: string[], owners: Owner[]): string[] {
+  const counts=new Map<string, number>();
+  for(const owner of owners){
+    if(owner.owner_role==='BUSINESS'&&owner.user_id)counts.set(owner.org_unit_id,(counts.get(owner.org_unit_id)||0)+1);
+  }
+  return covered.filter(unit=>counts.get(unit)!==1);
 }

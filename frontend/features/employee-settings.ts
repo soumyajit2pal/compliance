@@ -3,6 +3,7 @@ import {api} from '../core/api.ts';
 import {heading} from '../ui/layout.ts';
 import { dateTime, esc,field,input,select,button,message} from '../ui/components.ts';
 import {panel,note} from '../ui/widgets.ts';
+import {guidedField} from '../ui/field-guidance.ts';
 
 export async function employeeSettingsPage(){
  const request=state.routeNumber,data=await api('/admin/employee-api');
@@ -12,14 +13,24 @@ export async function employeeSettingsPage(){
  `<form id="employee-api-settings">${panel('Connection and retry settings',`<div class="form-grid">
  ${field('Enable employee lookups',`<input type="checkbox" name="enabled" ${data.enabled?'checked':''}>`)}
  ${field('Verify TLS certificate and hostname',`<input type="checkbox" name="verify_tls" ${data.verify_tls!==false?'checked':''}>`,'Enabled by default. Turning this off allows connections to servers whose identity cannot be verified.')}
- ${field('API endpoint',input('endpoint',data.endpoint,'url','required maxlength="1000"'),'HTTPS only. Server-approved hosts: '+data.allowed_hosts.join(', ')+'. The portal supplies pf_no.')}
- ${field('User ID prefix to remove',input('userid_prefix',data.userid_prefix,'text','required maxlength="10"'),'For example: b040786 → PF 40786. Only the leading prefix is removed.')}
+ ${guidedField('API endpoint',input('endpoint',data.endpoint,'url','required maxlength="1000"'),
+   'Enter the approved employee-profile lookup URL. The portal passes the employee’s PF number when requesting their details.',
+   'The employee API team may provide https://employees.bank.example/profile.',
+   'HTTPS only. Server-approved hosts: '+data.allowed_hosts.join(', ')+'. The portal supplies pf_no.')}
+ ${guidedField('User ID prefix to remove',input('userid_prefix',data.userid_prefix,'text','required maxlength="10"'),
+   'Enter the leading part of the sign-in ID that should be removed to get the personnel file (PF) number.',
+   'For a username such as b040786, a b0 prefix gives PF number 40786.',
+   'For example: b040786 → PF 40786. Only the leading prefix is removed.')}
  ${numeric('Total timeout (seconds)','timeout_seconds',1,10)}${numeric('First retry delay (seconds)','retry_seconds',30,3600)}${numeric('Maximum retry delay (seconds)','max_retry_seconds',30,86400)}
  </div><p class="small muted">Retries continue in the background, including after sign-out or an application restart. Repeated failures use a capped delay. Every eligible successful sign-in also tries again.</p>
  <p class="small muted">Every successful employee sign-in checks the separate LDAP department and calls the employee API. All employee-field changes require independent approval. During API outages, approved data is retained; a changed LDAP department or pending review still restricts access.</p>`)}
  <div class="mt24">${panel('API authentication',`<div class="form-grid">
- ${field('Authentication',select('auth_type',[{id:'NONE',name:'No credential'},{id:'BEARER',name:'Bearer token'},{id:'API_KEY',name:'API key'}],data.auth_type,'name','required'))}
- ${field('API key header',input('api_key_header',data.api_key_header,'text','required maxlength="80"'))}
+ ${guidedField('Authentication',select('auth_type',[{id:'NONE',name:'No credential'},{id:'BEARER',name:'Bearer token'},{id:'API_KEY',name:'API key'}],data.auth_type,'name','required'),
+   'Select the credential method required by the employee-profile service.',
+   'Choose Bearer token when the API owner provides an approved bearer credential.')}
+ ${guidedField('API key header',input('api_key_header',data.api_key_header,'text','required maxlength="80"'),
+   'When the authentication type is API key, enter the header name the API expects for that key.',
+   'Enter X-API-Key if that is the header name supplied by the API owner.')}
  ${field('API credential',input('secret','','password','autocomplete="new-password" maxlength="4000"'),data.has_secret?'A credential is saved. Leave blank to retain it.':'No credential is saved.')}
  ${field('Remove saved credential',`<input type="checkbox" name="clear_secret">`)}
  </div><p class="small muted">Credentials are encrypted in the database.</p>` )}</div>

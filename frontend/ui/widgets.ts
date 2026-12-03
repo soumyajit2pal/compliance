@@ -2,10 +2,10 @@ import { esc, title, badge, link } from './components.ts';
 import { icon } from './icons.ts';
 import { collectionKey, withoutPaging, type PageInfo, type PageCursors } from '../core/pagination.ts';
 import { pagedTable } from './pagination.ts';
-import { dashboardInfo } from './dashboard-info.ts';
+import { dashboardInfo, type InfoText } from './dashboard-info.ts';
 export { pagedCollection } from './pagination.ts';
 
-export function panel(name, body, { sub = '', action = '', foot = '', cls = '', explanation = '' } = {}) {
+export function panel(name, body, { sub = '', action = '', foot = '', cls = '', explanation = '' as InfoText } = {}) {
   const heading = `<h2>${esc(name)}</h2>`;
   const title = explanation ? `<div class="dashboard-panel-title">${heading}${dashboardInfo(name, explanation)}</div>` : heading;
   return `<section class="panel ${cls}"><div class="panel-head"><div>${title}${sub ? `<p>${esc(sub)}</p>` : ''}</div>${action}</div><div class="panel-body">${body}</div>${foot ? `<div class="panel-foot">${foot}</div>` : ''}</section>`;
@@ -18,7 +18,7 @@ export function table(
   rows,
   { summary = true, caption = '', empty = 'No records match this view.', pageKey = '', label = '', pagination = undefined as PageInfo | undefined,
     cursors = undefined as PageCursors | undefined, columnOptionsUrl = '', columnKeys = undefined as Record<string, string> | undefined,
-    cardLayout = true, tableClass = '', rowHeaders = false, paginationTop = false } = {},
+    cardLayout = true, tableClass = '', rowHeaders = false, paginationTop = false, columnFilters = true } = {},
 ) {
   const cards = cardLayout && headers.length <= 7;
   const emptyRow = `<tr data-empty-row${cards ? ' role="row"' : ''}><td colspan="${headers.length}"${cards ? ' role="cell"' : ''}><div class="empty">${icon('search')}<h3>${esc(empty)}</h3><p>Change the search or filters, or return when work is assigned.</p></div></td></tr>`;
@@ -30,7 +30,7 @@ export function table(
     return `<th scope="col"${cards ? ' role="columnheader"' : ''}${key}>${esc(header)}</th>`;
   }).join('');
   const content = `<div class="table-wrap"><table class="data-table${cards ? ' record-table' : ''}${tableClass ? ' ' + esc(tableClass) : ''}"${cards ? ' role="table"' : ''}>${caption ? `<caption class="sr-only">${esc(caption)}</caption>` : ''}<thead${cards ? ' role="rowgroup"' : ''}><tr${cards ? ' role="row"' : ''}>${headings}</tr></thead><tbody data-page-items${cards ? ' role="rowgroup"' : ''}>${body || emptyRow}</tbody></table></div>${rows.length ? `<template data-table-empty>${emptyRow}</template>` : ''}`;
-  return pagedTable(content, rows.length, {pageKey: pageKey || collectionKey(caption || headers.join('|')), label, pagination, cursors, summary, columnOptionsUrl, paginationTop});
+  return pagedTable(content, rows.length, {pageKey: pageKey || collectionKey(caption || headers.join('|')), label, pagination, cursors, summary, columnOptionsUrl, paginationTop, columnFilters});
 }
 
 export function tablePanel(content, name = '', actions = '', cls = '') {

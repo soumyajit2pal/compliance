@@ -4,6 +4,7 @@ import {state} from '../core/state.ts';
 import { dateTime, area,button,esc,field,input,link,message,select,title} from '../ui/components.ts';
 import {close,modal} from '../ui/dialog.ts';
 import {heading} from '../ui/layout.ts';
+import {guidanceInfo,guidedField} from '../ui/field-guidance.ts';
 import {searchForm,table,tablePanel,tabs,detailFields} from '../ui/widgets.ts';
 
 const cat=()=>state.view.dropdownCatalogue;
@@ -82,19 +83,30 @@ function optionRow(o={code:'',label:'',active:true},existing=false){
 }
 function editor(kind,key,initial?,reason='') {
   const c=cat(),existing=Object.hasOwn(c[kind],key)?c[kind][key]:null,v=initial||existing||{};
-  const permanent=field('Permanent key',input('config_key',key,'text',(existing?'readonly ':'')+'required pattern="[a-z][a-z0-9_]{0,39}" maxlength="40"'),'Use lowercase letters, numbers and underscores.');
+  const permanent=guidedField('Permanent key',input('config_key',key,'text',(existing?'readonly ':'')+'required pattern="[a-z][a-z0-9_]{0,39}" maxlength="40"'),
+    'Choose an identifier for the choice list or dropdown field that will remain valid when its display label changes.',
+    'Use branch_category as the permanent key and Branch category as the display label.',
+    'Use lowercase letters, numbers and underscores.');
   const name=field('Display label',input('config_label',v.label,'text','required maxlength="160"'));
   let body='';
   if(kind==='lists') body=permanent+name+'<div class="full"><h3>Options in display order</h3><div data-choice-rows>'+ (v.options||[undefined]).map(o=>optionRow(o,existing?.options.some(x=>x.code===o?.code))).join('')+'</div>'+button('dropdown-add-option','Add option')+'</div>';
   if(kind==='fields'){
     body=permanent+name+field('Form',select('designer_form',rows(c.forms),v.form,'name',existing?'disabled':'required'))+
-      field('Choice list',select('designer_list',rows(Object.fromEntries(Object.entries<any>(c.lists).map(([id,l])=>[id,l.label]))),v.source,'name',existing?'disabled':'required'))+
-      check('field_required','Required on entry',v.required)+check('field_active','Show on form',v.active??true);
+      guidedField('Choice list',select('designer_list',rows(Object.fromEntries(Object.entries<any>(c.lists).map(([id,l])=>[id,l.label]))),v.source,'name',existing?'disabled':'required'),
+        'Select the saved list that supplies the values for this dropdown.',
+        'For a Branch category field, select the Branch categories list with the approved choices.')+
+      `<div class="field-label-row">${check('field_required','Required on entry',v.required)}${guidanceInfo('Required on entry',
+        'Use this when users must pick a valid option to save an entry on this form.',
+        'Require Branch category when every new branch must record a category.')}</div>`+
+      check('field_active','Show on form',v.active??true);
   }
   if(kind==='presentation'){
     const definition=c.business_fields[key];
     body='<div class="full">'+(definition.source?button('dropdown-open-options','Manage options','data-key="'+esc(key)+'"'):'These choices are used by business rules. You can add explanatory wording to each choice.')+'</div>'+
-      field('Help text',area('choice_help',v.help||'','maxlength="300"'),'Shown when the dropdown opens.','full')+
+      guidedField('Help text',area('choice_help',v.help||'','maxlength="300"'),
+        'Write a short instruction that helps users choose an option on the form. Describe when they should use the choice.',
+        'For a frequency list, write “Choose Quarterly for work covering three-month reporting periods.”',
+        'Shown when the dropdown opens.','full')+
       field('Display order',select('designer_order',rows({source:'Source order',ascending:'Alphabetical (A–Z)',descending:'Alphabetical (Z–A)'}),v.order||'source','name','required'))+
       [...new Set<string>([...c.business_fields[key].fixed,...Object.keys(c.presentation[key]?.aliases||{})])].map(code=>field('Additional wording for '+title(code),input('alias_'+code,v.aliases?.[code]||'','text','maxlength="160"'))).join('');
   }

@@ -17,6 +17,17 @@
 .obligation-guidance { flex:1 1 310px; min-width:0; overflow-wrap:anywhere; }
 .obligation-workflow-actions { flex:1 1 100%; padding-top:4px; }
 .obligation-workflow-actions:empty { display:none; }
+.obligation-source-changes { margin:0 0 20px; padding:16px 18px; border:1px solid #e7c98c; border-inline-start:4px solid var(--amber); border-radius:10px; color:#674716; background:#fff8e9; }
+.obligation-source-changes h2 { margin:0 0 5px; font-size:16px; line-height:1.45; }
+.obligation-source-changes p { margin:0; font-size:13px; line-height:1.6; }
+.obligation-source-changes ul { margin:12px 0 0; padding:0; list-style:none; }
+.obligation-source-changes li { padding-top:12px; border-top:1px solid #ebd5aa; }
+.obligation-source-changes li+li { margin-top:12px; }
+.obligation-source-change-date { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; font-size:13px; }
+.obligation-source-changes dl { display:flex; flex-wrap:wrap; gap:8px 24px; margin:10px 0 0; }
+.obligation-source-changes dl>div { flex:1 1 130px; min-width:0; }
+.obligation-source-changes dt, .obligation-source-changes dd { margin:0; font-size:13px; overflow-wrap:anywhere; }
+.obligation-source-changes dd a { text-decoration:underline; text-underline-offset:2px; }
 .obligation-detail .tag { white-space:normal; overflow-wrap:anywhere; line-height:1.5; }
 .obligation-detail .obligation-readiness { border:1px solid var(--line); background:var(--surface); border-radius:12px; padding:18px 20px; margin-bottom:24px; }
 .obligation-readiness.needs-attention { border-color:#efd69e; background:#fff7e6; color:#78531b; }
@@ -122,7 +133,6 @@
 #obl-ownership-decision-form .modal-footer,.obligation-ownership-actions { flex-wrap:wrap; }
 @media(max-width:600px) {
   #obl-owner-form .modal-body { padding:16px; }
-  #obl-owner-form .obligation-business-accountability { padding:14px; }
   #obl-owner-form .modal-footer { padding:14px 16px; }
   .obligation-owner-dialog { width:calc(100vw - 24px); }
 }

@@ -43,13 +43,13 @@ FIELDS = [
     ('family_parent_reference', 'Parent notification', False,
      'For a new amendment, use the parent’s Import reference in this file or its existing portal instrument code. Fill all three relationship fields together.', 'REG-ORIGINAL'),
     ('family_relationship_type', 'Relationship', False,
-     'Choose Amends, Clarifies, Supersedes or Repeals. The Author assigns a Reviewer and Final Approver when loading Drafts.', 'Amends'),
+     'Choose Amends, Clarifies, Supersedes or Repeals. After saving the Drafts, use Link existing notification to submit the relationship separately.', 'Amends'),
     ('family_effective_from', 'Relationship effective date', False,
      'Enter the date the relationship takes effect as an Excel date, DD/MM/YYYY or YYYY-MM-DD.', '01/11/2026'),
 ]
 FAMILY_FIELDS = frozenset(field[0] for field in FIELDS[-3:])
 HIERARCHY_FIELDS = [
-    ('source_chapter', 'Chapter', False, 'Enter and repeat the source chapter heading on each automatic hierarchy row.', 'Chapter I - Preliminary'),
+    ('source_chapter', 'Chapter', False, 'Repeat the printed chapter title. With Enter manually, this creates or reuses the top-level chapter.', 'Chapter I - Preliminary'),
     ('source_section', 'Section', False, 'Repeat the section heading if the source has one.', 'C. Definitions'),
     ('source_paragraph', 'Paragraph', False, 'Enter the source paragraph number as text, for example 4.', '4'),
     ('source_subparagraph', 'Subparagraph', False, 'Enter the label as text. For 4(1)(i), enter (1). For a direct child 4(i), enter (i) here and leave Item blank.', '(1)'),
@@ -64,14 +64,15 @@ CLAUSE_FIELDS = [
     ('internal_interpretation', "Bank’s internal interpretation", False, 'Keep the bank interpretation separate from the original regulatory wording.', ''),
     ('clause_import_reference', 'Clause import reference', False, 'Use a unique row reference within this source edition. Automatic hierarchy can generate the reference when this cell is blank.', 'C1'),
     ('source_edition', 'Source edition', False, 'Leave blank to inherit the record edition, or enter the same edition as text. Cross-edition parents are not allowed.', '1.0'),
-    ('parent_import_reference', 'Parent clause reference', False, 'For explicit placement, enter the parent’s Clause import reference from the same record and edition, or the code of an existing Draft parent. Leave blank for top-level clauses and automatic hierarchy.', ''),
+    ('parent_import_reference', 'Parent clause reference', False, 'For manual placement, enter the parent’s Clause import reference from this workbook or its code from the existing Draft. Select a parent in the same edition and chapter. Leave blank for direct placement.', ''),
     ('source_clause_reference', 'Source clause / para number', False, 'For explicit placement, copy the printed number as text, including 5.10. Leave blank for an unnumbered provision or automatic hierarchy.', '5'),
     *[(key, label, False, 'Optional Yes or No. Blank means ' + default + '.', default)
       for key, label, default in [('mandatory_flag', 'Mandatory', 'Yes'), ('conditional_flag', 'Conditional', 'No'),
           ('reporting_flag', 'Reporting', 'No'), ('disclosure_flag', 'Disclosure', 'No'), ('retention_flag', 'Record retention', 'No')]],
+    ('clause_placement', 'Clause placement', False, 'Choose Enter manually to combine Chapter with a printed reference or to place an unnumbered clause under a chapter. Leave Section through Item blank. Blank uses the existing placement rules.', 'Enter manually'),
 ]
 CLAUSE_GUIDE_CONDITIONS = {
-    'source_chapter': 'For automatic hierarchy',
+    'source_chapter': 'Required for automatic hierarchy',
     'source_paragraph': 'With Subparagraph or Item',
     'source_subparagraph': 'With Item',
     'source_page_reference': 'For explicit placement',

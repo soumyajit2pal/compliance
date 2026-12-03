@@ -1,12 +1,13 @@
 import {api} from '../core/api.ts';
 import {state} from '../core/state.ts';
-import {area,button,date,esc,field,fixedSelect,input,link,organisationScopeLabel,ref,select,title} from '../ui/components.ts';
+import {area,button,date,esc,fixedSelect,input,link,organisationScopeLabel,ref,select,title} from '../ui/components.ts';
 import {close,modal} from '../ui/dialog.ts';
 import {captureCustom,customFieldGroup} from '../ui/dropdown-fields.ts';
+import {icon} from '../ui/icons.ts';
 import {heading} from '../ui/layout.ts';
 import {referenceAssignee,referenceSelect,unavailableSelection} from '../ui/reference-options.ts';
 import {note,panel,table} from '../ui/widgets.ts';
-import {assignmentDateErrors,assignmentDateField,assignmentPeople,assignmentRoles,checkAssignmentDates,
+import {assignmentDateErrors,assignmentDateField,assignmentField,assignmentPeople,assignmentRoles,checkAssignmentDates,
   assignmentChecks,assignmentValidationNotice,inputDate,workDescriptionAttributes} from './delivery-assignment-fields.ts';
 
 const types=['IMPLEMENTATION','PERIODIC_REVIEW','CORRECTIVE','FOLLOW_UP'];
@@ -100,7 +101,10 @@ function scopePicker(batch:Workspace,units:string[]){
         <button type="submit" class="btn primary" ${count&&count<=50?'':'disabled'}>Continue</button>
       </div>
     </div>
-  </form>`,{sub:'Each selected department gets its own work item.'});
+  </form>`,{sub:'Each selected department gets its own work item.',explanation:[
+    ['Which departments to select','Choose the eligible departments that each need to carry out this obligation during the period.'],
+    ['Example','Select Deposit Operations and Branch Operations if each team needs to submit its own January reconciliation.'],
+  ]});
 }
 
 function dateFields(row:Department,prefix:string){
@@ -111,7 +115,7 @@ function dateFields(row:Department,prefix:string){
     data-expired-period-cutoff="${esc(inputDate(defaults.expired_period_cutoff))}" data-task-due="${esc(inputDate(defaults.task_due_date))}">
     <legend>Reporting period and target</legend>
     <div class="form-grid">
-      ${field('Period starts',input('period_from',draft.period_from,'date',required))}
+      ${assignmentField('Period starts',input('period_from',draft.period_from,'date',required))}
       ${assignmentDateField('Period ends','period_to',draft.period_to,draft.period_from,cap,periodError,prefix)}
       ${assignmentDateField('Internal target date','due_date',draft.due_date,draft.period_to,cap,targetError,prefix,row.targetEdited)}
     </div>
@@ -128,17 +132,17 @@ function departmentForm(batch:Workspace,row:Department,index:number){
     [key,{code,label:code,field_label:key}]));
   return `<form id="${prefix}-assign" class="form-grid" data-department-assignment="${esc(unit)}">
     ${assignmentPeople(batch.id,unit,owners,reviewers,draft)}
-    ${field('Escalate to',select('escalation_user_id',escalations,draft.escalation_user_id,'full_name',
+    ${assignmentField('Escalate to',select('escalation_user_id',escalations,draft.escalation_user_id,'full_name',
       required+' '+referenceAssignee('ESCALATION','',false,unit,batch.id)))}
-    ${field('Type of work',fixedSelect('action_type',types,draft.action_type,required))}
-    ${field('Priority',fixedSelect('priority',priorities,draft.priority,required))}
-    ${field('Evidence type',referenceSelect('evidence_type_id','evidence_type',draft.evidence_type_id,required))}
+    ${assignmentField('Type of work',fixedSelect('action_type',types,draft.action_type,required))}
+    ${assignmentField('Priority',fixedSelect('priority',priorities,draft.priority,required))}
+    ${assignmentField('Evidence type',referenceSelect('evidence_type_id','evidence_type',draft.evidence_type_id,required))}
     ${dateFields(row,prefix)}
     <details class="full delivery-assignment-context" ${draft.description!==defaults.description||draft.evidence_requirement!==defaults.evidence_requirement?'open':''}>
       <summary>Adjust instructions for this assignment</summary>
       <div class="form-grid">
-        ${field('Work instructions',area('description',draft.description,workDescriptionAttributes))}
-        ${field('Proof instructions',area('evidence_requirement',draft.evidence_requirement,'required minlength="10" maxlength="10000"'))}
+        ${assignmentField('Work instructions',area('description',draft.description,workDescriptionAttributes))}
+        ${assignmentField('Proof instructions',area('evidence_requirement',draft.evidence_requirement,'required minlength="10" maxlength="10000"'))}
       </div>
     </details>
     ${assignmentChecks(row.mappings,draft.control_mapping_ids)}
@@ -321,16 +325,26 @@ function copyValue(key:string,value:string){
 }
 
 function copyPicker(batch:Workspace,trigger:HTMLElement){
-  const checkboxes=(name,entries)=>entries.map(([value,text])=>`<label class="check-row">
-    <input type="checkbox" name="${name}" value="${esc(value)}">${esc(text)}</label>`).join('');
-  modal('Copy to other departments',`<div class="form-grid">
-    <fieldset class="delivery-batch-scopes"><legend>Fields to copy</legend>
-      ${checkboxes('group',copyGroups.map(group=>[group.id,group.label]))}</fieldset>
-    <fieldset class="delivery-batch-scopes"><legend>Copy to</legend>
-      ${checkboxes('destination',batch.selected.filter(unit=>unit!==batch.active).map(unit=>[unit,label(unit)]))}</fieldset>
-    <p class="full muted">Owners, reviewers, escalation contacts and linked checks stay with each department.</p>
-    <p class="full field-hint" data-assignment-error role="alert"></p>
-  </div>`,'assignment-copy-preview','Preview copy',label(batch.active),trigger);
+  const checkboxes=(name:'group'|'destination',entries:string[][])=>entries.map(([value,text])=>`
+    <label class="assignment-copy-choice">
+      <input type="checkbox" name="${name}" value="${esc(value)}">
+      <span>${esc(text)}</span>
+    </label>`).join('');
+  const destinations=batch.selected.filter(unit=>unit!==batch.active);
+  modal('Copy to other departments',`
+    <div class="assignment-copy-groups">
+      <fieldset class="assignment-copy-group"><legend>Fields to copy</legend>
+        ${checkboxes('group',copyGroups.map(group=>[group.id,group.label]))}
+      </fieldset>
+      <fieldset class="assignment-copy-group"><legend>Destination departments</legend>
+        ${checkboxes('destination',destinations.map(unit=>[unit,label(unit)]))}
+      </fieldset>
+    </div>
+    <p class="assignment-copy-note">${icon('info')}
+      <span>Choose owners, reviewers, escalation contacts and linked checks in each department’s tab.</span>
+    </p>
+    <p class="assignment-copy-error" data-assignment-error role="alert"></p>
+  `,'assignment-copy-preview','Preview copy',`From ${label(batch.active)}`,trigger);
 }
 
 export function assignmentWorkspaceHandlers(render){

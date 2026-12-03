@@ -52,16 +52,16 @@ export function rbiWorkflowPage() {
         : [{permission: 'clauses', path: 'clauses?view=register', label: 'Browse clauses'}],
     },
     {
-      title: 'Assign ownership and confirm responsibilities',
-      description: 'Set the accountable department and name the required business and check owners. After Compliance review, the assigned owners confirm their responsibilities or request changes.',
-      links: canNavigate('obligations')
-        ? [{permission: 'accountability', path: 'obligations?view=accountability', label: 'Accountability'}] : [],
-    },
-    {
       title: 'Assess applicability and record the decision',
-      description: 'Record which departments and activities the obligation covers. Explain any partial or non-applicability and record the required review and final approval in the obligation workflow.',
+      description: 'Choose each department in the obligation’s Departments step. Describe which activities are included for partial applicability and give a reason for any exclusion.',
       links: canNavigate('obligations')
         ? [{permission: 'applicability', path: 'obligations?view=applicability', label: 'Applicability'}] : [],
+    },
+    {
+      title: 'Assign ownership and confirm responsibilities',
+      description: 'In People, name a Business owner for each covered department. Add a Check owner if someone needs to maintain a reusable check. After Compliance review, the assigned owners confirm their responsibilities or request changes before final approval.',
+      links: canNavigate('obligations')
+        ? [{permission: 'accountability', path: 'obligations?view=accountability', label: 'Accountability'}] : [],
     },
     {
       title: 'Assign work and review period evidence',

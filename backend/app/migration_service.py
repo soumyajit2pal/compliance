@@ -1,4 +1,4 @@
-"""Immutable source snapshots, profiling, content validation and Draft-only loads."""
+"""Immutable source snapshots, technical validation and explicit Draft saves."""
 import csv,io,json,hashlib,zipfile
 from datetime import date
 from collections import Counter
@@ -13,8 +13,10 @@ from .access import actor_for
 from .import_template import canonical_header,import_date,LABELS,RECORDS_SHEET,CLAUSES_SHEET,GUIDANCE_SHEETS,GUIDE_TITLE
 from .import_choices import current_master,materiality_code
 from .obligation_export import csv_bytes, label, reference_values
+from .organisation_labels import units_with_labels
 
 MAX_ROWS=10000
+READINESS_LABELS = {migration_work.READY: 'Ready to save as Draft', 'LOADED': 'Saved as Draft'}
 
 def parse_source(name,data):
     rows=[]
@@ -69,8 +71,9 @@ def normalise(db,raw,seen=None,*,source_attachment=None):
         return value
     def lookup(table,key,column='code',value_override=None):
         value=required(key) if value_override is None else str(value_override).strip()
-        if len(value)>500:
-            errors.append('Invalid '+LABELS.get(key,key)+'; enter a current name or code up to 500 characters');return None
+        max_length=503 if table is m.organisational_unit else 500
+        if len(value)>max_length:
+            errors.append('Invalid '+LABELS.get(key,key)+f'; enter a current name or code up to {max_length} characters');return None
         if table is m.organisational_unit and value.casefold()=='banking operations': value='OPERATIONS'
         query=sa.select(table).where(sa.func.upper(getattr(table.c,column))==value.upper())
         if table is m.user:
@@ -78,8 +81,14 @@ def normalise(db,raw,seen=None,*,source_attachment=None):
             query=sa.select(table).where(sa.or_(sa.func.upper(table.c.username)==value.upper(),sa.func.upper(display)==value.upper()))
         matches=db.execute(query).mappings().all() if value else []
         if not matches and value:
-            name_column=table.c.full_name if table is m.user else table.c.name
-            matches=db.execute(sa.select(table).where(sa.func.upper(name_column)==value.upper())).mappings().all()
+            if table is m.organisational_unit:
+                units=units_with_labels(table).subquery()
+                query=sa.select(units).where(sa.or_(sa.func.upper(units.c.name)==value.upper(),
+                    sa.func.upper(units.c.display_name)==value.upper()))
+            else:
+                name_column=table.c.full_name if table is m.user else table.c.name
+                query=sa.select(table).where(sa.func.upper(name_column)==value.upper())
+            matches=db.execute(query).mappings().all()
         matches=[row for row in matches if table is m.regulatory_domain or current_master(row)]
         if len(matches)>1:
             errors.append('Ambiguous '+LABELS.get(key,key)+'; use the username or master code to identify one value');return None
@@ -154,6 +163,17 @@ def normalise(db,raw,seen=None,*,source_attachment=None):
         version=db.execute(sa.select(m.instrument_version).where(m.instrument_version.c.id==normal['version_id'])).mappings().first()
         if not version or version['approval_status']!='DRAFT':errors.append('Target version must be an existing Draft')
         if normal['code'] and business_ids.resolve(db,'clause',normal['code'],version_id=normal['version_id']): errors.append('Clause / Para reference already exists in target version')
+        if normal['parent_clause_id']:
+            parent = db.execute(sa.select(m.regulatory_clause.c.id).where(
+                m.regulatory_clause.c.id == normal['parent_clause_id'],
+                m.regulatory_clause.c.instrument_version_id == normal['version_id'],
+                m.regulatory_clause.c.clause_status != 'DELETED')).first()
+            if not parent:
+                errors.append('Parent clause must belong to the target Draft edition')
+        try:
+            ClauseInput(**{key: value for key, value in normal.items() if key != 'version_id'})
+        except ValueError:
+            errors.append('Invalid clause field length or required value')
         identity=(normal['version_id'],normal['code'])
         if seen is not None and normal['code']:
             if identity in seen:errors.append('Duplicate clause / para reference in source population')
@@ -184,57 +204,107 @@ def normalise(db,raw,seen=None,*,source_attachment=None):
         'deferred_note':'Use Obligations → Import obligations for the governed obligation workbook. This source import loads regulatory instruments and clauses only.' if kind=='obligation' else None}
 
 
-def stage(db,actor,filename,data,source_system,storage,source_files=()):
+def stage(db,actor,filename,data,source_system,storage,source_files=(),replaces_batch_id=None):
     actor.require({'AUTHOR'})
     if not any(g['role_code']=='AUTHOR' and g['global_scope_flag'] for g in actor.grants):raise HTTPException(403,'Migration staging requires a global Regulatory Author.')
     rows=parse_source(filename,data)
     from . import combined_import
+    if replaces_batch_id:
+        from . import import_discard
+        require_migration(actor, {'AUTHOR'})
+        replacement, ignored = import_discard.prepare_replacement(db, actor, replaces_batch_id, rows)
+        return combined_import.stage(db, actor, filename, data, rows, source_system, storage, source_files,
+            replacement=replacement, ignore_reservations=ignored)
     if combined_import.is_combined(rows,source_files):
-        batch = combined_import.stage(db,actor,filename,data,rows,source_system,storage,source_files)
-        migration_work.request_review(db,batch['id'],actor.id)
-        return batch
+        return combined_import.stage(db,actor,filename,data,rows,source_system,storage,source_files)
     file_hash=hashlib.sha256(data).hexdigest()
     if db.execute(sa.select(m.migration_batch.c.id).where(m.migration_batch.c.file_hash==file_hash)).first():raise HTTPException(409,'This exact source file has already been staged. Open its existing batch.')
     identifier=new_id();seen=set();at=now()
-    for previous in db.execute(sa.select(m.migration_row.c.validation_errors).where(m.migration_row.c.validation_status!='LOADED')).scalars():
+    prior = sa.select(m.migration_row.c.validation_errors).join(m.migration_batch,
+        m.migration_batch.c.id == m.migration_row.c.batch_id).where(m.migration_row.c.validation_status != 'LOADED',
+        m.migration_batch.c.record_status != migration_work.REPLACEMENT_PENDING)
+    for previous in db.execute(prior).scalars():
         profile=json.loads(previous or '{}')
         if profile.get('fingerprint'):seen.add(profile['fingerprint'])
     db.execute(m.migration_batch.insert().values(id=identifier,code='MIG-'+identifier[:12],source_file=filename,
         file_hash=file_hash,uploaded_by=actor.id,uploaded_at=at,source_count=len(rows),pending_count=len(rows),record_status='PROFILED'))
     for sheet,number,raw in rows:
         result=normalise(db,raw,seen)
+        if result.get('deferred_note'):
+            result['errors'].append(result['deferred_note'])
         # A physical row identity retains every occurrence, including duplicates.
         legacy=hashlib.sha256((file_hash+':'+sheet+':'+str(number)).encode()).hexdigest()
         db.execute(m.migration_row.insert().values(id=new_id(),batch_id=identifier,sheet_name=sheet,row_number=number,
             source_system=source_system,legacy_id=legacy,source_payload=json.dumps(raw,default=str),
-            validation_status='CORRECTION_REQUIRED' if result['errors'] else 'CONTENT_VALIDATION_PENDING',validation_errors=json.dumps(result)))
+            validation_status='CORRECTION_REQUIRED' if result['errors'] else migration_work.READY,validation_errors=json.dumps(result)))
     from .source_documents import preserve_bytes
     preserve_bytes(db,storage,identifier,filename,data,staging=True)
     audit(db,actor,'migration',identifier,'SOURCE_STAGED',new={'file':filename,'sha256':file_hash,'rows':len(rows)})
-    migration_work.request_review(db,identifier,actor.id)
     return {'id':identifier}
 
 
 def require_migration(actor,roles={'AUTHOR','REVIEWER'}):
     if not any(migration_work.has_global_role(actor,role) for role in roles): raise HTTPException(403,'A global content role is required for migration data.')
 
+def require_active_batch(batch):
+    if batch['record_status'] in (migration_work.DISCARDED, migration_work.REPLACEMENT_PENDING):
+        raise HTTPException(409, 'Open an active import batch. Confirm a pending replacement before saving it as Draft.')
+
+
+def normalise_earlier_preview(row):
+    if row['validation_status'] not in migration_work.SAVE_READY_STATUSES:
+        return
+    profile = row['profile']
+    if not profile.get('load_available', True) and profile.get('deferred_note'):
+        profile['errors'] = list(dict.fromkeys([*profile.get('errors', ()), profile['deferred_note']]))
+    row['validation_status'] = ('CORRECTION_REQUIRED' if profile.get('errors') or not profile.get('load_available', True)
+                                else migration_work.READY)
+
 def batch_detail(db,actor,identifier):
     require_migration(actor)
     batch=repo.one(db,m.migration_batch,identifier)
     if batch['record_status'].startswith('OBL_'):raise HTTPException(404,'Open this batch in Obligation imports.')
+    from . import combined_import, import_discard
+    discarded = batch['record_status'] == migration_work.DISCARDED
+    provisional = batch['record_status'] == migration_work.REPLACEMENT_PENDING
+    uploader = actor.id == batch['uploaded_by']
+    if provisional and not uploader:
+        raise HTTPException(404, 'Replacement previews are available to the uploading Author.')
     rows=[dict(r) for r in db.execute(sa.select(m.migration_row).where(m.migration_row.c.batch_id==identifier).order_by(m.migration_row.c.sheet_name,m.migration_row.c.row_number)).mappings()]
-    for row in rows:row['profile']=json.loads(row['validation_errors'] or '{}');row['source']=json.loads(row['source_payload'])
+    for row in rows:
+        row['profile'] = json.loads(row['validation_errors'] or '{}')
+        row['source'] = json.loads(row['source_payload'])
+        normalise_earlier_preview(row)
+    saved_editions = sorted({row['profile']['target_version_id'] for row in rows
+        if row['validation_status'] == 'LOADED' and row['profile'].get('target_version_id')})
+    edition_statuses = {}
+    edition = m.instrument_version.c
+    for start in range(0, len(saved_editions), 500):
+        edition_statuses.update(dict(db.execute(sa.select(edition.id, edition.approval_status)
+            .where(edition.id.in_(saved_editions[start:start + 500]))).all()))
+    for row in rows:
+        if row['validation_status'] == 'LOADED':
+            row['target_version_status'] = edition_statuses.get(row['profile'].get('target_version_id'))
     populations=Counter(r['validation_status'] for r in rows)
-    from . import combined_import
-    combined=bool(combined_import.manifest(batch))
+    notes = combined_import.manifest(batch) or {}
+    combined = bool(notes)
+    discarded_rows = notes.get('discarded_rows', 0)
+    active = not (discarded or provisional)
     author=migration_work.has_global_role(actor,'AUTHOR')
-    uploader=actor.id==batch['uploaded_by']
+    can_discard = combined and author and uploader and import_discard.can_discard(rows)
     uploader_name=db.execute(sa.select(m.user.c.full_name).where(m.user.c.id==batch['uploaded_by'])).scalar_one()
-    result={'batch':batch,'rows':rows,'populations':dict(populations),'reconciled':len(rows)==batch['source_count'],
+    result={'batch':batch,'rows':rows,'populations':dict(populations),'reconciled':len(rows)+discarded_rows==batch['source_count'],
         'uploader_name':uploader_name,
-        'permissions':{'can_validate':migration_work.can_review(actor,batch),
-            'can_load':author and (uploader or not combined),'can_refresh':author and uploader and combined}}
-    if combined:
+        'discarded':discarded, 'discarded_rows':discarded_rows, 'active_source_count':len(rows),
+        'replacement_batch_id':notes.get('replacement_batch_id'),
+        'permissions':{'can_load':active and author and uploader and bool(populations[migration_work.READY]),
+            'can_refresh':active and author and uploader and combined,
+            'can_discard':can_discard, 'can_replace':active and can_discard}}
+    if provisional:
+        result['replacement'] = {**notes['replacement'], 'eligible': bool(rows) and set(populations) == {migration_work.READY}}
+    if discarded:
+        result.update(combined=True, groups=[], sources=[], entity_counts={})
+    elif combined:
         result.update(combined_import.preview(db,actor,batch,rows))
     return result
 
@@ -293,7 +363,7 @@ def profiling_csv(db,data):
         proposal=(profile.get('family_proposal') or {}).get('id')
         values.append((
             data['batch']['source_file'],row['sheet_name'],row['row_number'],row['source_system'],
-            label(row['validation_status']),'; '.join(profile.get('errors',[])),
+            READINESS_LABELS.get(row['validation_status'], label(row['validation_status'])),'; '.join(profile.get('errors',[])),
             value.get('title') or value.get('heading') or source.get('title') or source.get('heading'),
             *(names[key].get(value.get(key)) for key,_,_ in master_fields),
             '; '.join(secondary_domains[key] for key in value.get('secondary_domain_ids',[]) if key in secondary_domains),
@@ -309,48 +379,52 @@ def profiling_csv(db,data):
     return csv_bytes(('Regulatory import profiling',headers,values))
 
 
-def validate_content(db,actor,identifier,storage=None):
-    require_migration(actor,{'REVIEWER'});batch=repo.one(db,m.migration_batch,identifier,lock=True)
-    if batch['record_status'].startswith('OBL_'):raise HTTPException(404,'Open this batch in Obligation imports.')
-    if actor.id==batch['uploaded_by']: raise HTTPException(403,'A different Compliance reviewer must validate migrated content.')
-    if not migration_work.has_rows(db,identifier,migration_work.PENDING):return {'validated':0}
-    from . import combined_import
-    if combined_import.manifest(batch):
-        result=combined_import.validate(db,actor,batch,storage)
-    else:
-        result=validate_legacy(db,actor,identifier)
-    if result['validated']:
-        migration_work.notify_ready(db,batch)
-    return result
-
-def validate_legacy(db,actor,identifier):
-    count=0
-    for row in db.execute(sa.select(m.migration_row).where(m.migration_row.c.batch_id==identifier,m.migration_row.c.validation_status=='CONTENT_VALIDATION_PENDING')).mappings():
-        result=normalise(db,json.loads(row['source_payload']))
-        if not result['errors'] and result['load_available']:
-            result['validated_by']=actor.id;result['validated_at']=now().isoformat();count+=1
-            db.execute(m.migration_row.update().where(m.migration_row.c.id==row['id']).values(validation_status='MIGRATION_READY',validation_errors=json.dumps(result)))
-    audit(db,actor,'migration',identifier,'CONTENT_VALIDATED',new={'ready_rows':count})
-    return {'validated':count}
-
 def load_batch(db,actor,identifier,storage=None,payload=None):
     require_migration(actor,{'AUTHOR'});batch=repo.one(db,m.migration_batch,identifier,lock=True)
     if batch['record_status'].startswith('OBL_'):raise HTTPException(404,'Open this batch in Obligation imports.')
+    require_active_batch(batch)
+    if actor.id != batch['uploaded_by']:
+        raise HTTPException(403, 'Only the uploading Regulatory Author can save this import as Draft.')
     from . import combined_import
     if combined_import.manifest(batch):return combined_import.load(db,actor,batch,storage,payload)
-    rows=db.execute(sa.select(m.migration_row).where(m.migration_row.c.batch_id==identifier,m.migration_row.c.validation_status=='MIGRATION_READY').order_by(m.migration_row.c.row_number).with_for_update()).mappings().all()
-    count=0
+    if payload and payload.group_references is not None:
+        raise HTTPException(422, 'Group selection is available for combined workbooks. This register saves all rows marked Ready to save.')
+    rows = db.execute(sa.select(m.migration_row).where(m.migration_row.c.batch_id == identifier,
+        m.migration_row.c.validation_status.in_(migration_work.SAVE_READY_STATUSES))
+        .order_by(m.migration_row.c.sheet_name, m.migration_row.c.row_number).with_for_update()).mappings().all()
+    if storage:
+        from .storage import stored_path
+        workbook = stored_path(storage, identifier, batch['source_file'], staging=True)
+        if not workbook.is_file() or hashlib.sha256(workbook.read_bytes()).hexdigest() != batch['file_hash']:
+            raise HTTPException(409, 'The stored source register failed its integrity check.')
+    plans = []
     for row in rows:
-        result=normalise(db,json.loads(row['source_payload']))
-        if result['errors']:raise HTTPException(409,f"Row {row['row_number']} changed eligibility: "+'; '.join(result['errors']))
-        values=result['normalised']
-        if result['entity_type']=='instrument':
-            loaded=repo.create_instrument(db,actor,InstrumentInput(**values),imported=True);entity='instrument'
+        previous = json.loads(row['validation_errors'] or '{}')
+        if previous.get('errors') or not previous.get('load_available', True):
+            continue
+        result = normalise(db, json.loads(row['source_payload']))
+        if result['errors'] or not result['load_available']:
+            findings = ' '.join(result['errors']) or result['deferred_note']
+            raise HTTPException(409, f"{row['sheet_name']} row {row['row_number']} is no longer ready to save. {findings}")
+        plans.append((row, {**previous, **result}))
+    if not plans:
+        raise HTTPException(409, 'No rows are ready to save as Draft. Correct the workbook findings first.')
+    for row, result in plans:
+        values = dict(result['normalised'])
+        entity = result['entity_type']
+        if entity == 'instrument':
+            loaded = repo.create_instrument(db, actor, InstrumentInput(**values), imported=True)
+            result.update(target_instrument_id=loaded['id'], target_version_id=loaded['version_id'],
+                loaded_source_document_id=values['source_document_id'])
         else:
-            version=values.pop('version_id');loaded=repo.add_clause(db,actor,version,ClauseInput(**values),imported=True);entity='clause'
-        db.execute(m.migration_row.update().where(m.migration_row.c.id==row['id']).values(validation_status='LOADED',target_entity_type=entity,target_entity_id=loaded['id'],loaded_at=now()))
-        count+=1
-    if not rows:raise HTTPException(409,'No migration-ready rows. Correct missing fields and obtain independent content validation first.')
+            version_id = values.pop('version_id')
+            loaded = repo.add_clause(db, actor, version_id, ClauseInput(**values), imported=True)
+            version = repo.one(db, m.instrument_version, version_id)
+            result.update(target_instrument_id=version['instrument_id'], target_version_id=version_id,
+                loaded_source_document_id=version['source_document_id'])
+        db.execute(m.migration_row.update().where(m.migration_row.c.id == row['id']).values(validation_status='LOADED',
+            target_entity_type=entity, target_entity_id=loaded['id'], loaded_at=now(), validation_errors=json.dumps(result)))
+    count = len(plans)
     loaded=db.execute(sa.select(sa.func.count()).select_from(m.migration_row).where(m.migration_row.c.batch_id==identifier,m.migration_row.c.validation_status=='LOADED')).scalar_one()
     db.execute(m.migration_batch.update().where(m.migration_batch.c.id==identifier).values(loaded_count=loaded,pending_count=batch['source_count']-loaded,record_status='LOADED' if loaded==batch['source_count'] else 'PARTIALLY_LOADED',reconciliation_notes='Every loaded row retains its original file, sheet, row, payload, validation and target ID. All targets start Draft.'))
     audit(db,actor,'migration',identifier,'DRAFTS_LOADED',new={'loaded_now':count,'loaded_total':loaded})

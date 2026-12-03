@@ -42,3 +42,25 @@ export function orderSourceEdition<T extends OrderedSourceClause>(clauses: T[]):
     code: clause.code,
   })).sort(compareSourceClauses).map(row => row.clause);
 }
+
+type EditionClause = OrderedSourceClause & {
+  instrument_version_id: string;
+  instrument_title: string;
+  instrument_id: string;
+  version_number: string;
+};
+
+export function orderClausesByEdition<T extends EditionClause>(clauses: T[]): T[] {
+  const editions = new Map<string, T[]>();
+  for (const clause of clauses) {
+    const edition = editions.get(clause.instrument_version_id);
+    if (edition) edition.push(clause);
+    else editions.set(clause.instrument_version_id, [clause]);
+  }
+  return [...editions.values()].sort(([a], [b]) =>
+    sourceNumberOrder.compare(a.instrument_title, b.instrument_title) ||
+    sourceNumberOrder.compare(a.instrument_id, b.instrument_id) ||
+    sourceNumberOrder.compare(b.version_number, a.version_number) ||
+    sourceNumberOrder.compare(a.instrument_version_id, b.instrument_version_id)
+  ).flatMap(orderSourceEdition);
+}
