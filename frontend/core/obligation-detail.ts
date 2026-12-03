@@ -9,9 +9,10 @@ export function detailPolicy(d, userId, covers, today) {
   const o=d.obligation;
   const workflows=(d.tasks||[]).filter(t=>t.entity_id===o.id&&t.workflow_status==='OPEN');
   const open=workflows.filter(t=>t.stage===t.current_stage&&!t.decision);
-  const assigned=open.filter(t=>t.assignee_user_id===userId);
+  const assigned=open.filter(t=>t.assignee_user_id===userId || t.required_role&&!t.assignee_user_id&&t.can_decide===true);
   const mine=assigned.filter(t=>{
     if((d.citations||[]).some(r=>r.restricted))return false;
+    if(typeof t.can_decide==='boolean')return t.can_decide;
     if(t.stage==='BUSINESS_VALIDATION') {
       const owner=(d.owners||[]).find(r=>r.id===t.owner_id);
       return !!owner&&covers(owner.org_unit_id,[grants[owner.owner_role]]);
@@ -26,12 +27,12 @@ export function detailPolicy(d, userId, covers, today) {
   const revisable=!pending&&(o.approval_status==='APPROVED'?o.id===latest:o.approval_status==='REJECTED'&&(o.supersedes_obligation_id||null)===latest);
   const canEdit=author&&o.approval_status==='DRAFT'&&o.record_status==='DRAFT';
   return {stage:workflows[0]?.current_stage||o.approval_status,open,assigned,mine,
-    reassignable:open.filter(t=>t.can_reassign&&!(d.citations||[]).some(r=>r.restricted)),
+    reassignable:open.filter(t=>t.can_reassign&&(!t.required_role||t.assignee_user_id)&&!(d.citations||[]).some(r=>r.restricted)),
     canCancel:canEdit&&o.created_by===userId,
     canEdit,canAssignOwners:canEdit||author&&!pending&&!ownerPending&&o.id===latest&&o.approval_status==='APPROVED'&&['DRAFT','ACTIVE'].includes(o.record_status)&&(!o.effective_to||o.effective_to>today),
     canRevise:author&&revisable&&!ownerPending,ownerChangeTasks,userId,canManageOwnershipRequests:author,
     canWithdraw:author&&!!workflows.length&&[o.created_by,workflows[0].started_by].includes(userId),
-    canActivate:o.approval_status==='APPROVED'&&o.record_status==='DRAFT'&&o.effective_from<=today&&(!o.effective_to||o.effective_to>today)&&covers(o.regulatory_owner_unit_id,['APPROVER']),
+    canActivate:d.can_activate??(o.approval_status==='APPROVED'&&o.record_status==='DRAFT'&&o.effective_from<=today&&(!o.effective_to||o.effective_to>today)&&covers(o.regulatory_owner_unit_id,['APPROVER'])),
   };
 }
 export const stageLabel=(value)=>({BUSINESS_VALIDATION:'Owner acceptance',COMPLIANCE_REVIEW:'Compliance review',FINAL_APPROVAL:'Final approval',REVIEWED:'Compliance review complete',WITHDRAWN:'Withdrawn to Draft',RETURNED:'Returned to author',APPROVED:'Approved',ACTIVE:'Active',DRAFT:'Draft'})[value]||String(value||'Not recorded').replace(/_/g,' ').toLowerCase().replace(/^./,letter=>letter.toUpperCase());

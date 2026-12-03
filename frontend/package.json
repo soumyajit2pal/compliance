@@ -19,6 +19,7 @@
     "test:login-encryption:live": "node tests/login-encryption.live.cjs",
     "test:login-bootstrap": "node tests/login-bootstrap.browser.cjs",
     "test:loading": "node tests/loading.browser.cjs",
+    "test:loading-shimmer": "node tests/loading-shimmer.browser.cjs",
     "test:searchable-selects:live": "node tests/searchable-selects.live.cjs",
     "test:ldap-department": "node tests/ldap-department.browser.cjs",
     "test:ldap-identity": "node tests/ldap-identity.browser.cjs",

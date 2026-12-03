@@ -6,6 +6,7 @@ import { libraryReturnPath } from '../../core/library-navigation.ts';
 import { selectSourceEdition, sourceEditionStatus } from '../../core/source-editions.ts';
 import { instrumentWorkspacePath } from '../../core/source-navigation.ts';
 import { covered, has } from '../../core/access.ts';
+import { approvalRoleLabel } from '../../core/approval-routing.ts';
 import { dateTime, esc,
   title,
   badge,
@@ -311,12 +312,13 @@ export function renderRecord(q) {
           'The Compliance reviewer and final approver must be different people and independent of the draft contributors.',
         ) + '</div>' +
         `<div class="mt24">${table(
-          ['Stage', 'Named decision maker', 'Decision', 'Comments'],
+          ['Stage', 'Decision maker', 'Decision', 'Comments'],
           tasks
             .filter((t) => t.entity_id === v.id)
             .map((t) => [
               esc(title(t.stage)),
-              esc(ref('user', t.assignee_user_id)),
+              esc(t.acted_by || t.assignee_user_id ? ref('user', t.acted_by || t.assignee_user_id) :
+                t.required_role ? approvalRoleLabel(t.required_role) + ' role queue' : '—'),
               esc(t.decision || 'Awaiting stage'),
               esc(t.comments || ''),
             ]),

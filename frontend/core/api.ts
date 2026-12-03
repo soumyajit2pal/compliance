@@ -37,6 +37,10 @@ export async function signIn(username: string, password: string) {
   return encryptedSignIn(api, username, password);
 }
 
+function approvalRouteRevision(masters: Record<string, any[]> | null) {
+  return (masters?.approval_routes || []).reduce((total, route) => total + route.version, 0);
+}
+
 /** Same-origin cookie authentication; CSRF is required for every write. */
 export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
   return withActivity(requestLabel(path, method), async () => {
@@ -59,11 +63,15 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
     }
     if (!response.ok) throwApiError(response.status,data,path);
     const revision=response.headers.get('X-Dropdown-Revision');
-    if(path==='/tasks' && revision && state.masters &&
-        Number(revision)!==state.masters.dropdown_configuration?.[0]?.revision){
+    const approvalRevision=response.headers.get('X-Approval-Route-Revision');
+    if(path==='/tasks' && state.masters &&
+        (revision && Number(revision)!==state.masters.dropdown_configuration?.[0]?.revision ||
+         approvalRevision && Number(approvalRevision)!==approvalRouteRevision(state.masters))){
       const identity=state.identity;
       const fresh=await api<Record<string,any[]>>('/masters');
-      if(state.identity===identity && (fresh.dropdown_configuration?.[0]?.revision||0)>=(state.masters?.dropdown_configuration?.[0]?.revision||0))state.masters=fresh;
+      if(state.identity===identity &&
+         (fresh.dropdown_configuration?.[0]?.revision||0)>=(state.masters?.dropdown_configuration?.[0]?.revision||0) &&
+         approvalRouteRevision(fresh)>=approvalRouteRevision(state.masters))state.masters=fresh;
     }
     return data as T;
   });

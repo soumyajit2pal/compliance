@@ -90,7 +90,7 @@ export function loadDepartmentOwner(row: HTMLElement, lookup: OwnerLookup, roleC
   user.disabled=!user.value;
   const status=row.querySelector<HTMLElement>('[data-department-owner-status]');
   status.hidden=!role;
-  status.textContent='Loading eligible people…';
+  status.innerHTML='<span class="lookup-shimmer loading-shimmer" aria-hidden="true"></span>Loading eligible people…';
   const retry=row.querySelector<HTMLElement>('[data-department-owner-retry]');
   retry.hidden=true;
   if(!role)return;

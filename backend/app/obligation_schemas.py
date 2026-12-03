@@ -110,7 +110,8 @@ class ObligationInput(Input):
 
 
 class Submission(Input):
-    approver_id:str
+    approver_id:str|None=Field(default=None,min_length=1,max_length=36)
+    approval_template_version_id:str|None=Field(default=None,min_length=1,max_length=36)
     comments:str=Field(min_length=5,max_length=2000)
     expected_revision:int=Field(ge=1)
 

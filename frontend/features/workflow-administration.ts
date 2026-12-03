@@ -1,10 +1,12 @@
 import { api } from '../core/api.ts';
+import { approvalRoleLabel, approvalRoute } from '../core/approval-routing.ts';
 import { state } from '../core/state.ts';
 import { area, badge, button, date, dateTime, esc, input, field, link, message, select, statusTag, title } from '../ui/components.ts';
 import { close, modal } from '../ui/dialog.ts';
 import { canNavigate, heading } from '../ui/layout.ts';
-import { detailFields, note, panel, table } from '../ui/widgets.ts';
+import { detailFields, note, panel, table, tabs } from '../ui/widgets.ts';
 import { guidedField } from '../ui/field-guidance.ts';
+import { approvalTemplatesPage, publishApprovalTemplate } from './approval-templates.ts';
 
 const endpoint = '/workflow-administration';
 const page = 'workflow-administration';
@@ -36,7 +38,7 @@ const stageTone = {'Cancellation pending':'amber', 'Waiting for proof':'amber', 
 function pendingDecisions(tasks) {
   if (!tasks?.length) return '';
   return panel('Pending decisions', table(['Decision', 'Waiting on', 'Due', 'Action'], tasks.map(task => [
-    esc(task.label), person(task.person), dateTime(task.due_at),
+    esc(task.label), task.person ? person(task.person) : task.required_role ? esc(approvalRoleLabel(task.required_role) + ' role queue') : '—', dateTime(task.due_at),
     task.paused ? 'Paused pending cancellation' : task.can_reassign ? trigger('decision', 'Reassign decision', `data-id="${esc(task.id)}"`) : '—',
   ])));
 }
@@ -79,6 +81,15 @@ function workDetail(work) {
 }
 
 export async function workflowAdministrationPage(_id, query) {
+  const templates = query.get('tab') === 'templates';
+  const canManageTemplates = Boolean(state.identity.can_manage_approval_templates);
+  const intro = heading('Workflow Administration', templates
+    ? 'Publish approval routes for new submissions.'
+    : 'Find who needs to act, resolve blocked handovers and route corrections through the existing approvals.',
+    canNavigate('users') ? link('users', 'Open Users & access', 'btn') : '') +
+    (canManageTemplates ? tabs([['recovery', 'Workflow recovery'], ['templates', 'Approval templates']], templates ? 'templates' : 'recovery', page) : '');
+  if (templates) return intro + (canManageTemplates ? await approvalTemplatesPage(query) :
+    note('Approval template publication requires bank-wide Workflow Administrator access.', 'warn'));
   const kind = query.get('kind') || 'work';
   const reference = query.get('reference') || '';
   const search = panel('Find a record', `<form id="workflow-admin-search"><div class="form-grid">
@@ -89,8 +100,6 @@ export async function workflowAdministrationPage(_id, query) {
       'Enter the reference shown in the work tracker, obligation register or regulatory library.')}
     </div><div class="actions"><button class="btn primary" type="submit">Find record</button>
     ${reference ? link(page, 'Clear', 'btn') : ''}</div></form>`);
-  const intro = heading('Workflow Administration', 'Find who needs to act, resolve blocked handovers and route corrections through the existing approvals.',
-    canNavigate('users') ? link('users', 'Open Users & access', 'btn') : '');
   if (!reference) return intro + search;
   let record;
   try {
@@ -100,7 +109,7 @@ export async function workflowAdministrationPage(_id, query) {
     return intro + search + note(esc(error.message), 'warn');
   }
   state.view.workflowAdministration = {kind, record};
-  const accessIssue = record.waiting?.problem || record.owner?.problem || record.reviewer?.problem || record.tasks.some(task => task.person.problem);
+  const accessIssue = record.waiting?.problem || record.owner?.problem || record.reviewer?.problem || record.tasks.some(task => task.person?.problem);
   const accessGuidance = accessIssue ? note(canNavigate('users')
     ? 'Check the account in Users & access or route the task to an eligible person.'
     : 'Ask the Users & access administrator to check the person’s role, department scope and onboarding status.') : '';
@@ -120,8 +129,11 @@ export function workflowAdministrationHandlers({render}) {
         const base = endpoint + '/work/' + record.id;
         const taskPath = kind === 'work' ? base + '/tasks/' + id : endpoint + '/decisions/' + id;
         const post = operation === 'decision' ? taskPath : operation === 'retry' ? base + '/notifications/' + id : base + '/' + operation;
-        const needsPerson = ['owner', 'reviewer', 'target', 'cancel', 'decision'].includes(operation);
+        const route = operation === 'cancel' ? approvalRoute('ACTION_CANCELLATION') : undefined;
+        const needsPerson = !route && ['owner', 'reviewer', 'target', 'cancel', 'decision'].includes(operation);
         let fields = '';
+        if (route) fields += input('approval_template_version_id', route.id, 'hidden') +
+          note(`Template version ${esc(route.version)} · ${route.review_required ? 'Compliance review → ' : ''}${esc(approvalRoleLabel(route.final_role))} role queue`);
         if (needsPerson) {
           const peoplePath = kind !== 'work' ? taskPath + '/people' :
             base + '/people?' + new URLSearchParams({operation, task_id: id || ''});
@@ -160,6 +172,7 @@ export function workflowAdministrationHandlers({render}) {
       },
     },
     forms: {
+      'approval-template-publish': form => publishApprovalTemplate(form, render),
       'workflow-admin-search': form => {
         const data = new FormData(form);
         location.hash = searchPath(data.get('kind'), String(data.get('reference') || '').trim());

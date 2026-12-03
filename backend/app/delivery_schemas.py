@@ -102,10 +102,12 @@ class Decision(Mutation):
     reason:str=Field(min_length=10,max_length=10000)
     cutover_requirement_confirmed:bool=False
 class CancellationRequest(Mutation):
-    approver_id:str=Field(min_length=1,max_length=36)
+    approver_id:str|None=Field(default=None,min_length=1,max_length=36)
+    approval_template_version_id:str|None=Field(default=None,min_length=1,max_length=36)
     reason:str=Field(min_length=10,max_length=10000)
 class CancellationDecision(Mutation):
-    decision:Literal['APPROVE','REJECT']
+    decision:Literal['REVIEW','APPROVE','REJECT']
+    task_id:str|None=Field(default=None,min_length=1,max_length=36)
     reason:str=Field(min_length=10,max_length=10000)
 class CutoverSplitReview(Input):
     expected_revision:int=Field(ge=1)

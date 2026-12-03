@@ -26,9 +26,11 @@ import {employeeSettingsHandlers} from './features/employee-settings.ts';
 import {emailSettingsHandlers} from './features/email-settings.ts';
 import {uploadSettingsHandlers} from './features/upload-settings.ts';
 import {workflowAdministrationHandlers} from './features/workflow-administration.ts';
+import {updateApprovalTemplatePreview} from './features/approval-templates.ts';
 
 installSearchableSelects();
 installObligationEditorEvents();
+document.addEventListener('change', updateApprovalTemplatePreview);
 
 const context = { render, loadIdentity, loginView };
 import {delegationHandlers} from './features/delegations.ts';

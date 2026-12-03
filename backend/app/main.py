@@ -25,7 +25,7 @@ from .logging_config import configure_logging, request_id as logging_request_id,
 from . import models as m,schemas as s,repository as repo,migration_service as migration,migration_work
 from . import authentication as auth
 from .login_encryption import load_material, public_login_key, consume_challenge, encrypted_login_credentials
-from .access import actor_for,READ_ROLES,REGULATORY_ROLES,DISCUSS_ROLES
+from .access import actor_for,READ_ROLES,REGULATORY_ROLES,DISCUSS_ROLES,WORKFLOW_ADMIN_ROLES
 from .events import NOTIFICATION_WAKE,new_id,now,audit
 from .request_audit import RequestAuditWriter, access_event, insert_request, request_context
 from .security import hash_password
@@ -46,7 +46,7 @@ from .dropdown_cache import DropdownCache
 from .api_docs import install_uat_docs
 from .notification_context import resolve_notification
 from .task_queue import list_tasks
-from . import mail_admin
+from . import approval_templates, mail_admin
 from .notification_worker import NotificationWorker, WakeSignal
 
 logger=logging.getLogger('cbd.portal')
@@ -261,6 +261,7 @@ def create_app(settings=None,engine=None):
         actor=resolve_context(db,actual,request)
         result={'user':safe_user(actor.user),'roles':sorted(actor.roles),'grants':actor.grants,
             'csrf_token':session['csrf_token'],'menu':[] if employees.blocked(actor.user) else menu(actor),'environment':cfg.environment}
+        result['can_manage_approval_templates']=approval_templates.can_manage(actor)
         if result['menu']:
             result['upload_policy']=upload_policy.public(upload_policy.configuration(db)[0])
         from .employee_profiles import public_profile
@@ -345,6 +346,7 @@ def create_app(settings=None,engine=None):
         users=db.execute(sa.select(m.user.c.id,m.user.c.username,m.user.c.full_name,m.user.c.org_unit_id).where(m.user.c.active_flag==1)).mappings().all()
         result['user']=[dict(u) for u in users]
         result['dropdown_configuration']=[{**config,'revision':revision}]
+        result['approval_routes']=approval_templates.routes(db) if actor.roles & (READ_ROLES | WORKFLOW_ADMIN_ROLES) else []
         return result
 
     @app.get('/api/masters/catalogue')
@@ -690,6 +692,8 @@ def create_app(settings=None,engine=None):
     @app.get('/api/tasks')
     def tasks(response:Response,db=Depends(get_db),actor=Depends(current)):
         response.headers['X-Dropdown-Revision']=str(dropdowns.configuration_revision(db))
+        if actor.roles & (READ_ROLES | WORKFLOW_ADMIN_ROLES):
+            response.headers['X-Approval-Route-Revision']=str(approval_templates.routing_revision(db))
         return list_tasks(db, actor)
 
     @app.get('/api/notifications')
@@ -818,6 +822,7 @@ def create_app(settings=None,engine=None):
     install_delivery(app,get_db,current)
     from .workflow_admin import install as install_workflow_admin
     install_workflow_admin(app,get_db,current)
+    approval_templates.install(app,get_db,current)
     from .control_api import install as install_controls
     install_controls(app,get_db,current)
     from .delegation_api import install as install_delegations

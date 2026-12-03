@@ -5,7 +5,7 @@ import hashlib,json,re
 import sqlalchemy as sa
 from fastapi import HTTPException
 from .bank_time import today as bank_today, to_ist
-from . import models as m,business_ids,import_hierarchy,team_workflow
+from . import approval_templates,models as m,business_ids,import_hierarchy,team_workflow
 from .access import READ_ROLES,REGULATORY_ROLES,actor_for,can_read_instrument,workflow_admin_covers
 from .events import now,new_id,audit,history,notify,record_audit
 from .schemas import ClauseInput
@@ -491,6 +491,15 @@ def missing_interpretation_clauses(clauses):
             and not (clause['internal_interpretation'] or '').strip()]
 
 
+def source_approval_queue(db, instrument, role, excluded):
+    return team_workflow.require_role_queue(db, instrument['regulatory_owner_unit_id'], role, excluded,
+        lambda candidate: read_instrument(db, candidate, instrument['id']))
+
+
+def source_reviewers(db, version, workflow_id):
+    return {version['reviewed_by']} | team_workflow.recorded_deciders(db,workflow_id,['COMPLIANCE_REVIEW'])
+
+
 def submit(db,actor,version_id,payload):
     version,instrument=read_version(db,actor,version_id,lock=True);unit=instrument['regulatory_owner_unit_id'];actor.require({'AUTHOR'},unit)
     if version['approval_status']!='DRAFT': raise HTTPException(409,'Only a Draft edition can be submitted.')
@@ -500,7 +509,13 @@ def submit(db,actor,version_id,payload):
     require_no_pending_version(db,instrument['id'],exclude_id=version_id)
     preparers=team_workflow.contributors(db,'version',version) | actor.parties
     eligible(db,payload.reviewer_id,'REVIEWER',unit,preparers)
-    eligible(db,payload.approver_id,'APPROVER',unit,preparers | {payload.reviewer_id})
+    template=approval_templates.for_submission(db,'SOURCE_EDITION',getattr(payload,'approval_template_version_id',None))
+    approver_exclusions=preparers | {payload.reviewer_id}
+    if template:
+        source_approval_queue(db,instrument,template['final_role'],approver_exclusions)
+    else:
+        if not payload.approver_id: raise HTTPException(422,'Choose an independent final Approver.')
+        eligible(db,payload.approver_id,'APPROVER',unit,approver_exclusions)
     domain_ids=db.execute(sa.select(m.instrument_domain_map.c.domain_id).where(
         m.instrument_domain_map.c.instrument_id==instrument['id'],m.instrument_domain_map.c.effective_to.is_(None))).scalars().all()
     if instrument['primary_domain_id'] not in domain_ids: domain_ids.append(instrument['primary_domain_id'])
@@ -521,14 +536,21 @@ def submit(db,actor,version_id,payload):
     exception_reason = exception_reason if missing else None
     workflow=new_id();at=now()
     db.execute(m.workflow_instance.insert().values(id=workflow,workflow_type='INSTRUMENT_VERSION',entity_type='version',entity_id=version_id,
-        current_stage='COMPLIANCE_REVIEW',started_by=actor.id,started_at=at,interpretation_exception_reason=exception_reason))
-    for stage,assignee in [('COMPLIANCE_REVIEW',payload.reviewer_id),('FINAL_APPROVAL',payload.approver_id)]:
-        db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow,stage=stage,assignee_user_id=assignee,due_at=at+timedelta(days=3)))
+        current_stage='COMPLIANCE_REVIEW',started_by=actor.id,started_at=at,interpretation_exception_reason=exception_reason,
+        approval_template_version_id=template['id'] if template else None))
+    db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow,stage='COMPLIANCE_REVIEW',
+        assignee_user_id=payload.reviewer_id,due_at=at+timedelta(days=3)))
+    db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow,stage='FINAL_APPROVAL',
+        assignee_user_id=None if template else payload.approver_id,
+        required_role=template['final_role'] if template else None,due_at=at+timedelta(days=3)))
     db.execute(m.instrument_version.update().where(m.instrument_version.c.id==version_id).values(approval_status='IN_REVIEW',reviewed_by=None,reviewed_at=None,approved_by=None,approved_at=None))
     db.execute(m.regulatory_clause.update().where(m.regulatory_clause.c.instrument_version_id==version_id).values(approval_status='IN_REVIEW',reviewed_by=None,reviewed_at=None,approved_by=None,approved_at=None))
     if instrument['approval_status']!='APPROVED':
         db.execute(m.regulatory_instrument.update().where(m.regulatory_instrument.c.id==instrument['id']).values(approval_status='IN_REVIEW',reviewed_by=None,reviewed_at=None,approved_by=None,approved_at=None))
-    history(db,actor,'version',version_id,'DRAFT','IN_REVIEW',payload.comments);audit(db,actor,'version',version_id,'SUBMITTED',new={'workflow_id':workflow},reason=payload.comments)
+    history(db,actor,'version',version_id,'DRAFT','IN_REVIEW',payload.comments)
+    audit(db,actor,'version',version_id,'SUBMITTED',new={
+        'workflow_id':workflow,'approval_template_version_id':template['id'] if template else None,
+        'final_role':template['final_role'] if template else 'APPROVER'},reason=payload.comments)
     if exception_reason:
         audit(db,actor,'version',version_id,'INTERPRETATION_EXCEPTION_REQUESTED',
             new={'workflow_id':workflow,'clause_ids':[row['id'] for row in missing]},reason=exception_reason)
@@ -536,7 +558,14 @@ def submit(db,actor,version_id,payload):
     return {'id':workflow}
 
 def activate(db,actor,version_id):
-    version,instrument=read_version(db,actor,version_id);actor.require({'APPROVER'},instrument['regulatory_owner_unit_id'])
+    version,instrument=read_version(db,actor,version_id)
+    unit=instrument['regulatory_owner_unit_id']
+    if not actor.covers(unit,{'APPROVER'}):
+        workflow,task=m.workflow_instance.c,m.workflow_action.c
+        approval_role=db.execute(sa.select(task.required_role).join(m.workflow_instance,workflow.id==task.instance_id)
+            .where(workflow.entity_type=='version',workflow.entity_id==version_id,workflow.record_status=='APPROVED',
+                task.stage=='FINAL_APPROVAL',task.decision=='APPROVE')).scalar_one_or_none()
+        actor.require({'CCO'} if approval_role=='CCO' else {'APPROVER'},unit)
     # All promotions serialize on the continuing instrument, including simultaneous requests.
     instrument=one(db,m.regulatory_instrument,instrument['id'],lock=True)
     version=one(db,m.instrument_version,version_id,lock=True)
@@ -581,13 +610,16 @@ def decide(db,actor,version_id,payload,*,administrative=False):
         if actor.id not in {version['created_by'],workflow['started_by']}: raise HTTPException(403,'Only the creator or submitter can withdraw the submission.')
         target='DRAFT'
     else:
-        stage=workflow['current_stage'];role=team_workflow.decision_role(stage)
+        stage=workflow['current_stage'];role=task['required_role'] or team_workflow.decision_role(stage)
         if not administrative:actor.require({role},unit)
         excluded=team_workflow.contributors(db,'version',version) | {workflow['started_by'],version['reviewed_by']}
+        if task['required_role']:
+            excluded |= source_reviewers(db,version,workflow['id'])
         if actor.parties & excluded: raise HTTPException(403,'Decisions must be independent of the draft contributors and prior reviewer.')
         if not administrative:eligible(db,actor.id,role,unit)
         if payload.task_id and payload.task_id!=task['id']: raise HTTPException(409,'The assignment changed. Refresh to see the current recipient.')
         if decision=='DELEGATE':
+            if task['required_role']: raise HTTPException(422,'Role-based approvals stay in the configured role queue.')
             if not administrative and not team_workflow.can_reassign(actor,unit,stage,excluded): raise HTTPException(403,'Use your own scoped decision role to reassign this task.')
             if task['assignee_user_id']!=actor.id and not payload.task_id: raise HTTPException(409,'Open the current assignment before reassigning it.')
             if not payload.delegate_user_id: raise HTTPException(422,'Select an eligible replacement.')
@@ -597,12 +629,25 @@ def decide(db,actor,version_id,payload,*,administrative=False):
             read_instrument(db,recipient,instrument['id'])
             team_workflow.reassign(db,actor,'version',version_id,task,recipient.id,payload.comments)
             return {'ok':True}
-        if task['assignee_user_id']!=actor.id: raise HTTPException(403,'Only the named task recipient can decide.')
+        if not team_workflow.matches_decision(actor,unit,task,team_workflow.decision_role(stage)):
+            raise HTTPException(403,'Only the assigned person or an eligible member of the approval role can decide.')
+        if task['required_role'] and not payload.task_id:
+            raise HTTPException(409,'Open the current approval task before recording a decision.')
         if decision=='REVIEW' and role=='REVIEWER': target='REVIEWED'
-        elif decision=='APPROVE' and role=='APPROVER': target='APPROVED'
+        elif decision=='APPROVE' and stage=='FINAL_APPROVAL': target='APPROVED'
         elif decision=='RETURN': target='DRAFT'
         elif decision=='REJECT': target='REJECTED'
         else: raise HTTPException(409,'This decision does not match the current workflow stage.')
+    recipients=[]
+    if target=='REVIEWED':
+        final_task=db.execute(sa.select(m.workflow_action).where(
+            m.workflow_action.c.instance_id==workflow['id'],m.workflow_action.c.stage=='FINAL_APPROVAL',
+            m.workflow_action.c.decision.is_(None))).mappings().one()
+        if final_task['required_role']:
+            recipients=[candidate.id for candidate in source_approval_queue(
+                db,instrument,final_task['required_role'],excluded | actor.parties)]
+        else:
+            recipients=[final_task['assignee_user_id']]
     at=now();values={'approval_status':target}
     if target=='DRAFT':values.update(reviewed_by=None,reviewed_at=None,approved_by=None,approved_at=None)
     if target=='REVIEWED':
@@ -639,11 +684,12 @@ def decide(db,actor,version_id,payload,*,administrative=False):
         if target=='DRAFT':clause_values['interpretation_status']='PENDING'
         db.execute(m.regulatory_clause.update().where(m.regulatory_clause.c.instrument_version_id==version_id).values(**clause_values))
     if instrument['approval_status']!='APPROVED': db.execute(m.regulatory_instrument.update().where(m.regulatory_instrument.c.id==instrument['id']).values(**values))
-    db.execute(m.workflow_action.update().where(m.workflow_action.c.id==task['id']).values(decision=decision,acted_by=actor.id,acted_at=at,comments=payload.comments))
+    decider=actor.actual_id if workflow['approval_template_version_id'] else actor.id
+    db.execute(m.workflow_action.update().where(m.workflow_action.c.id==task['id']).values(decision=decision,acted_by=decider,acted_at=at,comments=payload.comments))
     if target=='REVIEWED':
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(current_stage='FINAL_APPROVAL'))
-        recipient=db.execute(sa.select(m.workflow_action.c.assignee_user_id).where(m.workflow_action.c.instance_id==workflow['id'],m.workflow_action.c.stage=='FINAL_APPROVAL',m.workflow_action.c.decision.is_(None))).scalar_one()
-        notify(db,'version',version_id,recipient,'APPROVAL_ASSIGNED',workflow['id']+':APPROVAL')
+        for recipient in recipients:
+            notify(db,'version',version_id,recipient,'APPROVAL_ASSIGNED',workflow['id']+':APPROVAL')
     else:
         closed_status='WITHDRAWN' if decision=='WITHDRAW' else 'RETURNED' if target=='DRAFT' else target
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(record_status=closed_status,current_stage='CLOSED',completed_at=at))
@@ -1014,7 +1060,8 @@ def detail(db,actor,identifier,include_implementation_progress=False):
         m.clause_relationship.c.source_clause_id.in_(clause_ids),
         m.clause_relationship.c.target_clause_id.in_(clause_ids)).order_by(
             m.clause_relationship.c.effective_from.desc())).mappings()] if clause_ids else []
-    tasks=[dict(t) for t in db.execute(sa.select(m.workflow_action,m.workflow_instance.c.current_stage,m.workflow_instance.c.record_status.label('workflow_status'),m.workflow_instance.c.entity_id,m.workflow_instance.c.interpretation_exception_reason,m.workflow_instance.c.started_by)
+    tasks=[dict(t) for t in db.execute(sa.select(m.workflow_action,m.workflow_instance.c.current_stage,m.workflow_instance.c.record_status.label('workflow_status'),m.workflow_instance.c.entity_id,m.workflow_instance.c.interpretation_exception_reason,m.workflow_instance.c.started_by,
+        m.workflow_instance.c.approval_template_version_id)
         .join(m.workflow_instance,m.workflow_instance.c.id==m.workflow_action.c.instance_id).where(m.workflow_instance.c.entity_type=='version',m.workflow_instance.c.entity_id.in_(version_ids))).mappings()]
     metadata_corrections=[dict(r) for r in db.execute(sa.select(m.metadata_correction).where(
         m.metadata_correction.c.instrument_id==identifier).order_by(m.metadata_correction.c.created_at.desc())).mappings()]
@@ -1038,6 +1085,16 @@ def detail(db,actor,identifier,include_implementation_progress=False):
             cancelled_by=cancellation['actor_user_id'] if cancellation else None,cancelled_at=cancellation['event_at'] if cancellation else None)
         if version['approval_status'] in PENDING_VERSION_STATUSES:
             version['preparer_ids']=sorted(team_workflow.contributors(db,'version',version))
+    editions={version['id']:version for version in versions}
+    for task in tasks:
+        if not task['required_role']: continue
+        version=editions[task['entity_id']]
+        if task['workflow_status']=='APPROVED' and task['decision']=='APPROVE':
+            version['approval_role']=task['required_role']
+        if task['workflow_status']=='OPEN' and task['stage']==task['current_stage']=='FINAL_APPROVAL' and not task['decision']:
+            excluded=set(version.get('preparer_ids',())) | {task['started_by']} | source_reviewers(db,version,task['instance_id'])
+            task['can_decide']=(version['approval_status']=='REVIEWED' and not (actor.parties & excluded)
+                and team_workflow.matches_decision(actor,row['regulatory_owner_unit_id'],task,'APPROVER'))
     statuses=[dict(r) for r in db.execute(sa.select(m.status_history).where(m.status_history.c.entity_id.in_(entities)).order_by(m.status_history.c.changed_at.desc())).mappings()]
     comments=[dict(r) for r in db.execute(sa.select(m.comment).where(m.comment.c.entity_id==identifier).order_by(m.comment.c.created_at)).mappings()]
     carried=[dict(r) for r in db.execute(sa.select(m.clause_carry_forward).where(m.clause_carry_forward.c.target_version_id.in_(version_ids))).mappings()] if version_ids else []
@@ -1048,6 +1105,9 @@ def detail(db,actor,identifier,include_implementation_progress=False):
         'clauses':clauses,'clause_relationships':clause_relationships,'tasks':tasks,
         'linked_obligations':links,
         'metadata_corrections':metadata_corrections,'audit':audit_rows,'history':statuses,'comments':comments}
+    if any(version['approval_status']=='DRAFT' for version in versions) and actor.covers(row['regulatory_owner_unit_id'],{'AUTHOR'}):
+        template=approval_templates.resolve(db,'SOURCE_EDITION')
+        result['approval_template']={key:template[key] for key in ('id','workflow_type','version','review_required','final_role')} if template else None
     if include_implementation_progress:
         from .implementation_progress import build
         result.update(build(db,actor,row,versions,clauses,links))

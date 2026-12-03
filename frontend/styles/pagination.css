@@ -134,6 +134,10 @@
 .column-filter-summary span { flex-shrink: 0; color: var(--muted); font-size: 12px; }
 .column-filter-search { width: 100%; min-width: 0; min-height: 36px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; font-size: 16px; }
 .column-filter-options { max-height: min(15rem, 40dvh); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 7px; }
+.column-filter-placeholder { display: grid; gap: 12px; padding: 8px 9px; }
+.column-filter-placeholder span { display: block; width: 86%; height: 12px; border-radius: 4px; }
+.column-filter-placeholder span:nth-child(2) { width: 64%; }
+.column-filter-placeholder span:nth-child(3) { width: 75%; }
 .column-filter-check { display: flex; align-items: flex-start; gap: 8px; min-height: 34px; padding: 7px 9px; font-size: 13px; cursor: pointer; }
 .column-filter-check:is(:hover, :focus-within) { background: var(--soft); }
 .column-filter-check input { flex-shrink: 0; margin: 2px 0 0; accent-color: var(--primary); }

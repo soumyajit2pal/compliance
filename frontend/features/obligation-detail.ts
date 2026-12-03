@@ -1,6 +1,7 @@
 import {customDetails} from '../ui/dropdown-fields.ts';
 import { dateTime } from '../ui/components.ts';
 import {state} from '../core/state.ts';
+import { approvalRoleLabel } from '../core/approval-routing.ts';
 /** Obligation reading experience, shared with existing summary, table and pagination components. */
 import { esc,title,ref,badge,button,link,date,localDate,statusTag,businessDepartmentNames } from '../ui/components.ts';
 import { panel,table,tabs,pagedCollection } from '../ui/widgets.ts';
@@ -20,6 +21,8 @@ const compactEmpty=(text)=>`<p class="obligation-empty-state">${esc(text)}</p>`;
 const fields=(entries)=>`<dl class="obligation-definition-list">${entries.map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${value||'Not recorded'}</dd></div>`).join('')}</dl>`;
 const when = value => dateTime(value, 'Date not recorded');
 const revisionOf=(d,id)=>d.versions.find(v=>v.id===id)?.version_number;
+const taskRecipient=task=>task.acted_by||task.assignee_user_id ? ref('user',task.acted_by||task.assignee_user_id) :
+  task.required_role ? approvalRoleLabel(task.required_role)+' role queue' : '—';
 function editLink(d,section,label,css='small'){return link('obligations/'+d.obligation.id+'?edit=1&section='+section,label,'btn '+css,'pen');}
 function viewLink(d,section,label=''){return link('obligations/'+d.obligation.id+'?tab='+(['evidence','requirement'].includes(section)?'overview':section),label||'View '+sectionNames[section],'btn small');}
 function nextStep(d,p,today){
@@ -38,7 +41,7 @@ function nextStep(d,p,today){
   if(p.assigned.length&&!p.mine.length)return {heading:'Your assigned task needs an access check',text:'Your current role or access to a cited source no longer permits this decision. Contact your administrator.'};
   if(p.mine.length)return {heading:({COMPLIANCE_REVIEW:'Your Compliance review is needed',BUSINESS_VALIDATION:'Your ownership and applicability response is needed',FINAL_APPROVAL:'Your final decision is needed'})[p.stage]||'Your response is needed',text:p.stage==='BUSINESS_VALIDATION'?'Review the requirement, your owner assignment and the applicability assessments before accepting or requesting changes.':'Review the requirement, owners, applicability and sources before recording your decision.'};
   if(p.open.length){
-    const names=[...new Set(p.open.map(t=>ref('user',t.assignee_user_id)))];
+    const names=[...new Set(p.open.map(taskRecipient))];
     return {heading:'Waiting for '+names.join(', '),text:({COMPLIANCE_REVIEW:'Compliance review is pending.',BUSINESS_VALIDATION:'Named owner responses are pending.',FINAL_APPROVAL:'Independent final approval is pending.'})[p.stage]+' No response is needed from you at this stage.'};
   }
   if(o.approval_status==='REJECTED')return {heading:'This proposal was rejected',text:'Read the decision basis in History & decisions.'+(p.canRevise?' Create a new Draft revision if a replacement is needed.':' No response is needed from you.')};
@@ -46,7 +49,9 @@ function nextStep(d,p,today){
     heading:'Source approval needed before review',
     text:'You can keep preparing this Draft. Every linked clause, its source edition and the bank interpretation must be approved before submission.',
   };
-  return {heading:p.canEdit?'Complete the Draft and submit for review':'Draft preparation is in progress',text:p.canEdit?'Check the setup below, then choose an independent final approver when submitting.':'The author prepares and submits this proposal. No response is needed from you.'};
+  return {heading:p.canEdit?'Complete the Draft and submit for review':'Draft preparation is in progress',
+    text:p.canEdit?(d.approval_template?'Check the setup below. The '+approvalRoleLabel(d.approval_template.final_role)+' role queue receives final approval.':
+      'Check the setup below, then choose an independent final approver when submitting.'):'The author prepares and submits this proposal. No response is needed from you.'};
 }
 function workflowActions(d,p){
   const o=d.obligation;
@@ -194,9 +199,9 @@ function history(d){
     },
     requestKey:(event, after) => event.action?.startsWith('OWNERSHIP_') && typeof after.change_id==='string' ? after.change_id : undefined,
   });
-  const taskRows=d.tasks.map(t=>[esc('Revision '+(revisionOf(d,t.entity_id)||'not recorded')),esc(stageLabel(t.stage))+(t.owner_role?'<small>'+esc(ownerRoles[t.owner_role])+'</small>':''),esc(ref('user',t.assignee_user_id)),esc(when(t.due_at)),t.decision?esc(decisionLabel(t.decision)):t.workflow_status==='OPEN'&&t.stage===t.current_stage?statusTag('Awaiting response','amber'):'Closed without a decision',esc(t.comments)||'No comment recorded']);
+  const taskRows=d.tasks.map(t=>[esc('Revision '+(revisionOf(d,t.entity_id)||'not recorded')),esc(stageLabel(t.stage))+(t.owner_role?'<small>'+esc(ownerRoles[t.owner_role])+'</small>':''),esc(taskRecipient(t)),esc(when(t.due_at)),t.decision?esc(decisionLabel(t.decision)):t.workflow_status==='OPEN'&&t.stage===t.current_stage?statusTag('Awaiting response','amber'):'Closed without a decision',esc(t.comments)||'No comment recorded']);
   return panel('Decisions & changes',timeline,{sub:'Most recent first. Includes retained decisions and changes across visible revisions.'})+
-    fold('Review assignments · '+d.tasks.length,taskRows.length?table(['Revision','Stage / role','Named person','Due','Decision','Comments'],taskRows,{pageKey:'obligation-review-assignments'}):compactEmpty('No review assignments yet.'))+
+    fold('Review assignments · '+d.tasks.length,taskRows.length?table(['Revision','Stage / role','Recipient','Due','Decision','Comments'],taskRows,{pageKey:'obligation-review-assignments'}):compactEmpty('No review assignments yet.'))+
     fold('Status changes · '+d.history.length,d.history.length?pagedCollection(d.history.map(h=>`<article class="obligation-activity"><div class="obligation-transition">${h.previous_status?statusTag(stageLabel(h.previous_status)):'Record created'}${icon('arrow')}${statusTag(stageLabel(h.new_status))}</div><p>${esc(ref('user',h.changed_by))} · ${esc(when(h.changed_at))} · Revision ${esc(revisionOf(d,h.entity_id)||'not recorded')}</p>${h.reason?'<blockquote>'+esc(h.reason)+'</blockquote>':''}</article>`),{pageKey:'obligation-status-changes',label:'changes',className:'obligation-activity-list'}):compactEmpty('No status changes recorded.'))+
     fold('Revisions · '+d.versions.length,table(['Revision','Status','Effective from','Author'],d.versions.map(v=>[link('obligations/'+v.id,'Revision '+v.version_number)+(v.id===d.obligation.id?'<small>Viewing this revision</small>':''),statusTag(statusLabel(v,v.approval_status,localDate()).label,statusLabel(v,v.approval_status,localDate()).tone),date(v.effective_from),esc(ref('user',v.created_by))]),{pageKey:'obligation-revisions'}));
 }

@@ -26,6 +26,7 @@ import { modal, close, sourceDocumentPreview } from '../../ui/dialog.ts';
 import { instrumentForm } from './dialogs.ts';
 import { secondaryDomainPicker } from '../../ui/domains.ts';
 import { covered } from '../../core/access.ts';
+import { approvalRoleLabel, type ApprovalRoute } from '../../core/approval-routing.ts';
 import { clausePayload, openClauseDialog } from '../clause-dialog.ts';
 import { openImplementationStage } from './implementation-progress.ts';
 import { workflowSubmit } from '../../ui/workflow-actions.ts';
@@ -252,26 +253,32 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
             'The circular’s start date is imminent. Clauses 8 and 9 await input from Legal and will be submitted for interpretation review separately.')}
           <label class="check-label"><input type="checkbox" name="confirm_interpretation_exception" required>I confirm these interpretations are pending and request approval of the source edition with this exception.</label>` : '';
         const preparers = [v.created_by, state.identity.user.id, ...(v.preparer_ids || [])];
+        const route: ApprovalRoute | undefined = state.record.approval_template || undefined;
         const [reviewers, approvers] = await Promise.all([
           choosePeople('REVIEWER', i.regulatory_owner_unit_id, preparers),
-          choosePeople('APPROVER', i.regulatory_owner_unit_id, preparers),
+          route ? Promise.resolve([]) : choosePeople('APPROVER', i.regulatory_owner_unit_id, preparers),
         ]);
         if (!trigger.isConnected) return;
-        if (!reviewers.some(reviewer => approvers.some(approver => approver.id !== reviewer.id))) {
+        if (route ? !reviewers.length : !reviewers.some(reviewer => approvers.some(approver => approver.id !== reviewer.id))) {
           modal('Review assignments unavailable',
-            '<p>Submission needs two different eligible people in the owning department’s scope. Ask an Admin to check the Compliance reviewer and final approver role assignments.</p>');
+            route ? '<p>Ask an Admin to arrange an independent Compliance reviewer in the owning department’s scope.</p>' :
+              '<p>Submission needs two different eligible people in the owning department’s scope. Ask an Admin to check the Compliance reviewer and final approver role assignments.</p>');
           return;
         }
+        const finalApproval = route
+          ? input('approval_template_version_id', route.id, 'hidden') +
+            `<p><strong>Final approval</strong> · ${esc(approvalRoleLabel(route.final_role))} role queue <small>(template version ${esc(route.version)})</small></p>`
+          : guidedField('Final approver', select('approver_id', approvers, '', 'full_name', 'required'),
+            'Choose the separate approver who makes the final decision after Compliance review.',
+            'If Asha reviews the draft edition, choose another eligible person to decide whether to approve it.',
+            'Choose a different person. Their task opens after the reviewer records their review.');
         modal(
           missing.length ? 'Request interpretation exception' : 'Submit for Compliance review',
           `${guidedField('Compliance reviewer', select('reviewer_id', reviewers, '', 'full_name', 'required'),
             'Choose an eligible independent reviewer to check the source and its recorded clauses before approval.',
             'Assign a reviewer who did not prepare this edition to compare the clause wording and references with the original PDF.',
             'This person receives the first task in My decisions.')}
-          ${guidedField('Final approver', select('approver_id', approvers, '', 'full_name', 'required'),
-            'Choose the separate approver who makes the final decision after Compliance review.',
-            'If Asha reviews the draft edition, choose another eligible person to decide whether to approve it.',
-            'Choose a different person. Their task opens after the reviewer records their review.')}
+          ${finalApproval}
           ${field('Submission notes', area('comments', '', 'required minlength="3"'))}${exceptionFields}`,
           'submit-version',
           missing.length ? 'Send exception for review' : 'Send to Compliance reviewer',
@@ -302,8 +309,13 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
                 t.stage === t.current_stage &&
                 !t.decision,
         );
+        const final = isReview && task && state.record.tasks.find(
+          row => row.instance_id === task.instance_id && row.stage === 'FINAL_APPROVAL' && !row.decision);
+        if (task?.required_role && decision !== 'WITHDRAW') extra += input('task_id', task.id, 'hidden');
         if (decision === 'DELEGATE') {
           if (!task) throw new Error('The assigned decision is no longer open.');
+          if (task.required_role && !task.assignee_user_id)
+            throw new Error('This decision is available to eligible users in the role queue.');
           const role = task.stage === 'COMPLIANCE_REVIEW' ? 'REVIEWER' : 'APPROVER';
           const exclude = [
             task.assignee_user_id,
@@ -342,7 +354,8 @@ export function repositoryHandlers({ render, loadIdentity, loginView }) {
             )}${isReview || isApproval ? `<label class="check-label mt24"><input type="checkbox" ${confirmClauseSet ? 'name="confirm_clause_completeness"' : ''} required>I confirm I am independent of the draft contributors${isApproval ? ' and reviewer' : ''} and have ${confirmClauseSet ? 'checked the complete applicable clause set against the source, including additions, changes and removals.' : 'reviewed the source and Clauses / Para.'}</label>` : ''}`,
           'decision',
           workflowSubmit(isReview || isApproval ? actionLabel : decision === 'DELEGATE' ? 'Reassign decision' : 'Record ' + title(decision), decision),
-          isReview ? 'Recording this review sends final approval to the named approver’s My decisions queue.' : '',
+          isReview ? (final?.required_role ? 'Recording this review opens final approval for the ' +
+            approvalRoleLabel(final.required_role) + ' role.' : 'Recording this review sends final approval to the named approver’s My decisions queue.') : '',
           trigger,
         );
         const form = document.querySelector<HTMLFormElement>('#decision');

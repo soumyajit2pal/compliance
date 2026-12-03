@@ -39,6 +39,7 @@ EVENT_LABELS = {
     'ACTION_ASSIGNMENT_UPDATED': 'Compliance work assignment updated',
     'ACTION_ASSIGNMENT_REMOVED': 'Your responsibility for compliance work ended',
     'ACTION_CANCELLATION_REQUESTED': 'Work cancellation request assigned',
+    'ACTION_CANCELLATION_REVIEW': 'Work cancellation review assigned',
     'ACTION_EARLY_REVIEW_REQUESTED': 'Early work review assigned',
     'ACTION_COMPLETE': 'Compliance work completed', 'ACTION_RETURN': 'Compliance work returned',
     'EVIDENCE_ACCEPT': 'Evidence accepted', 'EVIDENCE_REJECT': 'Evidence returned',
@@ -54,6 +55,7 @@ PENDING_EVENTS = {
     'OBLIGATION_OWNER_VALIDATION', 'OBLIGATION_DECISION_ASSIGNED', 'OWNERSHIP_REVIEW_ASSIGNED',
     'OWNERSHIP_DECISION_ASSIGNED', 'LEAVE_COVER_REVIEW', 'LEAVE_COVER_REVIEWED',
     'CONTROL_REVIEW', 'EXTENSION_REVIEW', 'EXTENSION_APPROVAL', 'ACTION_REVIEW_REQUIRED', 'ACTION_CANCELLATION_REQUESTED',
+    'ACTION_CANCELLATION_REVIEW',
     'ACTION_EARLY_REVIEW_REQUESTED',
 }
 ACTION_REMINDERS = {
@@ -91,6 +93,8 @@ EVENT_COPY = {
         'Review the outcome and proof submitted so far and record the early review decision in the portal.', 'Open early review'),
     'ACTION_CANCELLATION_REQUESTED': MailContent('Work cancellation requested', 'Action required',
         'Read the cancellation reason and record your decision in the portal.', 'Open cancellation request'),
+    'ACTION_CANCELLATION_REVIEW': MailContent('Review a work cancellation request', 'Action required',
+        'Review the cancellation reason and record your decision before final approval.', 'Open cancellation review'),
     'ACTION_PROOF_REQUESTED': MailContent('Proof requested for compliance work', 'Action required',
         'Open the proof request. If it is still open, follow the instructions and send the requested records to the work owner.', 'Provide proof'),
     'ACTION_PROOF_READY': MailContent('Requested proof is ready', 'Action required',
@@ -132,9 +136,15 @@ def queue_daily_digest(db, cfg, timestamp):
         return 0
     wf, task = m.workflow_instance.c, m.workflow_action.c
     action = m.action.c
+    grant = m.user_role.c
+    current_task = sa.and_(wf.record_status == 'OPEN', wf.current_stage == task.stage, task.decision.is_(None))
     selects = [
         sa.select(task.assignee_user_id).join(m.workflow_instance, wf.id == task.instance_id).where(
-            wf.record_status == 'OPEN', wf.current_stage == task.stage, task.decision.is_(None)),
+            current_task, task.assignee_user_id.is_not(None)),
+        sa.select(grant.user_id).select_from(m.workflow_instance).join(m.workflow_action, task.instance_id == wf.id)
+            .join(m.role, m.role.c.code == task.required_role).join(m.user_role, grant.role_id == m.role.c.id)
+            .where(current_task, m.role.c.active_flag == 1, grant.effective_from <= day,
+                sa.or_(grant.effective_to.is_(None), grant.effective_to > day)),
         sa.select(action.reviewer_user_id).where(action.record_status == 'PENDING_VALIDATION'),
     ]
     for table in (*controls.KINDS.values(), m.leave_delegation):
@@ -201,9 +211,9 @@ def still_pending(db, actor, item):
              'OBLIGATION_REVIEW_ASSIGNED': 'COMPLIANCE_REVIEW', 'OBLIGATION_OWNER_VALIDATION': 'BUSINESS_VALIDATION',
              'OWNERSHIP_REVIEW_ASSIGNED': 'COMPLIANCE_REVIEW', 'EXTENSION_REVIEW': 'COMPLIANCE_REVIEW',
              'EXTENSION_APPROVAL': 'FINAL_APPROVAL', 'ACTION_REVIEW_REQUIRED': 'EVIDENCE_REVIEW',
-             'ACTION_CANCELLATION_REQUESTED': 'FINAL_APPROVAL',
+             'ACTION_CANCELLATION_REQUESTED': 'FINAL_APPROVAL', 'ACTION_CANCELLATION_REVIEW': 'COMPLIANCE_REVIEW',
              'ACTION_EARLY_REVIEW_REQUESTED': 'COMPLIANCE_REVIEW'}.get(item['notification_type'])
-    workflow = item['trigger_key'].split(':', 1)[0] if entity in {'version', 'metadata_correction', 'obligation', 'clause_interpretation'} or entity.startswith('family_') or item['notification_type'] in {'ACTION_CANCELLATION_REQUESTED','ACTION_EARLY_REVIEW_REQUESTED'} else None
+    workflow = item['trigger_key'].split(':', 1)[0] if entity in {'version', 'metadata_correction', 'obligation', 'clause_interpretation'} or entity.startswith('family_') or item['notification_type'] in {'ACTION_CANCELLATION_REQUESTED','ACTION_CANCELLATION_REVIEW','ACTION_EARLY_REVIEW_REQUESTED'} else None
     return any(task.get(key) == identifier and (not stage or task.get('stage') == stage)
                and (not workflow or task.get('instance_id') == workflow)
                for task in decisions(db, actor))

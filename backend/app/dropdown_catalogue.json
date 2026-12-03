@@ -191,6 +191,9 @@
   "family_reviewer_id": [
     "features/repository/wizard.ts"
   ],
+  "final_role": [
+    "features/approval-templates.ts"
+  ],
   "format": [
     "features/obligation-export.ts"
   ],

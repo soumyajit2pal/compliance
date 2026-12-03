@@ -39,11 +39,14 @@ export function workProgress(detail,phase,submission,proof){
   const waitingForProof=recording&&!transition&&detail.proof_request?.record_status==='OPEN';
   const handoff={role:phase.role,next:phase.next,description:'',action:''};
   if(phase.key==='CANCELLATION_PENDING'){
+    const review=detail.cancellation_request?.stage==='COMPLIANCE_REVIEW';
+    const step=review?'Compliance reviews the cancellation request':'the approver reviews the cancellation request';
     handoff.description=action.record_status==='OPEN'
-      ? 'Starting work is paused while the approver reviews the cancellation request.'
+      ? `Starting work is paused while ${step}.`
       : action.record_status==='PENDING_VALIDATION'
-        ? 'Independent review is paused while the approver reviews the cancellation request. You can view the submitted outcome and proof below.'
-        : 'Work is paused while the approver reviews the cancellation request. You can view saved progress and proof below.';
+        ? `Independent review is paused while ${step}. You can view the submitted outcome and proof below.`
+        : `Work is paused while ${step}. You can view saved progress and proof below.`;
+    if(review)handoff.next='Compliance reviews cancellation';
     if(permissions.can_work&&action.record_status==='OPEN')handoff.action=button('delivery-start','Start work','disabled','primary','arrow');
   }else if(transition){
     const split=detail.cutover_split;
@@ -86,7 +89,9 @@ export function workProgress(detail,phase,submission,proof){
   }
   const name=waitingForProof?detail.proof_request.assignee_name:
     phase.key==='CANCELLATION_PENDING'&&detail.cancellation_request?.approver_name||workResponsible(action,handoff.role);
-  const role=waitingForProof?'Evidence Owner':roleLabels[handoff.role];
+  const role=waitingForProof?'Evidence Owner':
+    phase.key==='CANCELLATION_PENDING'&&detail.cancellation_request?.required_role==='CCO'?'CCO':
+    phase.key==='CANCELLATION_PENDING'&&detail.cancellation_request?.stage==='COMPLIANCE_REVIEW'?'Compliance reviewer':roleLabels[handoff.role];
   const stepper=phase.step<0?'':`<ol class="delivery-steps" aria-label="Work progress">${steps.map((label,index)=>
     `<li ${index===phase.step?'aria-current="step"':index<phase.step?'class="is-complete"':''}>
       <span class="delivery-step-number" aria-hidden="true">${index+1}</span>${esc(label)}

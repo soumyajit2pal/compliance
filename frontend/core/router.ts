@@ -20,7 +20,7 @@ import { icon } from '../ui/icons.ts';
 import { esc, empty, link, title } from '../ui/components.ts';
 import { reportError } from '../ui/feedback.ts';
 import { SessionExpired, api } from './api.ts';
-import { beginActivity } from '../ui/loading.ts';
+import { beginNavigation } from '../ui/loading.ts';
 import { obligationView, workspaceAlias } from './obligation-workspace.ts';
 import { actionsPage, libraryPage } from '../features/delivery.ts';
 import { teamPage } from '../features/report-dashboard.ts';
@@ -71,6 +71,8 @@ export function route() {
   return { page, id, query: new URLSearchParams(query) };
 }
 
+let displayedPath = '';
+
 export async function render() {
   if (!state.identity) return loginView();
   // Password change and LDAP profile confirmation finish before navigation.
@@ -88,21 +90,23 @@ export async function render() {
     query=new URLSearchParams(alias.split('?')[1]);
   }
   const view=obligationView(query);
-  if (
-    !pages[page] || (page==='team'&&!ccoViewAllowed(state.identity.roles,query)) ||
-    (!canNavigate(page) && page !== 'notifications') ||
-    (page==='audit-trail'&&!state.identity.roles.includes('ADMIN')) ||
-    ((page==='tasks'||page==='approvals')&&query.get('queue')==='rbi'&&!canNavigate('repository')) ||
-    (page==='obligations'&&!id&&view!=='register'&&!canNavigate(view))
-  ) {
-    return shell(
-      `<div class="access-boundary">${panel('This area is outside your role scope', note('Your approved role does not permit this workspace. No record details are shown.', 'warn') + '<div class="mt24">' + link('home', 'Return to Home', 'btn primary') + '</div>')}</div>`,
-      page,
-    );
-  }
+  const path = id ? `${page}/${id}` : page;
   const label = navigationLabel(page,query)||state.identity.menu.find(item => item.id === page)?.label || title(page);
-  const finish = beginActivity('Loading ' + label.toLowerCase() + '…', { priority: 2, scope: document.getElementById('root') });
+  const finish = beginNavigation('Loading ' + label.toLowerCase() + '…', path !== displayedPath);
   try {
+    if (
+      !pages[page] || (page==='team'&&!ccoViewAllowed(state.identity.roles,query)) ||
+      (!canNavigate(page) && page !== 'notifications') ||
+      (page==='audit-trail'&&!state.identity.roles.includes('ADMIN')) ||
+      ((page==='tasks'||page==='approvals')&&query.get('queue')==='rbi'&&!canNavigate('repository')) ||
+      (page==='obligations'&&!id&&view!=='register'&&!canNavigate(view))
+    ) {
+      displayedPath = path;
+      return shell(
+        `<div class="access-boundary">${panel('This area is outside your role scope', note('Your approved role does not permit this workspace. No record details are shown.', 'warn') + '<div class="mt24">' + link('home', 'Return to Home', 'btn primary') + '</div>')}</div>`,
+        page,
+      );
+    }
     const [work, notifications, access] = await Promise.all([api('/tasks'), api('/notifications'),
       state.identity.roles.includes('ADMIN') ? api('/admin/access-summary') : Promise.resolve(null)]);
     if (request !== state.routeNumber || !state.identity) return;
@@ -111,6 +115,7 @@ export async function render() {
     state.adminAccess = access;
     const contents = await pages[page](id, query);
     if (request !== state.routeNumber || !state.identity) return;
+    displayedPath = path;
     shell(contents, page);
     if (page === 'team') {
       const records = document.querySelector<HTMLElement>('#dashboard-records[data-selected-metric]');
@@ -129,13 +134,14 @@ export async function render() {
   } catch (error) {
     if (error instanceof SessionExpired) return;
     if (request === state.routeNumber && state.identity) {
+      displayedPath = path;
       shell(
         /* HTML */ `<div class="notice error" role="alert">${esc(error.message)}</div>
           ${link('home', 'Return home', 'button')}`,
         page,
       );
+      reportError(error);
     }
-    reportError(error);
   } finally {
     finish();
   }

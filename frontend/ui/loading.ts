@@ -1,6 +1,6 @@
 import { esc } from './components.ts';
 
-type Activity = { label: string; priority: number; started: number; scope?: HTMLElement };
+type Activity = { label: string; priority: number; started: number };
 type Busy = { count: number; previous: string | null };
 const pending = new Map<symbol, Activity>();
 const busy = new WeakMap<HTMLElement, Busy>();
@@ -10,10 +10,23 @@ let host: HTMLElement;
 let showTimer: number;
 let longTimer: number;
 let visible = false;
+let finishNavigation: (() => void) | undefined;
 
 export function loadingMarkup(label: string) {
-  return `<span class="loading-inline" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>${esc(label)}</span></span>`;
+  return `<span class="loading-inline" role="status"><span class="loading-spinner loading-shimmer" aria-hidden="true"></span><span>${esc(label)}</span></span>`;
 }
+
+export const pageSkeletonMarkup = `<div class="portal-page-skeleton" aria-hidden="true" hidden>
+  <div class="portal-skeleton-card portal-skeleton-heading">
+    <span class="loading-shimmer"></span><span class="loading-shimmer"></span>
+  </div>
+  <div class="portal-skeleton-grid">
+    ${Array.from({ length: 3 }, () => '<div class="portal-skeleton-card"><span class="loading-shimmer"></span><span class="loading-shimmer"></span></div>').join('')}
+  </div>
+  <div class="portal-skeleton-card portal-skeleton-rows">
+    ${Array.from({ length: 4 }, () => '<div><span class="loading-shimmer"></span><span class="loading-shimmer"></span><span class="loading-shimmer"></span></div>').join('')}
+  </div>
+</div>`;
 
 function holdBusy(element?: HTMLElement) {
   if (!element) return () => {};
@@ -43,7 +56,7 @@ function install() {
   if (host?.isConnected) return;
   host = document.createElement('div');
   host.id = 'app-loading'; host.hidden = true;
-  host.innerHTML = '<div class="activity-track" aria-hidden="true"></div><div class="activity-status" role="status" aria-live="polite" aria-atomic="true"><span class="loading-spinner" aria-hidden="true"></span><span data-loading-label></span></div>';
+  host.innerHTML = '<div class="activity-track loading-shimmer" aria-hidden="true"></div><div class="activity-status" role="status" aria-live="polite" aria-atomic="true"><span class="loading-spinner loading-shimmer" aria-hidden="true"></span><span data-loading-label></span></div>';
   document.body.append(host);
   document.addEventListener('toggle', event => {
     if ((event.target as HTMLElement)?.tagName === 'DIALOG') update();
@@ -73,7 +86,6 @@ function update() {
     let status = modal.querySelector<HTMLElement>('[data-loading-dialog]');
     if (!status) {
       status = document.createElement('div'); status.dataset.loadingDialog = '';
-      status.setAttribute('aria-live', 'polite');
       (modal.querySelector('.modal-header > div') || modal).append(status);
     }
     if (status.dataset.label !== label) {
@@ -87,7 +99,7 @@ function update() {
 export function beginActivity(label = 'Loading…', options: { priority?: number; scope?: HTMLElement } = {}) {
   install();
   const id = Symbol(); const releaseBusy = holdBusy(options.scope);
-  pending.set(id, { label, priority: options.priority || 0, started: performance.now(), scope: options.scope });
+  pending.set(id, { label, priority: options.priority || 0, started: performance.now() });
   if (pending.size === 1) showTimer = window.setTimeout(() => { visible = true; update(); }, showAfter);
   update();
   let finished = false;
@@ -95,6 +107,31 @@ export function beginActivity(label = 'Loading…', options: { priority?: number
     if (finished) return;
     finished = true; pending.delete(id); releaseBusy(); update();
   };
+}
+
+/** Older requests may finish in the background. Only the latest route owns the page and announcement. */
+export function beginNavigation(label: string, pageChanged: boolean) {
+  const finish = beginActivity(label, { priority: 2, scope: document.getElementById('root') });
+  finishNavigation?.();
+  const main = pageChanged ? document.getElementById('main-content') : null;
+  const skeleton = main?.querySelector<HTMLElement>('.portal-page-skeleton');
+  const timer = skeleton ? window.setTimeout(() => {
+    if (!main?.isConnected) return;
+    skeleton.hidden = false;
+    main.dataset.pageLoading = '';
+  }, showAfter) : undefined;
+  const end = () => {
+    if (finishNavigation !== end) return;
+    finishNavigation = undefined;
+    window.clearTimeout(timer);
+    if (skeleton && main) {
+      skeleton.hidden = true;
+      delete main.dataset.pageLoading;
+    }
+    finish();
+  };
+  finishNavigation = end;
+  return end;
 }
 
 export async function withActivity<T>(label: string, work: () => Promise<T>) {
@@ -123,7 +160,7 @@ export function beginInteraction(target: HTMLElement, label: string, options: { 
   const releasePicker = target instanceof HTMLSelectElement ? holdBusy(target.closest('.searchable-select')) : () => {};
   const releaseSubmit = submit && submit !== button ? lockControl(submit) : () => {};
   const finish = beginActivity(label, { priority: 3, scope: form || target });
-  // Display the spinner only for sustained operations, without replacing labels.
+  // Display the shimmer only for sustained operations, keeping the label readable.
   const timer = window.setTimeout(() => button?.classList.add('is-loading'), showAfter);
   let finished = false;
   return () => {

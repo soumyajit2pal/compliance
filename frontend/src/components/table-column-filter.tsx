@@ -120,7 +120,14 @@ export function ColumnFilterPopup({ id, label, anchor, filter, options, requestU
         onChange={event => setSelected(visibleChoices.map(({value}) => value), event.currentTarget.checked)} />
       <span>{query ? 'Select all matches' : 'Select all'}</span>
     </label>
-    {loading && <p role="status">Loading options…</p>}
+    {loading && <>
+      <p role="status">Loading options…</p>
+      <div className="column-filter-placeholder" aria-hidden="true">
+        <span className="loading-shimmer" />
+        <span className="loading-shimmer" />
+        <span className="loading-shimmer" />
+      </div>
+    </>}
     {error && <p role="alert">{error}</p>}
     {!loading && !error && !visibleChoices.length && <p role="status">No matching values</p>}
     {!loading && visibleChoices.length > 0 && <div ref={list} className="column-filter-options" role="group" aria-labelledby={id + '-label'}>

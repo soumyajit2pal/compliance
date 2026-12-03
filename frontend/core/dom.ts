@@ -1,5 +1,8 @@
 import { loadingMarkup } from '../ui/loading.ts';
-export const initialMarkup = '<p class="loading">' + loadingMarkup('Opening Compliance by Design…') + '</p>';
+export const initialMarkup = `<div class="loading portal-startup">
+  ${loadingMarkup('Opening Compliance by Design…')}
+  <span class="portal-startup-lines" aria-hidden="true"><span class="loading-shimmer"></span><span class="loading-shimmer"></span></span>
+</div>`;
 let renderRoot = null;
 let lastMarkup = initialMarkup;
 let mountDialogCollections: (scope: HTMLElement) => () => void = () => () => {};

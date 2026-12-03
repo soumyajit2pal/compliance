@@ -5,10 +5,16 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="theme-color" content="#705389" />
     <link rel="icon" type="image/png" sizes="96x96" href="/assets/compliance-by-design-audit-checklist.png" />
+    <link rel="stylesheet" href="/styles.css" />
     <title>Compliance by Design</title>
   </head>
   <body>
-    <div id="app"><p class="loading" role="status"><span class="loading-inline"><span class="loading-spinner" aria-hidden="true"></span><span>Opening Compliance by Design…</span></span></p></div>
+    <div id="app">
+      <div class="loading portal-startup">
+        <span class="loading-inline" role="status"><span class="loading-spinner loading-shimmer" aria-hidden="true"></span><span>Opening Compliance by Design…</span></span>
+        <span class="portal-startup-lines" aria-hidden="true"><span class="loading-shimmer"></span><span class="loading-shimmer"></span></span>
+      </div>
+    </div>
     <div id="message" role="status" aria-live="polite"></div>
     <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
     <script type="module" src="/src/main.tsx"></script>

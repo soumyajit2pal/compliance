@@ -8,8 +8,8 @@ import { rememberLibraryLocation } from '../../core/library-navigation.ts';
 import { renderInstrumentSummary, renderInstrumentMateriality } from '../../features/repository/summary.ts';
 import { badge, localDate, versionLabel } from '../../ui/components.ts';
 import { icon } from '../../ui/icons.ts';
-import { loadingMarkup } from '../../ui/loading.ts';
 import { HtmlFragment } from '../html-fragment';
+import { QuickViewLoading } from './quick-view-loading';
 
 type Preview = {id:string; title:string; code:string; data?:any; error?:string; loading:boolean};
 const plainClick = (event: {button:number;metaKey:boolean;ctrlKey:boolean;shiftKey:boolean;altKey:boolean}) =>
@@ -131,8 +131,7 @@ export function InstrumentQuickView({viewRevision}: {viewRevision:number}) {
         <button ref={closeButton} type="button" className="icon-button" aria-label="Close quick view" onClick={() => close()}><HtmlFragment markup={icon('x')} /></button>
       </header>
       <div className="instrument-quick-view-body" aria-busy={preview.loading || undefined}>
-        {preview.loading ? <div className="instrument-quick-view-loading"><HtmlFragment markup={loadingMarkup('Loading instrument…')} />
-          <div className="instrument-quick-view-skeleton" aria-hidden="true">{Array.from({length:6},(_,i)=><span key={i}/>)}</div></div> :
+        {preview.loading ? <QuickViewLoading label="Loading instrument…" /> :
           preview.error ? <div className="notice error" role="alert"><p>{preview.error}</p><button type="button" className="btn small" onClick={() => trigger.current && open(trigger.current)}>Retry</button></div> : <>
             <div className="instrument-quick-view-badges"><HtmlFragment markup={badge(data.instrument.regulatory_status)} />
               {edition && <span className="instrument-quick-view-edition">Version {versionLabel(edition.version_number)} <HtmlFragment markup={badge(sourceEditionStatus(edition))} /></span>}

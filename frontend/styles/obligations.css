@@ -74,6 +74,7 @@
 .obligation-department-owner-row .form-grid { margin-top:0; }
 .obligation-department-owner-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
 .obligation-department-owner-card [data-department-owner-legacy] { color:var(--muted); margin:8px 0; }
+.lookup-shimmer { display:inline-block; width:1.5rem; height:.55rem; margin-inline-end:.4rem; border-radius:999px; vertical-align:middle; }
 .obligation-additional-hint { color:var(--muted); font-size:13px; line-height:1.8; margin:12px 0 0; }
 .obligation-form-row [data-additional-primary-setting] input[type=checkbox] { width:18px; height:18px; min-height:18px; padding:0; margin:8px 0 0; }
 .obligation-form-row [data-additional-business-note] { margin:0; color:var(--muted); }

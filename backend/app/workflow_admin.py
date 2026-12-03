@@ -125,6 +125,7 @@ def reassign_decision(db, actor, identifier, task_id, payload):
     task, request = pair
     if request:
         d.require_work_not_on_hold(db, action)
+    d.fail(not task.get('required_role'), 'This decision belongs to a role queue. Manage eligibility in Users & access.', 409)
     role = team_workflow.decision_role(task['stage'])
     d.fail(role, 'This stage has its own decision process.', 409)
     excluded = decision_exclusions(db, actor, action, task, request) | {task['assignee_user_id']}
@@ -300,6 +301,14 @@ def user_status(db, identifier, validate):
     return result
 
 
+def role_queue_status(db, unit, role, excluded, visible):
+    name = team_workflow.role_name(role)
+    waiting = {'name': f'{name} queue'}
+    if not team_workflow.role_candidates(db, unit, role, excluded, visible):
+        waiting['problem'] = f'No independent {name} currently has access. Check Users & access.'
+    return waiting
+
+
 def role_choices(db, actor, role, action, obligation, exclude):
     options = []
     for person in d.assignee_choices(db, obligation, role, action['owner_unit_id']):
@@ -350,18 +359,24 @@ def work_summary(db, actor, identifier):
     }.get(current, ('Unknown stage', 'Check the work record before taking action.', None))
     tasks = []
     for task, request in decision_tasks(db, action):
-        role = team_workflow.decision_role(task['stage'])
+        queue_role = task.get('required_role')
+        role = queue_role or team_workflow.decision_role(task['stage'])
         excluded = decision_exclusions(db, actor, action, task, request, exclude_admin=False)
-        status = user_status(db, task['assignee_user_id'],
-            lambda: eligible_decider(db, task['assignee_user_id'], role, action, obligation, excluded))
-        label = ('Cancellation approval' if not request else
+        if queue_role and cancellation:
+            status = role_queue_status(db, obligation['regulatory_owner_unit_id'], queue_role,
+                d.cancellation_exclusions(db, action, cancellation),
+                lambda candidate: d.cancellation_visibility(db, candidate, identifier, obligation['id']))
+        else:
+            status = user_status(db, task['assignee_user_id'],
+                lambda: eligible_decider(db, task['assignee_user_id'], role, action, obligation, excluded))
+        label = (('Cancellation review' if task['stage'] == 'COMPLIANCE_REVIEW' else 'Cancellation approval') if not request else
                  'Internal target date review' if role == 'REVIEWER' else 'Internal target date approval')
         paused = bool(request and cancellation)
         tasks.append({'id': task['id'], 'label': label, 'person': status, 'due_at': task['due_at'], 'paused': paused,
-                      'role': role, 'can_reassign': bool(role and role_for_lead and current in d.OPEN and not paused)})
+                      'role': role, 'can_reassign': bool(role and not queue_role and role_for_lead and current in d.OPEN and not paused)})
     if cancellation:
         pending_task = next((task for task in tasks if task['id'] == cancellation['task_id']), None)
-        stage, next_step = 'Cancellation pending', 'Work is paused until the independent approver decides.'
+        stage, next_step = 'Cancellation pending', 'Work is paused while the cancellation follows its approval route.'
         waiting = pending_task['person'] if pending_task else None
     elif current == 'OPEN' and action['period_from'] and action['period_from'] > d.today():
         stage, next_step = 'Upcoming', 'The work owner can start on ' + action['period_from'].strftime('%d %b %Y') + '.'
@@ -479,6 +494,7 @@ def work_options(db, actor, identifier, operation, task_id):
         pair = next(((task, request) for task, request in decision_tasks(db, action) if task['id'] == task_id), None)
         d.fail(pair, 'The assignment has changed. Refresh this record.', 409)
         task, request = pair
+        d.fail(not task.get('required_role'), 'This decision belongs to a role queue. Manage eligibility in Users & access.', 409)
         if request:
             d.require_work_not_on_hold(db, action)
         role = team_workflow.decision_role(task['stage'])
@@ -556,10 +572,15 @@ def regulatory_summary(db, actor, kind, reference):
     tasks = []
     for task in regulatory_tasks(db, kind, identifier):
         unit, excluded, visible, label = regulatory_decision(db, actor, task)
-        role = team_workflow.decision_role(task['stage'])
-        if role:
+        queue_role = task.get('required_role')
+        role = queue_role or team_workflow.decision_role(task['stage'])
+        if queue_role:
+            excluded |= team_workflow.recorded_deciders(db,task['instance_id'],('COMPLIANCE_REVIEW','BUSINESS_VALIDATION'))
+            status = role_queue_status(db,unit,queue_role,excluded,visible)
+        elif role:
             def validate():
                 visible(obl.eligible(db, task['assignee_user_id'], role, unit, excluded))
+            status = user_status(db, task['assignee_user_id'], validate)
         else:
             def validate():
                 owner = next((row for row in obl.rows(db, m.obligation_owner, task['entity_id'])
@@ -567,11 +588,11 @@ def regulatory_summary(db, actor, kind, reference):
                               and can_open(lambda: obl.eligible(db, row['user_id'], obl.ROLE[row['owner_role']], row['org_unit_id']))), None)
                 d.fail(owner, 'The assigned person lacks effective ownership access.', 403)
                 visible(actor_for(db, task['assignee_user_id']))
-        status = user_status(db, task['assignee_user_id'], validate)
+            status = user_status(db, task['assignee_user_id'], validate)
         stage = {'COMPLIANCE_REVIEW': 'Compliance review', 'BUSINESS_VALIDATION': 'Owner acceptance',
                  'FINAL_APPROVAL': 'Final approval'}.get(task['stage'], task['stage'])
         tasks.append({'id': task['id'], 'label': f'{label} · {stage}', 'person': status, 'due_at': task['due_at'],
-                      'can_reassign': bool(role and not actor.parties & excluded)})
+                      'can_reassign': bool(role and not queue_role and not actor.parties & excluded)})
     return {'id': identifier, 'code': record['code'], 'title': record['title'],
             'stage': 'Pending decisions' if tasks else (record.get('approval_status') or record.get('record_status') or 'Registered'),
             'next_step': 'Each pending decision below shows who acts next.' if tasks else guidance,
@@ -585,6 +606,7 @@ def regulatory_task(db, actor, task_id):
            'Decision not found in your workflow administration scope.', 404)
     task.update(entity_id=workflow['entity_id'], entity_type=workflow['entity_type'], started_by=workflow['started_by'])
     unit, excluded, visible, _ = regulatory_decision(db, actor, task)
+    d.fail(not task.get('required_role'), 'This decision belongs to a role queue. Manage eligibility in Users & access.', 409)
     role = team_workflow.decision_role(task['stage'])
     d.fail(workflow['record_status'] == 'OPEN' and workflow['current_stage'] == task['stage']
            and task['decision'] is None and role, 'This decision is no longer available to route.', 409)

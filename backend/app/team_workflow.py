@@ -1,7 +1,10 @@
-"""Department draft contributors and reassignment of named decisions."""
+"""Independent workflow decisions, named handovers, and shared role queues."""
 import sqlalchemy as sa
+from fastapi import HTTPException
 
 from . import models as m
+from .access import actor_for
+from .bank_time import today
 from .events import audit, new_id, notify, now
 
 
@@ -22,6 +25,65 @@ def decision_role(stage):
     return {'COMPLIANCE_REVIEW': 'REVIEWER', 'FINAL_APPROVAL': 'APPROVER'}.get(stage)
 
 
+def candidate_decision_tasks(actor):
+    task = m.workflow_action.c
+    named = task.assignee_user_id == actor.id
+    if actor.delegation:
+        return named
+    return sa.or_(named, task.required_role.in_(actor.roles))
+
+
+def matches_decision(actor, unit, task, legacy_role):
+    role = task.get('required_role')
+    if role:
+        return not actor.delegation and actor.covers(unit, {role})
+    return task['assignee_user_id'] == actor.id and actor.covers(unit, {legacy_role})
+
+
+def role_candidates(db, unit, role, excluded, visible):
+    day = today()
+    grant = m.user_role.c
+    users = db.execute(sa.select(grant.user_id).join(m.role, m.role.c.id == grant.role_id)
+        .join(m.user, m.user.c.id == grant.user_id)
+        .where(m.role.c.code == role, m.role.c.active_flag == 1, m.user.c.active_flag == 1,
+            grant.effective_from <= day, sa.or_(grant.effective_to.is_(None), grant.effective_to > day))
+        .distinct()).scalars()
+    candidates = []
+    for identifier in users:
+        if identifier in excluded:
+            continue
+        try:
+            candidate = actor_for(db, identifier)
+            if not candidate.covers(unit, {role}) or any(candidate.user.get(flag) for flag in (
+                'must_change_password_flag', 'needs_email_confirmation_flag', 'needs_department_selection_flag',
+            )):
+                continue
+            visible(candidate)
+        except HTTPException as error:
+            if error.status_code not in {401, 403, 404}:
+                raise
+            continue
+        candidates.append(candidate)
+    return candidates
+
+
+def role_name(role):
+    return {'APPROVER': 'Approver', 'REVIEWER': 'Compliance Reviewer', 'CCO': 'CCO'}[role]
+
+
+def require_role_queue(db, unit, role, excluded, visible):
+    candidates = role_candidates(db, unit, role, excluded, visible)
+    if not candidates:
+        raise HTTPException(422, f'No independent {role_name(role)} has access to this record and its sources. Check Users & access.')
+    return candidates
+
+
+def recorded_deciders(db, instance_id, stages):
+    task = m.workflow_action.c
+    return set(db.execute(sa.select(task.acted_by).where(task.instance_id == instance_id,
+        task.stage.in_(stages), task.decision.in_(['REVIEW', 'ACCEPT']), task.acted_by.is_not(None))).scalars())
+
+
 def can_reassign(actor, unit, stage, excluded):
     role = decision_role(stage)
     return bool(role and not actor.delegation and not (actor.parties & set(excluded)) and actor.covers(unit, {role}))
@@ -34,6 +96,8 @@ def other_assignees(db, task):
 
 
 def reassign(db, actor, entity, identifier, task, recipient, reason, *, notification=None):
+    if task.get('required_role'):
+        raise HTTPException(409, 'This decision belongs to a role queue. Manage eligibility in Users & access.')
     db.execute(m.workflow_action.update().where(m.workflow_action.c.id == task['id']).values(
         decision='DELEGATED', comments=reason, acted_by=actor.actual_id, acted_at=now()))
     replacement = new_id()

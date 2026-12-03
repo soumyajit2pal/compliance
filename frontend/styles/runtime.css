@@ -2234,12 +2234,14 @@ pre {
   border: 1px solid var(--line);
 }
 .source-preview-body {
+  --source-preview-inset: 18px;
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
   justify-content: center;
   overflow: hidden;
-  padding: 18px;
+  padding: var(--source-preview-inset);
   background: var(--soft);
 }
 .source-preview-frame {
@@ -2250,15 +2252,20 @@ pre {
   border: 1px solid var(--line);
   background: white;
 }
-.source-preview-loading {
-  align-self: center;
-  padding: 18px 23px;
+.source-preview-placeholder {
+  position: absolute;
+  inset: var(--source-preview-inset);
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  padding: clamp(20px, 5vw, 60px);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  background: white;
-  color: var(--muted);
-  font-size: 14px;
+  background: var(--surface);
+  pointer-events: none;
 }
+.source-preview-placeholder span { display: block; width: min(92%, 720px); height: 15px; border-radius: 5px; }
+.source-preview-placeholder span:first-child { width: min(55%, 390px); height: 24px; margin-bottom: 14px; }
+.source-preview-placeholder span:last-child { width: min(76%, 610px); }
 .source-preview-footer {
   min-height: 76px;
 }
@@ -2326,7 +2333,7 @@ pre {
     font-size: 17px;
   }
   .source-preview-body {
-    padding: 8px;
+    --source-preview-inset: 8px;
   }
   .source-preview-footer {
     min-height: 62px;

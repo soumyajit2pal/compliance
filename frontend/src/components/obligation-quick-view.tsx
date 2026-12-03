@@ -9,8 +9,8 @@ import { renderClauseReassessments } from '../../features/obligation-reassessmen
 import { obligationStatusTags } from '../../features/obligation-summary.ts';
 import { badge } from '../../ui/components.ts';
 import { icon } from '../../ui/icons.ts';
-import { loadingMarkup } from '../../ui/loading.ts';
 import { HtmlFragment } from '../html-fragment';
+import { QuickViewLoading } from './quick-view-loading';
 
 type Preview = {id:string; title:string; code:string; returnPath:string; data?:any; error?:string; loading:boolean};
 const selector = '[data-obligation-preview]';
@@ -131,8 +131,7 @@ export function ObligationQuickView({viewRevision}:{viewRevision:number}) {
         <button ref={closeButton} type="button" className="icon-button" aria-label="Close quick view" onClick={() => close()}><HtmlFragment markup={icon('x')}/></button>
       </header>
       <div className="instrument-quick-view-body" aria-busy={preview.loading || undefined}>
-        {preview.loading ? <div className="instrument-quick-view-loading"><HtmlFragment markup={loadingMarkup('Loading obligation…')}/>
-          <div className="instrument-quick-view-skeleton" aria-hidden="true">{Array.from({length:6},(_,i)=><span key={i}/>)}</div></div> :
+        {preview.loading ? <QuickViewLoading label="Loading obligation…" /> :
           preview.error ? <div className="notice error" role="alert"><p>{preview.error}</p><button type="button" className="btn small" onClick={() => trigger.current && open(trigger.current)}>Retry</button></div> : <>
             <div className="instrument-quick-view-badges"><HtmlFragment markup={obligationStatusTags(d.obligation,stage,{returnPath:preview.returnPath})+badge(d.obligation.criticality)}/></div>
             <HtmlFragment markup={renderClauseReassessments(d.clause_reassessments)+renderObligationOverview(d)}/>

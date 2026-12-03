@@ -9,7 +9,7 @@ import json
 import sqlalchemy as sa
 from fastapi import HTTPException
 from .bank_time import today
-from . import models as m,repository as repo,business_ids,team_workflow
+from . import approval_templates, models as m,repository as repo,business_ids,team_workflow
 from . import clause_reassessment
 from .access import actor_for,READ_ROLES,REGULATORY_ROLES
 from .events import audit,history,notify,new_id,now,record_audit
@@ -500,20 +500,36 @@ def submit(db,actor,identifier,payload):
     operational=validation_owners(owners,preparers)
     if operational & (preparers | {row['compliance_reviewer_user_id']}):
         raise HTTPException(422,'Owner validation must be independent of draft preparation and Compliance review.')
-    eligible(db,row['compliance_reviewer_user_id'],'REVIEWER',row['regulatory_owner_unit_id'],preparers)
-    eligible(db,payload.approver_id,'APPROVER',row['regulatory_owner_unit_id'],preparers | operational | {row['compliance_reviewer_user_id']})
-    for participant in {row['compliance_reviewer_user_id'],payload.approver_id,*[o['user_id'] for o in owners if o['user_id']]}:
+    unit=row['regulatory_owner_unit_id']
+    reviewer=row['compliance_reviewer_user_id']
+    eligible(db,reviewer,'REVIEWER',unit,preparers)
+    template=approval_templates.for_submission(db,'OBLIGATION',payload.approval_template_version_id,row['criticality'])
+    excluded=preparers | operational | {reviewer}
+    if template:
+        approval_role=template['final_role']
+        approver=None
+        team_workflow.require_role_queue(db,unit,approval_role,excluded,
+            lambda candidate: require_citations(db,candidate,identifier))
+    else:
+        if not payload.approver_id:raise HTTPException(422,'Choose an independent final approver.')
+        approver=eligible(db,payload.approver_id,'APPROVER',unit,excluded).id
+        approval_role=None
+    for participant in {reviewer,approver,*[o['user_id'] for o in owners]} - {None}:
         require_citations(db,actor_for(db,participant),identifier)
     workflow=new_id();at=now()
+    template_id=template['id'] if template else None
     db.execute(m.workflow_instance.insert().values(id=workflow,workflow_type='OBLIGATION',entity_type='obligation',entity_id=identifier,
-        current_stage='COMPLIANCE_REVIEW',started_by=actor.id,started_at=at))
-    for stage,recipient,days in [('COMPLIANCE_REVIEW',row['compliance_reviewer_user_id'],3),('FINAL_APPROVAL',payload.approver_id,9)]:
-        db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow,stage=stage,assignee_user_id=recipient,due_at=at+timedelta(days=days)))
+        current_stage='COMPLIANCE_REVIEW',started_by=actor.id,started_at=at,approval_template_version_id=template_id))
+    db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow,stage='COMPLIANCE_REVIEW',
+        assignee_user_id=reviewer,due_at=at+timedelta(days=3)))
+    db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow,stage='FINAL_APPROVAL',
+        assignee_user_id=approver,required_role=approval_role,due_at=at+timedelta(days=9)))
     db.execute(m.compliance_obligation.update().where(m.compliance_obligation.c.id==identifier).values(approval_status='IN_REVIEW'))
     for table in CHILDREN:db.execute(table.update().where(table.c.obligation_id==identifier,table.c.approval_status=='DRAFT').values(approval_status='IN_REVIEW'))
     notify(db,'obligation',identifier,row['compliance_reviewer_user_id'],'OBLIGATION_REVIEW_ASSIGNED',workflow+':REVIEW')
     history(db,actor,'obligation',identifier,'DRAFT','COMPLIANCE_REVIEW',payload.comments)
-    audit(db,actor,'obligation',identifier,'SUBMITTED',new={'workflow_id':workflow,'revision':row['edit_revision']},reason=payload.comments)
+    audit(db,actor,'obligation',identifier,'SUBMITTED',new={'workflow_id':workflow,'revision':row['edit_revision'],
+        'approval_template_version_id':template_id,'final_role':approval_role or 'APPROVER'},reason=payload.comments)
     return {'id':workflow}
 
 
@@ -534,24 +550,29 @@ def owner_for_task(db,task):
     return repo.one(db,m.obligation_owner,owner_id)
 
 
-def decision_exclusions(db,row,preparers):
-    return preparers | validation_owners(rows(db,m.obligation_owner,row['id']),preparers) | {row['reviewed_by']}
+def decision_exclusions(db,row,preparers,instance_id=None):
+    excluded=preparers | validation_owners(rows(db,m.obligation_owner,row['id']),preparers) | {row['reviewed_by']}
+    if instance_id:
+        excluded |= team_workflow.recorded_deciders(db,instance_id,('COMPLIANCE_REVIEW','BUSINESS_VALIDATION'))
+    return excluded
 
 
 def check_task(db,actor,row,task,stage,preparers):
-    if task['assignee_user_id']!=actor.id:raise HTTPException(403,'Only the named task recipient may decide.')
-    require_citations(db,actor,row['id'])
     if stage=='BUSINESS_VALIDATION':
+        if task['assignee_user_id']!=actor.id:raise HTTPException(403,'Only the named task recipient may decide.')
         if actor.parties & preparers:raise HTTPException(403,'Owner validation must be independent of draft preparation.')
         owner=owner_for_task(db,task)
         actor.require({ROLE[owner['owner_role']]},owner['org_unit_id'])
         eligible(db,actor.id,ROLE[owner['owner_role']],owner['org_unit_id'])
     else:
-        role=team_workflow.decision_role(stage)
-        actor.require({role},row['regulatory_owner_unit_id'])
-        if actor.parties & decision_exclusions(db,row,preparers):
+        role=task.get('required_role') or team_workflow.decision_role(stage)
+        unit=row['regulatory_owner_unit_id']
+        if not team_workflow.matches_decision(actor,unit,task,role):
+            raise HTTPException(403,'This decision requires an eligible scoped recipient for the current stage.')
+        if actor.parties & decision_exclusions(db,row,preparers,task['instance_id'] if task.get('required_role') else None):
             raise HTTPException(403,'Decisions must be independent of draft preparation, ownership validation and prior review.')
-        eligible(db,actor.id,role,row['regulatory_owner_unit_id'])
+        eligible(db,actor.id,role,unit)
+    require_citations(db,actor,row['id'])
 
 
 def workflow_admin_obligation(db,actor,identifier,lock=False):
@@ -574,17 +595,20 @@ def decide(db,actor,identifier,payload,*,administrative=False):
     tasks=[dict(t) for t in db.execute(sa.select(m.workflow_action).where(m.workflow_action.c.instance_id==workflow['id'],
         m.workflow_action.c.stage==stage,m.workflow_action.c.decision.is_(None)).with_for_update()).mappings()]
     preparers=team_workflow.contributors(db,'obligation',row) | {workflow['started_by']}
-    task=next((t for t in tasks if (t['assignee_user_id']==actor.id or decision=='DELEGATE' and payload.task_id)
+    task=next((t for t in tasks if (t['assignee_user_id']==actor.id or t.get('required_role') or decision=='DELEGATE' and payload.task_id)
         and (not payload.task_id or payload.task_id==t['id'])),None)
     if decision=='WITHDRAW':
         actor.require({'AUTHOR'},row['regulatory_owner_unit_id'])
         if actor.id not in {row['created_by'],workflow['started_by']}:raise HTTPException(403,'Only the creator or submitter can withdraw this proposal.')
     elif decision!='DELEGATE':
         if not task:raise HTTPException(403,'No current decision task is assigned to you. Refresh the record.')
+        if task.get('required_role') and payload.task_id!=task['id']:
+            raise HTTPException(409,'Open the current approval task before deciding.')
         check_task(db,actor,row,task,stage,preparers)
     if decision=='DELEGATE':
         if stage=='BUSINESS_VALIDATION':raise HTTPException(422,'Accountable ownership changes require a returned Draft or a governed revision, not task delegation.')
         if not task:raise HTTPException(409,'Open the current assignment before reassigning it.')
+        if task.get('required_role'):raise HTTPException(409,'This decision belongs to a role queue. Manage eligibility in Users & access.')
         excluded=decision_exclusions(db,row,preparers)
         unit=row['regulatory_owner_unit_id']
         if administrative:
@@ -608,7 +632,10 @@ def decide(db,actor,identifier,payload,*,administrative=False):
         return {'status':stage}
     allowed={'COMPLIANCE_REVIEW':{'REVIEW','RETURN','REJECT'},'BUSINESS_VALIDATION':{'ACCEPT','OBJECT'},'FINAL_APPROVAL':{'APPROVE','RETURN','REJECT'}}
     if decision!='WITHDRAW' and decision not in allowed.get(stage,set()):raise HTTPException(409,'This decision does not match the current stage.')
-    if task and decision!='WITHDRAW':db.execute(m.workflow_action.update().where(m.workflow_action.c.id==task['id']).values(decision=decision,comments=payload.comments,acted_by=actor.id,acted_at=at))
+    if task and decision!='WITHDRAW':
+        decider=actor.actual_id if workflow['approval_template_version_id'] else actor.id
+        db.execute(m.workflow_action.update().where(m.workflow_action.c.id==task['id']).values(
+            decision=decision,comments=payload.comments,acted_by=decider,acted_at=at))
     values={};next_stage=None;closed=None
     if decision in {'RETURN','OBJECT','WITHDRAW','REJECT'}:
         target='REJECTED' if decision=='REJECT' else 'DRAFT'
@@ -640,8 +667,16 @@ def decide(db,actor,identifier,payload,*,administrative=False):
     if values:db.execute(m.compliance_obligation.update().where(m.compliance_obligation.c.id==identifier).values(**values))
     if next_stage:
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(current_stage=next_stage))
-        recipients=db.execute(sa.select(m.workflow_action.c.assignee_user_id).where(m.workflow_action.c.instance_id==workflow['id'],m.workflow_action.c.stage==next_stage,m.workflow_action.c.decision.is_(None))).scalars().all()
-        for recipient in set(recipients):notify(db,'obligation',identifier,recipient,'OBLIGATION_DECISION_ASSIGNED',workflow['id']+':'+next_stage+':'+recipient)
+        pending=db.execute(sa.select(m.workflow_action.c.assignee_user_id,m.workflow_action.c.required_role)
+            .where(m.workflow_action.c.instance_id==workflow['id'],m.workflow_action.c.stage==next_stage,
+                m.workflow_action.c.decision.is_(None))).all()
+        recipients={recipient for recipient,_ in pending if recipient}
+        for _, role in pending:
+            if role:
+                excluded=decision_exclusions(db,row,preparers,workflow['id']) | actor.parties
+                recipients.update(candidate.id for candidate in team_workflow.role_candidates(
+                    db,row['regulatory_owner_unit_id'],role,excluded,lambda candidate: require_citations(db,candidate,identifier)))
+        for recipient in recipients:notify(db,'obligation',identifier,recipient,'OBLIGATION_DECISION_ASSIGNED',workflow['id']+':'+next_stage+':'+recipient)
     if closed:
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(current_stage='CLOSED',record_status=closed,completed_at=at))
         notify(db,'obligation',identifier,workflow['started_by'],'OBLIGATION_'+decision,workflow['id']+':'+decision)
@@ -652,8 +687,23 @@ def decide(db,actor,identifier,payload,*,administrative=False):
     return {'status':next_stage or closed or stage}
 
 
+def can_activate(db,actor,row):
+    unit=row['regulatory_owner_unit_id']
+    if actor.covers(unit,{'APPROVER'}):
+        return True
+    if row['approval_status']!='APPROVED' or actor.delegation or not actor.covers(unit,{'CCO'}):
+        return False
+    workflow=m.workflow_instance.c
+    approved=db.execute(sa.select(m.workflow_instance).where(
+        workflow.entity_type=='obligation',workflow.entity_id==row['id'],workflow.record_status=='APPROVED',
+    ).order_by(workflow.completed_at.desc()).limit(1)).mappings().first()
+    return bool(approved and approval_templates.final_role(db,approved)=='CCO')
+
+
 def activate(db,actor,identifier):
-    row=read(db,actor,identifier,True);actor.require({'APPROVER'},row['regulatory_owner_unit_id'])
+    row=read(db,actor,identifier,True)
+    if not can_activate(db,actor,row):
+        raise HTTPException(403,'Activation requires the scoped approval authority for this obligation.')
     if row['approval_status']!='APPROVED' or row['effective_from']>today() or row['effective_to'] and row['effective_to']<=today():
         raise HTTPException(409,'Only a currently effective approved obligation can be activated.')
     if row['record_status']=='ACTIVE':return {'status':'ACTIVE'}
@@ -785,15 +835,25 @@ def detail(db,actor,identifier):
     changes=ownership_changes.details(db,actor,version_ids)
     preparers={v['id']:team_workflow.contributors(db,'obligation',v) for v in versions}
     tasks=[dict(r) for r in db.execute(sa.select(m.workflow_action,m.workflow_instance.c.current_stage,m.workflow_instance.c.record_status.label('workflow_status'),
-        m.workflow_instance.c.entity_id,m.workflow_instance.c.started_by).join(m.workflow_instance,m.workflow_instance.c.id==m.workflow_action.c.instance_id).where(
+        m.workflow_instance.c.entity_id,m.workflow_instance.c.started_by,m.workflow_instance.c.approval_template_version_id)
+        .join(m.workflow_instance,m.workflow_instance.c.id==m.workflow_action.c.instance_id).where(
             m.workflow_instance.c.entity_type=='obligation',m.workflow_instance.c.entity_id.in_(version_ids)).order_by(m.workflow_action.c.created_at,m.workflow_action.c.id)).mappings()]
     for task in tasks:
         if task['stage']=='BUSINESS_VALIDATION':
             owner=owner_for_task(db,task);task.update(owner_id=owner['id'],owner_role=owner['owner_role'])
-        elif task['entity_id']==identifier and task['workflow_status']=='OPEN' and task['stage']==task['current_stage'] and not task['decision']:
-            excluded=decision_exclusions(db,row,preparers[identifier] | {task['started_by']})
-            task['can_reassign']=team_workflow.can_reassign(actor,row['regulatory_owner_unit_id'],task['stage'],excluded)
-            task['excluded_replacements']=sorted((excluded | team_workflow.other_assignees(db,task) | {task['assignee_user_id']}) - {None})
+        if task['entity_id']==identifier and task['workflow_status']=='OPEN' and task['stage']==task['current_stage'] and not task['decision']:
+            prior=preparers[identifier] | {task['started_by']}
+            try:
+                check_task(db,actor,row,task,task['stage'],prior)
+                task['can_decide']=True
+            except HTTPException as error:
+                if error.status_code not in {403,404,422}:
+                    raise
+                task['can_decide']=False
+            if task['stage']!='BUSINESS_VALIDATION' and not task.get('required_role'):
+                excluded=decision_exclusions(db,row,prior)
+                task['can_reassign']=team_workflow.can_reassign(actor,row['regulatory_owner_unit_id'],task['stage'],excluded)
+                task['excluded_replacements']=sorted((excluded | team_workflow.other_assignees(db,task) | {task['assignee_user_id']}) - {None})
     applied_ids={i['task_id']:i['applied_owner_id'] for change in changes for i in change['assignments'] if i['task_id'] and i['applied_owner_id'] and not i['previous_owner_id']}
     for change in changes:
         for task in change['tasks']:
@@ -823,7 +883,15 @@ def detail(db,actor,identifier):
     reassessments=clause_reassessment.project(db,actor,[row]).get(identifier,[])
     findings=issues(db,actor,row)
     if reassessments:findings.append(clause_reassessment.FINDING)
+    template=None
+    if row['approval_status']=='DRAFT':
+        template=approval_templates.resolve(db,'OBLIGATION',row['criticality'])
+    elif active_task:=next((task for task in reversed(tasks) if task['entity_id']==identifier
+            and not task.get('ownership_change_id') and task.get('workflow_status') in {'OPEN','APPROVED'}),None):
+        template=approval_templates.pinned(db,active_task)
     return {'obligation':row,'instrument':instrument,'clause':clause,'edition':edition,'citations':citations,
+        'approval_template':template,
+        'can_activate':can_activate(db,actor,row),
         'owners':current_owners,'ownership_history':own,'applicability':written_assessments(db,assessments),
         'applicability_history':written_assessments(db,rows(db,m.obligation_applicability,identifier,False)),
         'versions':versions,'tasks':tasks,'preparer_ids':sorted(preparers[identifier]),'owner_changes':changes,'input':input_for(db,row),'issues':findings,
@@ -910,7 +978,7 @@ def tasks(db,actor):
                 'title':row['title'],'code':row['code'],'department_id':row['regulatory_owner_unit_id'],'due_at':None})
     query=sa.select(m.workflow_action,m.workflow_instance.c.entity_id,m.workflow_instance.c.current_stage,m.workflow_instance.c.started_by).join(m.workflow_instance,
         m.workflow_instance.c.id==m.workflow_action.c.instance_id).where(m.workflow_instance.c.entity_type=='obligation',m.workflow_instance.c.record_status=='OPEN',
-        m.workflow_action.c.assignee_user_id==actor.id,m.workflow_action.c.decision.is_(None),m.workflow_action.c.stage==m.workflow_instance.c.current_stage)
+        team_workflow.candidate_decision_tasks(actor),m.workflow_action.c.decision.is_(None),m.workflow_action.c.stage==m.workflow_instance.c.current_stage)
     for item in db.execute(query).mappings():
         task=dict(item)
         try:
@@ -918,7 +986,7 @@ def tasks(db,actor):
             check_task(db,actor,row,task,task['current_stage'],team_workflow.contributors(db,'obligation',row) | {task['started_by']})
         except HTTPException:continue
         clause,version,instrument=source(db,actor,row['primary_clause_id'])
-        result.append({**task,'kind':'DECISION','workflow_kind':'OBLIGATION','obligation_id':row['id'],'instrument_id':instrument['id'],
+        result.append({**task,'can_decide':True,'kind':'DECISION','workflow_kind':'OBLIGATION','obligation_id':row['id'],'instrument_id':instrument['id'],
             'title':row['title'],'code':row['code'],'department_id':owner_for_task(db,task)['org_unit_id'] if task['stage']=='BUSINESS_VALIDATION' else row['regulatory_owner_unit_id']})
     from . import ownership_changes
     return result+ownership_changes.tasks(db,actor)

@@ -8,6 +8,7 @@ import { dateTime } from '../ui/components.ts';
 import { api } from '../core/api.ts';
 import { state } from '../core/state.ts';
 import { has } from '../core/access.ts';
+import { approvalRoleLabel, approvalRoute } from '../core/approval-routing.ts';
 import { esc,title,ref,badge,date,localDate,link,button,field,input,select,fixedSelect,area,message,organisationScopeLabel } from '../ui/components.ts';
 import { heading,canNavigate } from '../ui/layout.ts';
 import { panel,note,table,tablePanel,detailFields,tabs } from '../ui/widgets.ts';
@@ -307,7 +308,8 @@ function replacementHandoff(original){
   if(!original)return '';
   const active=cancellableWork(original.record_status);
   const request=original.cancellation_request;
-  const details=request?`The request is in ${request.approver_name}’s My decisions. The original stays open until cancellation is approved.`:
+  const details=request?.required_role?`The request is in the ${approvalRoleLabel(request.required_role)} role queue. The original stays open until cancellation is approved.`:
+    request?`The request is in ${request.approver_name}’s My decisions. The original stays open until cancellation is approved.`:
     active?'Request cancellation to send the original assignment and your reason to an independent approver.':
     'The original assignment is '+title(original.record_status).toLowerCase()+'. Its history is available on the original record.';
   const actions=(original.can_request_cancellation?button('delivery-request-cancellation','Request cancellation','data-replacement="true"','primary'):'')+
@@ -318,11 +320,14 @@ function replacementHandoff(original){
 
 function cancellationPanel(request){
   if(!request)return '';
+  const review=request.stage==='COMPLIANCE_REVIEW';
   const decisions=request.can_decide?workflowActionGroup(
-    workflowButton('delivery-review-cancellation','Approve cancellation','APPROVE','data-choice="APPROVE"')+
+    (review?workflowButton('delivery-review-cancellation','Send for final approval','REVIEW','data-choice="REVIEW"'):
+      workflowButton('delivery-review-cancellation','Approve cancellation','APPROVE','data-choice="APPROVE"'))+
     workflowButton('delivery-review-cancellation','Reject request','REJECT','data-choice="REJECT"')):'';
-  return panel(request.can_decide?'Decide cancellation request':'Cancellation awaiting approval',
-    `<p>Approver <strong>${esc(request.approver_name)}</strong></p><p>Reason for cancellation</p>
+  return panel(request.can_decide?(review?'Review cancellation request':'Decide cancellation request'):
+    review?'Cancellation awaiting Compliance review':'Cancellation awaiting approval',
+    `<p>${review?'Reviewer':'Approver'} <strong>${esc(request.approver_name)}</strong></p><p>Reason for cancellation</p>
     <p class="delivery-outcome">${esc(request.reason)}</p>${decisions}`);
 }
 
@@ -596,23 +601,29 @@ export function deliveryHandlers({render}){
         :replaced?'Replacement ACT-2026-000123 covers the same period under the approved clause revision.'
         :original.cutover?'The approved transition terms waive the 1–15 January reconciliation. The source reference is recorded in the review.'
         :'The January assignment duplicates ACT-2026-000123, which covers the same department, period and work.';
-      const approvers=await api('/actions/'+original.id+'/cancellation-approvers');
+      const route=approvalRoute('ACTION_CANCELLATION');
+      const approvers=route ? [] : await api('/actions/'+original.id+'/cancellation-approvers');
       if(!trigger.isConnected)return;
-      if(!approvers.length){message('No independent approver is available for this assignment.','error');return;}
+      if(!route&&!approvers.length){message('No independent approver is available for this assignment.','error');return;}
+      const final=route ? input('approval_template_version_id',route.id,'hidden')+
+        note(`Template version ${esc(route.version)} · ${route.review_required?'Compliance review → ':''}${esc(approvalRoleLabel(route.final_role))} role queue`) :
+        field('Independent approver',select('approver_id',approvers,'','full_name',required));
       modal('Request cancellation',`<p>Work reference ${esc(original.code)}</p>`+
         input('action_id',original.id,'hidden')+input('expected_revision',original.edit_revision,'hidden')+
-        field('Independent approver',select('approver_id',approvers,'','full_name',required))+
+        final+
         guidedField('Reason for cancellation',area('reason','','required minlength="10" maxlength="10000"'),
           'Explain why the assignment should close by cancellation and point the approver to the supporting record.',
           cancellationExample,cancellationHelp)+
-        note('The approver receives this request in My decisions. The assignment stays open until cancellation is approved.'),
+        note(route?'The request opens in My decisions. The assignment stays open until cancellation is approved.':
+          'The approver receives this request in My decisions. The assignment stays open until cancellation is approved.'),
         'delivery-cancellation-form','Send cancellation request','',trigger);
     },
     'delivery-review-cancellation':({choice},trigger)=>{
       const request=d().cancellation_request;
       state.view.deliveryDecision={kind:'cancellation',id:request.id,choice};
-      modal(choice==='APPROVE'?'Approve cancellation':'Reject cancellation request',
-        `<p>Work reference ${esc(d().action.code)}</p>`+reason(),
+      modal(choice==='REVIEW'?'Send cancellation for final approval':choice==='APPROVE'?'Approve cancellation':'Reject cancellation request',
+        `<p>Work reference ${esc(d().action.code)}</p>`+
+        (request.approval_template_version_id?input('task_id',request.task_id,'hidden'):'')+reason(),
         'delivery-decision-form',workflowSubmit('Record decision',choice),'',trigger);
     },
     'delivery-jump':({target})=>{

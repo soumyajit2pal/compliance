@@ -100,6 +100,8 @@ class Submit(Input):
     approver_id:str
     comments:str=Field(min_length=3,max_length=10000)
 class VersionSubmit(Submit):
+    approver_id:str|None=None
+    approval_template_version_id:str|None=Field(default=None,min_length=1,max_length=36)
     interpretation_exception_reason:str|None=Field(default=None,min_length=10,max_length=10000)
     confirm_interpretation_exception:bool=False
 class Decision(Input):

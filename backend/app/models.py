@@ -418,10 +418,13 @@ evidence_link.append_constraint(check("evidence_one_target", " + ".join(
 workflow_instance = table("workflow_instance", string("workflow_type", 60), string("entity_type", 60),
     string("entity_id", 36), string("current_stage", 40), fk("started_by", "user"), time("started_at"),
     time("completed_at", True), *enum("record_status", "OPEN", "APPROVED", "REJECTED", "RETURNED", "WITHDRAWN", default="OPEN"),
-    text("interpretation_exception_reason", True))
+    text("interpretation_exception_reason", True), fk("approval_template_version_id", "approval_template_version", True))
 workflow_action = table("workflow_action", fk("instance_id", "workflow_instance"),
-    string("stage", 40), fk("assignee_user_id", "user"), time("due_at"), string("decision", 40, True),
-    text("comments", True), fk("acted_by", "user", True), time("acted_at", True))
+    string("stage", 40), fk("assignee_user_id", "user", True), time("due_at"), string("decision", 40, True),
+    text("comments", True), fk("acted_by", "user", True), time("acted_at", True),
+    string("required_role", 20, True),
+    check("wf_action_owner_or_role", "(assignee_user_id IS NOT NULL AND required_role IS NULL) OR "
+          "(assignee_user_id IS NULL AND required_role IS NOT NULL AND required_role IN ('REVIEWER','APPROVER','CCO'))"))
 status_history = table("status_history", string("entity_type", 60), string("entity_id", 36),
     string("previous_status", 40, True), string("new_status", 40), text("reason"),
     fk("changed_by", "user"), time("changed_at"))
@@ -703,3 +706,18 @@ clause_interpretation_request = table('clause_interpretation_request',
     fk('clause_id', 'regulatory_clause'), fk('workflow_id', 'workflow_instance'),
     text('interpretation'), text('reason'), unique('workflow_id'))
 sa.Index('ix_cbd_interpretation_clause', clause_interpretation_request.c.clause_id)
+
+# Published workflow routes keep versions referenced by in-progress decisions.
+approval_template_slot = table("approval_template_slot", string("workflow_type", 30),
+    string("criticality", 10), unique("workflow_type", "criticality"),
+    check("appr_tpl_slot_type", "workflow_type IN ('SOURCE_EDITION','OBLIGATION','ACTION_CANCELLATION')"),
+    check("appr_tpl_slot_scope", "criticality = 'DEFAULT' OR "
+          "(workflow_type = 'OBLIGATION' AND criticality IN ('LOW','MEDIUM','HIGH','CRITICAL'))"))
+approval_template_version = table("approval_template_version", fk("slot_id", "approval_template_slot"),
+    col("version_number", sa.Integer()), flag("review_required_flag", "1"),
+    string("final_role", 20), fk("published_by", "user"), text("reason"),
+    unique("slot_id", "version_number"),
+    check("appr_tpl_version_number", "version_number > 0"),
+    check("appr_tpl_final_role", "final_role IN ('APPROVER','CCO')"))
+sa.Index("ix_cbd_appr_tpl_publisher", approval_template_version.c.published_by)
+sa.Index("ix_cbd_wf_role_open", workflow_action.c.required_role, workflow_action.c.decision)

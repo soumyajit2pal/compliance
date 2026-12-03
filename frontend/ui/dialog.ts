@@ -32,15 +32,22 @@ export function sourceDocumentPreview(identifier: string, fileName: string) {
   clearMessage();
   lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const preview = canPreviewDocument(fileName)
-    ? `<iframe class="source-preview-frame" title="Preview of ${esc(fileName)}" src="${esc(sourceDocumentUrl(identifier,true))}"></iframe>`
+    ? `<iframe class="source-preview-frame" title="Preview of ${esc(fileName)}" src="${esc(sourceDocumentUrl(identifier,true))}" tabindex="-1"></iframe>
+      <div class="source-preview-placeholder" aria-hidden="true">
+        <span class="loading-shimmer"></span><span class="loading-shimmer"></span><span class="loading-shimmer"></span>
+      </div>`
     : `<div class="source-preview-unavailable"><div class="source-preview-file-icon">${icon('file')}</div><h3>Preview is not available for this file type</h3><p>Download the original source to review its contents.</p></div>`;
   dialog.className = 'modal wide runtime-dialog source-document-dialog';
-  setDialogMarkup(`<div class="modal-header source-preview-header"><div><h2 id="source-preview-title">${esc(fileName)}</h2><p>Document preview · Read-only source file</p></div><button type="button" class="icon-button source-preview-close" data-action="close" aria-label="Close document preview">${icon('x')}</button></div><div class="source-preview-body" aria-labelledby="source-preview-title">${preview}</div><div class="modal-footer source-preview-footer"><span class="keyboard-hint">Source document · Read-only preview</span><div class="actions">${sourceDocumentDownload(identifier,fileName,'Download original','btn primary')}<button type="button" class="btn" data-action="close">Close</button></div></div>`);
+  setDialogMarkup(`<div class="modal-header source-preview-header"><div><h2 id="dialog-title">${esc(fileName)}</h2><p>Document preview · Read-only source file</p></div><button type="button" class="icon-button source-preview-close" data-action="close" aria-label="Close document preview">${icon('x')}</button></div><div class="source-preview-body" aria-labelledby="dialog-title">${preview}</div><div class="modal-footer source-preview-footer"><span class="keyboard-hint">Source document · Read-only preview</span><div class="actions">${sourceDocumentDownload(identifier,fileName,'Download original','btn primary')}<button type="button" class="btn" data-action="close">Close</button></div></div>`);
   dialog.showModal();
   const frame = dialog.querySelector<HTMLIFrameElement>('.source-preview-frame');
   if (frame) {
-    const finish = beginActivity('Loading document…', { scope: frame.parentElement });
+    const body = frame.parentElement;
+    const placeholder = body.querySelector('.source-preview-placeholder');
+    const finish = beginActivity('Loading document…', { scope: body });
     const completed = () => {
+      placeholder.remove();
+      frame.removeAttribute('tabindex');
       finish(); dialog.removeEventListener('close', completed);
       frame.removeEventListener('load', completed); frame.removeEventListener('error', completed);
     };

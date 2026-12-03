@@ -10,7 +10,7 @@ from urllib.parse import urlparse
 import sqlalchemy as sa
 from fastapi import HTTPException
 from .bank_time import today
-from . import models as m,repository as repo,obligations as obl,business_ids
+from . import approval_templates,models as m,repository as repo,obligations as obl,business_ids,team_workflow
 from . import delivery_cutover
 from .access import actor_for,READ_ROLES,REGULATORY_ROLES,workflow_admin_covers
 from .events import audit,history,notify,new_id,now,record_audit
@@ -266,12 +266,15 @@ def may_request_cancellation(db,actor,action,obligation,*,cutover=None):
 def cancellation_queue():
     workflow,task,request=m.workflow_instance.c,m.workflow_action.c,m.audit_log.c
     return (sa.select(workflow.id,workflow.entity_id.label('action_id'),workflow.started_by,
-        task.id.label('task_id'),task.assignee_user_id,task.due_at,request.reason,
-        request.actor_user_id.label('requester_id'),m.user.c.full_name.label('approver_name'))
+        workflow.approval_template_version_id,task.id.label('task_id'),task.stage,task.required_role,
+        task.assignee_user_id,task.due_at,request.reason,request.actor_user_id.label('requester_id'),
+        sa.case((task.required_role=='REVIEWER','Compliance Reviewer queue'),
+            (task.required_role=='CCO','CCO queue'),(task.required_role=='APPROVER','Approver queue'),
+            else_=m.user.c.full_name).label('approver_name'))
         .select_from(m.workflow_instance)
         .join(m.workflow_action,task.instance_id==workflow.id)
         .join(m.audit_log,sa.and_(request.entity_type=='action_cancellation',request.entity_id==workflow.id,request.action=='REQUESTED'))
-        .join(m.user,m.user.c.id==task.assignee_user_id)
+        .outerjoin(m.user,m.user.c.id==task.assignee_user_id)
         .where(workflow.entity_type=='action_cancellation',workflow.record_status=='OPEN',
             task.stage==workflow.current_stage,task.decision.is_(None)))
 
@@ -287,10 +290,30 @@ def require_started_work(db,action):
     require_work_not_on_hold(db,action)
     fail(action['record_status']!='OPEN','Select Start work before recording an outcome or proof.',409)
 
-def may_decide_cancellation(actor,action,obligation,request):
-    return (actor.id==request['assignee_user_id'] and independent_canceller(actor,action)
-        and not (actor.parties & {request['started_by'],request['requester_id']})
-        and actor.covers(obligation['regulatory_owner_unit_id'],{'APPROVER'}))
+def cancellation_exclusions(db,action,request):
+    excluded={action['created_by'],action['owner_user_id'],request['started_by'],request['requester_id']}
+    if request['approval_template_version_id'] and request['stage']=='FINAL_APPROVAL':
+        excluded |= team_workflow.recorded_deciders(db,request['id'],('COMPLIANCE_REVIEW',))
+    return excluded
+
+
+def cancellation_visibility(db,candidate,action_id,obligation_id):
+    read(db,candidate,action_id)
+    obl.require_citations(db,candidate,obligation_id)
+
+
+def may_decide_cancellation(db,actor,action,obligation,request):
+    if not team_workflow.matches_decision(actor,obligation['regulatory_owner_unit_id'],request,'APPROVER'):
+        return False
+    if actor.parties & cancellation_exclusions(db,action,request):
+        return False
+    try:
+        obl.require_citations(db,actor,obligation['id'])
+    except HTTPException as error:
+        if error.status_code not in {403,404}:
+            raise
+        return False
+    return True
 
 def assignment_people(db,actor,obligation,unit,owner_id,reviewer_id):
     owner=eligible_owner(db,owner_id,unit)
@@ -692,7 +715,7 @@ def detail(db,actor,identifier):
     request=pending_cancellation(db,identifier)
     cancellation=dict(request) if request else None
     if cancellation:
-        cancellation['can_decide']=may_decide_cancellation(actor,a,o,request)
+        cancellation['can_decide']=may_decide_cancellation(db,actor,a,o,request)
     control_context=controls.action_context(db,actor,a)
     early=early_review.context(db,actor,a,o,submissions)
     can_work=is_work_owner(actor,a)
@@ -717,7 +740,9 @@ def detail(db,actor,identifier):
             o['record_status']=='ACTIVE' or bool(cutover and cutover['status']==delivery_cutover.PRE_CUTOVER)),
         'can_validate':actor.covers(o['regulatory_owner_unit_id'],{'AUTHOR'}),
         'can_request_cancellation':not request and may_request_cancellation(db,actor,a,o,cutover=cutover),
-        'can_cancel':not request and not cutover and actor.covers(o['regulatory_owner_unit_id'],{'APPROVER'}) and independent_canceller(actor,a) and a['record_status'] in OPEN,
+        'can_cancel':not request and not cutover and actor.covers(o['regulatory_owner_unit_id'],{'APPROVER'})
+            and independent_canceller(actor,a) and a['record_status'] in OPEN
+            and not approval_templates.resolve(db,'ACTION_CANCELLATION'),
         'can_administer_workflow':workflow_admin_covers(actor,a['owner_unit_id'],o['regulatory_owner_unit_id']),
     }
     scope=m.obligation_applicability.c
@@ -852,13 +877,18 @@ def decide_evidence(db,actor,identifier,p,storage):
     notify(db,'action',a['id'],a['owner_user_id'],'EVIDENCE_'+p.decision,sub['id']+':'+p.evidence_link_id+':'+p.decision)
     update(db,actor,a,{},'EVIDENCE_'+p.decision,p.reason);return {'ok':True}
 
-def decide_work(db,actor,identifier,p,storage,*,cancellation_approved=False):
+def decide_work(db,actor,identifier,p,storage,*,cancellation_approval_role=None):
     a,o=read(db,actor,identifier,True);revision(a,p)
     if p.decision=='CANCEL':
-        actor.require({'APPROVER'},o['regulatory_owner_unit_id']);fail(independent_canceller(actor,a),'Cancellation needs an independent authority.',403);fail(a['record_status'] in OPEN,'Closed work cannot be cancelled.',409)
-        fail(not pending_cancellation(db,identifier),'An assigned approver must decide the pending cancellation request.',409)
-        fail(cancellation_approved or not delivery_cutover.for_action(db,None,a,o),
-             'Request cancellation with the waiver or transition reason. An independent named approver must decide it.',409)
+        actor.require({cancellation_approval_role or 'APPROVER'},o['regulatory_owner_unit_id'])
+        fail(independent_canceller(actor,a),'Cancellation needs an independent authority.',403)
+        fail(a['record_status'] in OPEN,'Closed work cannot be cancelled.',409)
+        fail(not pending_cancellation(db,identifier),'The pending cancellation request must follow its approval route.',409)
+        if not cancellation_approval_role:
+            fail(not approval_templates.resolve(db,'ACTION_CANCELLATION'),
+                'Request cancellation to use the published approval route.',409)
+            fail(not delivery_cutover.for_action(db,None,a,o),
+                'Request cancellation with the waiver or transition reason. An independent approver must decide it.',409)
         values={'record_status':'CANCELLED'}
     else:
         require_reviewer(actor,a,o);fail(a['record_status']=='PENDING_VALIDATION','Only submitted work can be decided.',409)
@@ -914,25 +944,53 @@ def request_cancellation(db,actor,identifier,p,*,administrative=False,replacemen
     action,obligation=read(db,actor,identifier,True,administrative=administrative);revision(action,p)
     fail(action['record_status'] in OPEN,'Only open work can be sent for a cancellation decision.',409)
     fail(administrative or may_request_cancellation(db,actor,action,obligation),'Your role cannot request cancellation of this assignment.',403)
-    fail(not pending_cancellation(db,identifier),'A cancellation request is already with an approver.',409)
+    fail(not pending_cancellation(db,identifier),'A cancellation request is already pending.',409)
     excluded=actor.parties | {action['owner_user_id'],action['created_by']}
-    approver=obl.eligible(db,p.approver_id,'APPROVER',obligation['regulatory_owner_unit_id'],excluded)
-    read(db,approver,identifier);obl.require_citations(db,approver,obligation['id'])
+    unit=obligation['regulatory_owner_unit_id']
+    template=approval_templates.for_submission(db,'ACTION_CANCELLATION',p.approval_template_version_id)
+    def visible(candidate):
+        cancellation_visibility(db,candidate,identifier,obligation['id'])
+
+    stage='FINAL_APPROVAL'
+    if template:
+        approval_role=template['final_role']
+        approver=None
+        final_candidates=team_workflow.require_role_queue(db,unit,approval_role,excluded,visible)
+        recipients=final_candidates
+        if template['review_required']:
+            stage='COMPLIANCE_REVIEW'
+            # The first decision must leave an independent final approver available.
+            reviewers_excluded=excluded | ({final_candidates[0].id} if len(final_candidates)==1 else set())
+            recipients=team_workflow.require_role_queue(db,unit,'REVIEWER',reviewers_excluded,visible)
+    else:
+        fail(p.approver_id,'Choose an independent approver.')
+        approver=obl.eligible(db,p.approver_id,'APPROVER',unit,excluded)
+        visible(approver)
+        approval_role=None
+        recipients=[approver]
     if not replacement_id:
         replacement=next(linked_cutover_replacements(db,identifier),None)
         if replacement:
             replacement_id=replacement['id']
     workflow=new_id();requested_at=now()
+    template_id=template['id'] if template else None
     db.execute(m.workflow_instance.insert().values(id=workflow,workflow_type='ACTION_CANCELLATION',
-        entity_type='action_cancellation',entity_id=identifier,current_stage='FINAL_APPROVAL',
-        started_by=actor.id,started_at=requested_at))
+        entity_type='action_cancellation',entity_id=identifier,current_stage=stage,
+        started_by=actor.id,started_at=requested_at,approval_template_version_id=template_id))
+    if stage=='COMPLIANCE_REVIEW':
+        db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow,stage=stage,
+            required_role='REVIEWER',due_at=requested_at+timedelta(days=2)))
     db.execute(m.workflow_action.insert().values(id=new_id(),instance_id=workflow,stage='FINAL_APPROVAL',
-        assignee_user_id=approver.id,due_at=requested_at+timedelta(days=2)))
-    request={'action_id':identifier,'approver_id':approver.id}
+        assignee_user_id=approver.id if approver else None,required_role=approval_role,
+        due_at=requested_at+timedelta(days=4 if stage=='COMPLIANCE_REVIEW' else 2)))
+    request={'action_id':identifier,'approver_id':approver.id if approver else None,
+        'approval_template_version_id':template_id,'final_role':approval_role or 'APPROVER','workflow_stage':stage}
     if replacement_id:request['replacement_assignment_id']=replacement_id
     audit(db,actor,'action_cancellation',workflow,'REQUESTED',new=request,reason=p.reason)
     update(db,actor,action,{},'CANCELLATION_REQUESTED',p.reason)
-    notify(db,'action',identifier,approver.id,'ACTION_CANCELLATION_REQUESTED',workflow+':requested')
+    event='ACTION_CANCELLATION_REVIEW' if stage=='COMPLIANCE_REVIEW' else 'ACTION_CANCELLATION_REQUESTED'
+    for recipient in recipients:
+        notify(db,'action',identifier,recipient.id,event,workflow+':'+stage)
     return {'id':workflow}
 
 def resolve_cancellation(db,actor,request,status,reason):
@@ -949,10 +1007,32 @@ def decide_cancellation(db,actor,identifier,request_id,p):
     action,obligation=read(db,actor,identifier,True);revision(action,p)
     request=pending_cancellation(db,identifier)
     fail(request and request['id']==request_id and action['record_status'] in OPEN,'The cancellation request is no longer pending.',409)
-    fail(may_decide_cancellation(actor,action,obligation,request),'Only the independent named approver can decide this cancellation request.',403)
+    if request['approval_template_version_id'] or p.task_id:
+        fail(p.task_id==request['task_id'],'The cancellation stage changed. Refresh before deciding.',409)
+    fail(may_decide_cancellation(db,actor,action,obligation,request),
+        'Only an independent, eligible recipient for the current stage can decide this request.',403)
+    reviewing=request['stage']=='COMPLIANCE_REVIEW'
+    fail(p.decision in ({'REVIEW','REJECT'} if reviewing else {'APPROVE','REJECT'}),
+        'This decision does not match the current cancellation stage.',409)
+    if p.decision=='REVIEW':
+        role=approval_templates.final_role(db,request)
+        recipients=team_workflow.require_role_queue(db,obligation['regulatory_owner_unit_id'],role,
+            cancellation_exclusions(db,action,request) | actor.parties,
+            lambda candidate: cancellation_visibility(db,candidate,identifier,obligation['id']))
+        db.execute(m.workflow_action.update().where(m.workflow_action.c.id==request['task_id']).values(
+            decision='REVIEW',acted_by=actor.actual_id,acted_at=now(),comments=p.reason))
+        db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==request_id).values(
+            current_stage='FINAL_APPROVAL'))
+        audit(db,actor,'action_cancellation',request_id,'CANCELLATION_REVIEWED',
+            new={'action_id':identifier,'workflow_stage':'COMPLIANCE_REVIEW','next_stage':'FINAL_APPROVAL'},reason=p.reason)
+        update(db,actor,action,{},'CANCELLATION_REVIEWED',p.reason)
+        for recipient in recipients:
+            notify(db,'action',identifier,recipient.id,'ACTION_CANCELLATION_REQUESTED',request_id+':FINAL_APPROVAL')
+        return {'ok':True,'stage':'FINAL_APPROVAL'}
     if p.decision=='APPROVE':
         resolve_cancellation(db,actor,request,'APPROVED',p.reason)
-        return decide_work(db,actor,identifier,Decision(decision='CANCEL',reason=p.reason,expected_revision=p.expected_revision),None,cancellation_approved=True)
+        return decide_work(db,actor,identifier,Decision(decision='CANCEL',reason=p.reason,expected_revision=p.expected_revision),None,
+            cancellation_approval_role=request['required_role'] or 'APPROVER')
     resolve_cancellation(db,actor,request,'REJECTED',p.reason)
     update(db,actor,action,{},'CANCELLATION_REJECTED',p.reason)
     recipients={action['owner_user_id'],action['reviewer_user_id'] if action['record_status']=='PENDING_VALIDATION' else None}
@@ -1064,13 +1144,13 @@ def tasks(db,actor):
             if not may_decide_extension(actor,ext,o['regulatory_owner_unit_id'],wf['current_stage']):continue
             for task in allrows(db,m.workflow_action,sa.and_(m.workflow_action.c.instance_id==wf['id'],m.workflow_action.c.stage==wf['current_stage'],m.workflow_action.c.assignee_user_id==actor.id,m.workflow_action.c.decision.is_(None))):
                 result.append({**task,'workflow_kind':'ACTION_EXTENSION','kind':'DECISION','title':'Internal target date change · '+a['description'],'code':a['code'],'action_id':a['id'],'extension_id':ext['id'],'department_id':a['owner_unit_id'],'action_path':'actions/'+a['id']+'?extension='+ext['id']})
-    if 'APPROVER' in actor.roles:
-        for request in db.execute(cancellation_queue().where(m.workflow_action.c.assignee_user_id==actor.id)).mappings():
+    if actor.roles & {'APPROVER','REVIEWER','CCO'}:
+        for request in db.execute(cancellation_queue().where(team_workflow.candidate_decision_tasks(actor))).mappings():
             try:action,obligation=read(db,actor,request['action_id'])
             except HTTPException:continue
-            if action['record_status'] in OPEN and may_decide_cancellation(actor,action,obligation,request):
+            if action['record_status'] in OPEN and may_decide_cancellation(db,actor,action,obligation,request):
                 result.append({'id':request['task_id'],'kind':'DECISION','workflow_kind':'ACTION_CANCELLATION',
-                    'stage':'FINAL_APPROVAL','title':'Cancellation request · '+action['description'],
+                    'stage':request['stage'],'required_role':request['required_role'],'title':'Cancellation request · '+action['description'],
                     'code':action['code'],'action_id':action['id'],'department_id':action['owner_unit_id'],'instance_id':request['id'],
                     'due_at':request['due_at'],'action_path':'actions/'+action['id']+'?cancellation='+request['id']})
     return result+early_review.tasks(db,actor)+proof.tasks(db,actor)
@@ -1106,7 +1186,7 @@ def notification_context(db, actor, record, *, include_mail_details=False):
     elif event == 'ACTION_EARLY_REVIEW_REQUESTED':
         context.update(action_path=path + '?early_review=' + record['trigger_key'].split(':', 1)[0],
                        action_label='Open early review')
-    elif event == 'ACTION_CANCELLATION_REQUESTED':
+    elif event in {'ACTION_CANCELLATION_REVIEW','ACTION_CANCELLATION_REQUESTED'}:
         context.update(action_path=path + '?cancellation=' + record['trigger_key'].split(':', 1)[0],
                        action_label='Open cancellation request')
     elif entity == 'action_extension':

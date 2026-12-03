@@ -111,7 +111,9 @@ export function loginView() {
 }
 
 function demoLoading() {
-  return '<div class="demo-loading"><strong>Demo users</strong>' + loadingMarkup('Loading demo users…') + '</div>';
+  return `<div class="demo-loading"><strong>Demo users</strong>
+    <span class="demo-loading-placeholder loading-shimmer" aria-hidden="true"></span>
+    ${loadingMarkup('Loading demo users…')}</div>`;
 }
 
 async function loadDemoOptions(revision) {

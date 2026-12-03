@@ -54,6 +54,9 @@
 .auth-card .demo-picker p { margin-top: 10px; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .auth-card .demo-picker p:empty { display: none; }
 .auth-card .demo-loading, .auth-card .demo-load-error { font-size: 12px; }
+.auth-card .demo-loading { gap: 8px; }
+.auth-card .demo-loading .loading-inline { min-height: 0; }
+.auth-card .demo-loading-placeholder { display: block; height: 20px; border-radius: 4px; }
 .auth-card .demo-load-error { padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; }
 .auth-card .demo-load-error p { margin: 0 0 10px; line-height: 1.6; }
 .auth-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 24px; color: var(--muted); font-size: 11px; }

@@ -1,4 +1,5 @@
 import { covered } from '../../core/access.ts';
+import { approvalRoleLabel } from '../../core/approval-routing.ts';
 import { isPendingEdition, sourceEditionStatus } from '../../core/source-editions.ts';
 import { state } from '../../core/state.ts';
 import { button, date, esc, link, localDate, ref, versionLabel } from '../../ui/components.ts';
@@ -82,11 +83,13 @@ function draftSubmission(record, version, editable, clausesPath): EditionStep {
   return {
     tone: 'action',
     heading: 'Ready to submit for review',
-    text: 'Choose a Compliance reviewer and a different final approver. The reviewer gets the first task after you send the draft.',
+    text: record.approval_template ? 'Choose a Compliance reviewer. Final approval follows in the ' +
+      approvalRoleLabel(record.approval_template.final_role) + ' role queue.' :
+      'Choose a Compliance reviewer and a different final approver. The reviewer gets the first task after you send the draft.',
     action: button('submit-version', 'Submit for Compliance review', '', 'primary'),
     shortcut: {
       heading: 'Send this draft for Compliance review',
-      label: 'Choose reviewer and approver',
+      label: record.approval_template ? 'Choose Compliance reviewer' : 'Choose reviewer and approver',
       opensSubmission: true,
     },
   };
@@ -106,18 +109,21 @@ export function editionNextStep(record, version, active, editable, clausesPath):
       (isReview ? status === 'IN_REVIEW' : active.stage === 'FINAL_APPROVAL' && status === 'REVIEWED' &&
         version.reviewed_by && actor !== version.reviewed_by) &&
       covered(unit, [isReview ? 'REVIEWER' : 'APPROVER']);
-    const canDecide = isAssignee && eligible;
+    const queued = Boolean(active.required_role && !active.assignee_user_id);
+    const canDecide = active.can_decide ?? (isAssignee && eligible);
     const approver = isReview && record.tasks.find(task =>
       task.instance_id === active.instance_id && task.stage === 'FINAL_APPROVAL' && !task.decision);
     const missing = missingInterpretations(record, version);
     const exceptionReason = active.interpretation_exception_reason;
     const canAdvance = !missing.length || Boolean(exceptionReason);
-    const assignee = ref('user', active.assignee_user_id);
-    const assignment = `<p><strong>${esc(stage)} assigned to ${esc(assignee)}</strong>${active.due_at ? ' · Due ' + date(active.due_at) : ''}</p>`;
+    const assignee = queued ? approvalRoleLabel(active.required_role) + ' role queue' : ref('user', active.assignee_user_id);
+    const assignment = `<p><strong>${esc(stage)}${queued ? ' · ' : ' assigned to '}${esc(assignee)}</strong>${active.due_at ? ' · Due ' + date(active.due_at) : ''}</p>`;
     const handoff = approver
-      ? `<p>After review, ${esc(ref('user', approver.assignee_user_id))} receives final approval in My decisions.</p>`
+      ? (approver.required_role && !approver.assignee_user_id
+        ? `<p>After review, final approval opens for the ${esc(approvalRoleLabel(approver.required_role))} role in My decisions.</p>`
+        : `<p>After review, ${esc(ref('user', approver.assignee_user_id))} receives final approval in My decisions.</p>`)
       : '';
-    const secondary = (eligible && !state.identity.acting_for
+    const secondary = (eligible && !queued && !state.identity.acting_for
       ? workflowButton('decision', 'Reassign decision', 'DELEGATE', 'data-decision="DELEGATE"')
       : '') + ([version.created_by,active.started_by].includes(actor) && covered(unit, ['AUTHOR'])
         ? workflowButton('decision', 'Withdraw to Draft', 'WITHDRAW', 'data-decision="WITHDRAW"')
@@ -129,6 +135,7 @@ export function editionNextStep(record, version, active, editable, clausesPath):
         ? (isReview ? 'Check the source document and clauses, then record your Compliance review here.' :
           'Compliance review is complete. Check the source and clauses, then record your final decision here.')
         : (isAssignee ? 'This assignment requires current role, scope and independence checks before you can act.' :
+          queued ? 'An eligible person from the role queue records the decision in My decisions.' :
           'The named recipient opens this edition from My decisions to record the decision.'),
       details: assignment + handoff + (missing.length ? `<p><strong>${exceptionReason ? 'Interpretation exception requested' : 'Interpretation exception required'}</strong></p>
         <p>${exceptionReason ? esc(exceptionReason) : 'Return this edition to Draft so the Author can add interpretations or submit an exception.'}</p>
@@ -150,7 +157,7 @@ export function editionNextStep(record, version, active, editable, clausesPath):
     return { heading: 'Decision assignment unavailable', text: 'Refresh this edition to check for a current assignment.' };
   if (status === 'APPROVED') {
     const canActivate = !version.current_version_flag && !version.effective_to &&
-      version.effective_from <= localDate() && covered(unit, ['APPROVER']);
+      version.effective_from <= localDate() && covered(unit, version.approval_role === 'CCO' ? ['APPROVER', 'CCO'] : ['APPROVER']);
     const pending = record.clauses.some(clause => clause.instrument_version_id === version.id && !clause.heading_only_flag && clause.interpretation_status === 'PENDING');
     return {
       heading: 'Source edition approved',

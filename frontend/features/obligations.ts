@@ -4,6 +4,7 @@ import {customFieldGroup, captureCustom} from '../ui/dropdown-fields.ts';
 import { state } from '../core/state.ts';
 import { api } from '../core/api.ts';
 import { has,covered } from '../core/access.ts';
+import { approvalRoleLabel, approvalRoute, approvalTemplateLink } from '../core/approval-routing.ts';
 import { detailPolicy,sectionSteps,ownerRoles,stageLabel,obligationReturnPath } from '../core/obligation-detail.ts';
 import { renderObligationDetail } from './obligation-detail.ts';
 import { obligationSetupSteps,assessmentChoices,assessmentActivitiesLabel,assessmentActivitiesExample } from '../core/obligation-setup.ts';
@@ -435,18 +436,21 @@ async function refreshSetupApprovers(form:HTMLFormElement){
   const control=form.elements.namedItem('wizard_final_approver') as HTMLSelectElement;if(!control)return;
   const sequence=String(Number(form.dataset.approverLookupRevision||0)+1);form.dataset.approverLookupRevision=sequence;
   const unit=form.elements['regulatory_owner_unit_id'].value,actor=state.identity?.user.id;
+  const route=approvalRoute('OBLIGATION', form.elements['criticality'].value);
   const status=form.querySelector('[data-setup-approver-status]'),retry=form.querySelector<HTMLElement>('[data-setup-approver-retry]');
+  form.querySelector<HTMLElement>('[data-setup-named-approver]').hidden=Boolean(route);
   form.dataset.approverLookupState='pending';control.disabled=true;retry.hidden=true;
-  status.textContent='Loading eligible final approvers…';
+  const label=route?'Checking the Compliance reviewer and approval route…':'Loading eligible final approvers…';
+  status.innerHTML='<span class="lookup-shimmer loading-shimmer" aria-hidden="true"></span>'+label;
   try{
-    const [approvers,reviewers]=await Promise.all([people('APPROVER',unit),people('REVIEWER',unit)]);
+    const [approvers,reviewers]=await Promise.all([route ? [] : people('APPROVER',unit),people('REVIEWER',unit)]);
     if(!form.isConnected||state.identity?.user.id!==actor||form.dataset.approverLookupRevision!==sequence)return;
     applySetupApprovers(form,reviewers,approvers);
   }catch(error){
     if(!form.isConnected||form.dataset.approverLookupRevision!==sequence)return;
     form.dataset.approverLookupState='failed';retry.hidden=false;
-    status.textContent='Eligible final approvers could not load. Retry before sending for review.';
-  }finally{if(form.isConnected&&form.dataset.approverLookupRevision===sequence)control.disabled=false;}
+    status.textContent=route?'The approval route could not be checked. Retry before sending for review.':'Eligible final approvers could not load. Retry before sending for review.';
+  }finally{if(form.isConnected&&form.dataset.approverLookupRevision===sequence)control.disabled=Boolean(route);}
 }
 function applySetupApprovers(form:HTMLFormElement,reviewers,approvers){
   const control=form.elements.namedItem('wizard_final_approver') as HTMLSelectElement;
@@ -458,18 +462,22 @@ function applySetupApprovers(form:HTMLFormElement,reviewers,approvers){
   const reviewerExcluded=new Set([...preparers,...assignments.map(owner=>owner.user_id)]);
   const choices=approvers.filter(person=>!excluded.has(person.id));
   const eligibleReviewers=reviewers.filter(person=>!reviewerExcluded.has(person.id));
+  const route=approvalRoute('OBLIGATION', form.elements['criticality'].value);
   refreshSelectOptions(reviewerControl,eligibleReviewers,'full_name');
   reviewerControl.setCustomValidity(!reviewer||eligibleReviewers.some(person=>person.id===reviewer)
     ?'':'Choose a currently eligible Compliance reviewer independent of the author and named owners.');
   refreshSelectOptions(control,choices,'full_name','Choose an independent Approver');
   form.dataset.approverLookupState='ready';
   form.querySelector<HTMLElement>('[data-setup-approver-retry]').hidden=true;
-  form.querySelector('[data-setup-approver-status]').textContent=choices.length
+  form.querySelector('[data-setup-approver-status]').textContent=route
+    ?'Final approval uses the '+approvalRoleLabel(route.final_role)+' role queue (template version '+route.version+').'
+    :choices.length
     ?'The final approver will decide after Compliance review and all required owner responses.'
     :'No independent final approver is currently eligible. Ask your access administrator to arrange a different eligible Approver before sending.';
 }
 function invalidateSetupReview(form:HTMLFormElement){
   if(form.id!=='obligation-editor')return;
+  if(form.dataset.approverLookupState==='pending')form.querySelector('[data-setup-approver-status]').textContent='';
   delete form.dataset.approverLookupState;
   form.dataset.approverLookupRevision=String(Number(form.dataset.approverLookupRevision||0)+1);
   const control=form.elements.namedItem('wizard_final_approver') as HTMLSelectElement;
@@ -498,9 +506,13 @@ function setupMounted(){
 }
 async function openObligationSubmission(d=current()){
   const o=d.obligation,excluded=new Set([o.created_by,state.identity.user.id,o.compliance_reviewer_user_id,...(d.preparer_ids||[]),...d.owners.map(r=>r.user_id)]);
-  const choices=(await people('APPROVER',o.regulatory_owner_unit_id)).filter(r=>!excluded.has(r.id));
+  const route=d.approval_template === undefined ? approvalRoute('OBLIGATION', o.criticality) : d.approval_template;
+  const choices=route ? [] : (await people('APPROVER',o.regulatory_owner_unit_id)).filter(r=>!excluded.has(r.id));
   current(o.id);
-  modal('Submit obligation',recordContext()+input('edit_revision',o.edit_revision,'hidden')+field('Independent final approver',select('approver_id',choices,'','full_name','required'))+field('Submission basis',area('comments','','required minlength="5"')),'obl-submit-form','Submit for Compliance review');
+  const final=route ? input('approval_template_version_id',route.id,'hidden')+
+    note('Final approval opens in the '+esc(approvalRoleLabel(route.final_role))+' role queue after Compliance review and required owner acceptance. Template version '+esc(route.version)+'.') :
+    field('Independent final approver',select('approver_id',choices,'','full_name','required'));
+  modal('Submit obligation',recordContext()+input('edit_revision',o.edit_revision,'hidden')+final+field('Submission basis',area('comments','','required minlength="5"')),'obl-submit-form','Submit for Compliance review');
 }
 
 async function people(role,unit){return unit?api('/obligations/assignees?'+new URLSearchParams({role,unit_id:unit})):[];}
@@ -584,10 +596,8 @@ async function refreshSetupOptions(form: HTMLFormElement) {
         user.disabled = !expectedUnit;
       };
     });
-    const approvalUpdate = step === 'Check & send' ?
-      Promise.all([lookup('REVIEWER', assignmentUnit), lookup('APPROVER', assignmentUnit)]) : undefined;
-    const [masters, applyOwners, approvals] = await Promise.all([
-      api('/masters'), Promise.all(ownerUpdates), approvalUpdate,
+    const [masters, applyOwners] = await Promise.all([
+      api('/masters'), Promise.all(ownerUpdates),
     ]);
     if (!current()) return;
     acceptReferenceSnapshot(masters);
@@ -595,11 +605,8 @@ async function refreshSetupOptions(form: HTMLFormElement) {
     syncTaskTiming(form);
     applyOwners.forEach(apply => apply());
     syncWizardDepartments(form);
-    if (approvals && regulatoryUnit() === assignmentUnit) {
-      form.dataset.approverLookupRevision = String(Number(form.dataset.approverLookupRevision || 0) + 1);
-      applySetupApprovers(form, ...approvals);
-      (form.elements.namedItem('wizard_final_approver') as HTMLSelectElement).disabled = false;
-    }
+    if (step === 'Check & send' && regulatoryUnit() === assignmentUnit) await refreshSetupApprovers(form);
+    if (!current()) return;
     refreshDepartmentFields(form);
     validateOwnerRows(form);
     if (Number(form.dataset.wizard) === setupSteps.length - 1) {
@@ -695,7 +702,7 @@ export function installObligationEditorEvents(){
           }
           refreshDepartmentFields(form);
         }
-        if(target.name==='compliance_reviewer_user_id'&&Number(form.dataset.wizard)===setupSteps.length-1)void refreshSetupApprovers(form);
+        if(['compliance_reviewer_user_id','criticality'].includes(target.name)&&Number(form.dataset.wizard)===setupSteps.length-1)void refreshSetupApprovers(form);
       }
       validateOwnerRows(form);
       updateOwnershipApprovers(form);
@@ -809,12 +816,13 @@ export function obligationHandlers(context){
     },
     'obligation-editor':async(form,submitter)=>{
       const sending=submitter?.dataset.saveIntent==='review',approver=form.elements.wizard_final_approver as HTMLSelectElement;
-      approver.required=sending;form.elements.wizard_submission_comments.required=sending;
+      const template=approvalRoute('OBLIGATION', form.elements['criticality'].value);
+      approver.required=sending&&!template;form.elements.wizard_submission_comments.required=sending;
       prepareValidation(form);for(let i=0;i<setupSteps.length;i++)if(!validateWizardStep(form,i)){
         if(i===setupSteps.length-1){form.querySelector('[data-obl-review]').innerHTML=renderSetupReview(readInput(form),state.view.obligationClauses);if(!form.dataset.approverLookupState)void refreshSetupApprovers(form);}
         return;
       }
-      if(sending&&form.dataset.approverLookupState!=='ready'){showWizardStep(form,sectionSteps.review,true);throw new Error('Wait for eligible final approvers to load, or retry the lookup before sending.');}
+      if(sending&&form.dataset.approverLookupState!=='ready'){showWizardStep(form,sectionSteps.review,true);throw new Error('Wait for the approval route to load, or retry before sending.');}
       const payload=readInput(form);
       if(sending){
         const citations=[payload.primary_clause_id,...payload.supporting_clause_ids];
@@ -840,13 +848,23 @@ export function obligationHandlers(context){
       }
       form.dataset.id=result.id;form.dataset.revision=String(result.edit_revision||1);form.dataset.setupNew='0';
       if(sending){
-        try{await api('/obligations/'+result.id+'/submit','POST',{approver_id:chosenApprover,comments,expected_revision:Number(form.dataset.revision)});}
+        try{await api('/obligations/'+result.id+'/submit','POST',{
+          ...(template ? approvalTemplateLink(template) : {approver_id:chosenApprover}),comments,expected_revision:Number(form.dataset.revision),
+        });}
         catch(error){if(form.isConnected)throw new Error('Your Draft was saved, but it could not be sent for review: '+error.message);throw error;}
         if(!form.isConnected||state.identity?.user.id!==actor||state.routeNumber!==route)return;
         location.hash='obligations/'+result.id;message('Sent for Compliance review. Owner acceptance and final approval follow.');
       }else{location.hash='obligations/'+result.id;message('Draft obligation saved.');}
     },
-    'obl-submit-form':async form=>{const o=current(form.elements.obligation_id.value).obligation;await api('/obligations/'+o.id+'/submit','POST',{approver_id:form.elements.approver_id.value,comments:form.elements.comments.value,expected_revision:Number(form.elements.edit_revision.value)});close();await context.render();},
+    'obl-submit-form':async form=>{
+      const o=current(form.elements.obligation_id.value).obligation;
+      const templateId=form.elements.approval_template_version_id?.value;
+      await api('/obligations/'+o.id+'/submit','POST',{
+        ...(templateId ? {approval_template_version_id:templateId} : {approver_id:form.elements.approver_id.value}),
+        comments:form.elements.comments.value,expected_revision:Number(form.elements.edit_revision.value),
+      });
+      close();await context.render();
+    },
     'obl-decision-form':async form=>{const value:any=Object.fromEntries(new FormData(form)),o=current(value.obligation_id).obligation;delete value.obligation_id;if(!value.task_id)delete value.task_id;await api('/obligations/'+o.id+'/decision','POST',value);close();await context.render();},
     'obl-revision-form':async form=>{const result=await api('/obligations/'+current(form.elements.obligation_id.value).obligation.id+'/revisions','POST',{reason:form.elements.reason.value});close();const section=form.elements.edit_section.value;location.hash='obligations/'+result.id+'?edit=1'+(Object.hasOwn(sectionSteps,section)?'&section='+section:'');},
     'obl-cancel-form':async form=>{await api('/obligations/'+current(form.elements.obligation_id.value).obligation.id+'/cancel','POST',{reason:form.elements.reason.value});close();await context.render();},
