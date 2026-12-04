@@ -193,18 +193,42 @@ html:has(> body.portal-mode) { scroll-padding-block-end: calc(5rem + env(safe-ar
   inset-block-end: 0;
   z-index: 20;
   flex: none;
-  flex-flow: row wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  gap: 12px 24px;
   align-items: center;
   min-height: 44px;
   margin-top: 0;
-  padding: 9px var(--workspace-gutter) calc(9px + env(safe-area-inset-bottom, 0px));
-  background: var(--surface);
-  border-color: var(--line);
-  color: var(--muted);
+  padding: 8px var(--workspace-gutter) calc(8px + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(110deg, #3e304b, #4d3a5a 58%, #392b46);
+  border-top: 1px solid #846d92;
+  box-shadow: 0 -4px 16px #2e223512;
+  color: #f7f0fa;
 }
-.portal-mode .main-shell > .page-footer { gap: 4px 12px; }
-.portal-mode .footer-brand { color: var(--primary); letter-spacing: .07em; }
-.portal-mode .footer-brand img { flex-shrink: 0; border-radius: 5px; }
+.portal-mode .footer-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: .01em;
+  line-height: 1.25;
+}
+.portal-mode .footer-brand img { flex: none; border: 1px solid #ad93bc; border-radius: 7px; }
+.portal-mode .footer-copyright {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 .4em;
+  min-width: 0;
+  color: #e4d9e9;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: end;
+}
+.portal-mode .footer-copyright strong { color: #f7f0fa; font-weight: 600; }
 .portal-mode .scope-banner { background: #ece4f3; border-color: #e2d6eb; border-left: 3px solid #b798cd; color: #5f456e; margin-bottom: 16px; padding: 10px 13px; }
 .portal-mode .admin-access-notice { background: #fffaf1; border-color: #eeddba; border-radius: 10px; }
 
@@ -514,6 +538,8 @@ html:has(> body.portal-mode) { scroll-padding-block-end: calc(5rem + env(safe-ar
 }
 @media (max-width: 640px) {
   .portal-mode .main-shell { --workspace-gutter: 14px; --heading-padding-block: 14px; }
+  .portal-mode .page-footer { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 10px; }
+  .portal-mode .footer-copyright { font-size: 11px; }
   .portal-mode .topbar { height: 62px; min-height: 62px; }
   .workspace-page-header { padding-inline: 16px; border-radius: 11px 30px 11px 11px; }
   .workspace-page-header h1 { font-size: 25px; }

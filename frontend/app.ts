@@ -1,6 +1,7 @@
 import {dropdownHandlers} from './features/dropdowns.ts';
 import { installEvents } from './core/events.ts';
 import { render } from './core/router.ts';
+import { state } from './core/state.ts';
 import { SessionExpired } from './core/api.ts';
 import { reportError } from './ui/feedback.ts';
 import { close } from './ui/dialog.ts';
@@ -63,11 +64,12 @@ installEvents({
   actions: Object.assign({}, ...features.map((feature) => feature.actions)),
   forms: Object.assign({}, ...features.map((feature) => feature.forms)),
 });
-window.addEventListener('portal:session-expired', () => { close(); loginView(); });
+window.addEventListener('portal:session-expired', () => { close(); void render(); });
 
 try {
   if (await loadIdentity()) await render();
 } catch (error) {
-  loginView();
+  if (state.identity) loginView();
+  else await render();
   if (!(error instanceof SessionExpired)) reportError(error);
 }

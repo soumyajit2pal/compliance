@@ -6,6 +6,7 @@ import { repositoryPage } from '../features/repository.ts';
 import { clausesPage } from '../features/clauses.ts';
 import { regulationRegistersPage } from '../features/regulation-registers.ts';
 import { obligationsPage } from '../features/obligations.ts';
+import { workbookTitle } from '../features/obligation-workbook.ts';
 import { notificationFamiliesPage } from '../features/notification-families.ts';
 import { migrationPage } from '../features/migration.ts';
 import { tasksPage, notificationsPage } from '../features/work.ts';
@@ -13,7 +14,7 @@ import { usersPage } from '../features/users.ts';
 import { renderMasters } from '../features/masters.ts';
 import { ldapPage, applicationsPage } from '../features/settings.ts';
 import { auditTrailPage } from '../features/audit-trail.ts';
-import { renderHelp } from '../features/help.ts';
+import { renderHelp, renderPublicHelp } from '../features/help.ts';
 import { canNavigate, shell } from '../ui/layout.ts';
 import { panel, note } from '../ui/widgets.ts';
 import { icon } from '../ui/icons.ts';
@@ -74,11 +75,14 @@ export function route() {
 let displayedPath = '';
 
 export async function render() {
-  if (!state.identity) return loginView();
+  let { page, id, query } = route();
+  if (!state.identity) {
+    if (page === 'help' && !id) return renderPublicHelp(query);
+    return loginView();
+  }
   // Password change and LDAP profile confirmation finish before navigation.
   if (!state.ready) return;
   const request = ++state.routeNumber;
-  let { page, id, query } = route();
   if (page === 'baseline') {
     history.replaceState(history.state, '', '#home');
     ({ page, id, query } = route());
@@ -117,13 +121,14 @@ export async function render() {
     if (request !== state.routeNumber || !state.identity) return;
     displayedPath = path;
     shell(contents, page);
+    const workbookPage = page === 'obligations' && id === 'imports' && query.get('generate') === '1';
     if (page === 'team') {
       const records = document.querySelector<HTMLElement>('#dashboard-records[data-selected-metric]');
       records?.focus({ preventScroll: true });
       records?.scrollIntoView({ block: 'start' });
     }
     document.title =
-      (page === 'actions' && !id ? 'Compliance work tracker' : page === 'repository' && id && id !== 'new'
+      (workbookPage ? workbookTitle : page === 'actions' && !id ? 'Compliance work tracker' : page === 'repository' && id && id !== 'new'
         ? state.record.instrument.code
         : page === 'obligations' && !id ? view==='register'&&query.get('tab')==='reports'?label:'Obligations · '+title(view)
         : page === 'team' ? label : page === 'clauses'

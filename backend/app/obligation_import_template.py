@@ -1,6 +1,12 @@
 """Screen labels shared by obligation Excel capture, parsing and guidance."""
+import io
+import math
 import re
+from copy import copy
 from datetime import datetime
+
+from openpyxl import load_workbook
+from openpyxl.styles import PatternFill
 
 # key, screen label, required, guidance, illustrative value
 FIELDS={
@@ -15,12 +21,11 @@ FIELDS={
   ('frequency_id','When must the task be carried out?',True,'Choose the timing from Choices. The portal derives the Nature classification.','Event-driven'),
   ('task_trigger','What triggers the task?',False,'For Event-driven tasks, describe the event and when to act. Leave blank for other timings.','Before opening each new account'),
   ('task_due_date','Due date',False,'For One-time tasks, enter the deadline if there is one. Use an Excel date, DD/MM/YYYY or YYYY-MM-DD.',''),
-  ('primary_domain_id','Regulatory domain',True,'Choose the regulatory domain name from Choices.','Choose from Choices'),
+  ('primary_domain_id','Regulatory domain',True,'Choose a domain covered by the primary clause’s regulatory document. Find its default lead department in References. The portal uses the domain’s approved owner or the active Compliance department if that owner is unavailable.','Choose from Choices'),
   ('criticality','Obligation criticality',True,'Choose Critical, High, Medium or Low.','High'),
   ('breach_consequence','What happens if this is missed?',True,'Explain the consequence of failing this requirement.','An account may be opened without complete identification evidence.'),
   ('evidence_standard','What records will prove the task was done?',True,'Describe the records needed to demonstrate that the requirement was met.','Retain the checked identification record and reviewer confirmation.'),
-  ('regulatory_owner_unit_id','Lead regulatory department',False,'Blank uses the approved domain owner or Compliance when no owner is assigned. Select a department for an approved exception.','Leave blank to use the default'),
-  ('compliance_reviewer_user_id','Compliance reviewer',True,'Choose a person with Reviewer access for the lead regulatory department, independent of the maker and final approver.','Choose from Choices'),
+  ('compliance_reviewer_user_id','Compliance reviewer',True,'Choose an independent reviewer with access to the default lead department shown for your domain in References.','Choose from Choices'),
   ('effective_from','Effective from',True,'Use an Excel date, DD/MM/YYYY or YYYY-MM-DD.','01/11/2026'),
   ('effective_to','End date (first day it no longer applies)',False,'Optional. This date is excluded from the effective period and must be later than Effective from.',''),
   ('next_review_date','Next obligation review',True,'Use a date on or after Effective from.','01/02/2027'),
@@ -28,12 +33,12 @@ FIELDS={
   ('certification_required_flag','Certification required',False,'Choose Yes or No. Blank means No.','No'),
   ('reporting_required_flag','Reporting required',False,'Choose Yes or No. Blank means No.','No'),
   ('retention_required_flag','Record retention required',False,'Choose Yes or No. Blank means No.','Yes'),
-  ('supporting_clause_ids','Supporting clauses',False,'Optional. Copy additional approved clauses from Choices, separated by semicolons. Do not repeat the primary clause.',''),
+  ('supporting_clause_ids','Supporting clauses',False,'Optional. A generated workbook contains the approved supporting clauses you chose for this primary clause. To enter them manually, copy additional approved clauses from Choices and separate them with semicolons. Keep the primary clause in its own column.',''),
  ],
  'Owners':[
   ('import_reference','Import reference',True,'Match one Obligations row. Add one row per named assignment.','OBL-001'),
   ('owner_role','Assigned role',True,'Add one Business owner for each department marked Applies or Applies to some activities before submission. Add Check, Evidence or Data owners where needed. Select the Compliance reviewer on Obligations.','Business owner'),
-  ('org_unit_id','Owner department',True,'Choose the department for this assignment. The person must hold the required role for this department.','Choose from Choices'),
+  ('org_unit_id','Owner department',True,'Use the lead department shown for the domain in References for the primary Regulatory owner. Match each Business owner to a covered department in Applicability. The named person must hold the assigned role for the selected department.','Choose from Choices'),
   ('user_id','Named owner',True,'Choose a person from Choices. Business, Check, Evidence and Data owners must be independent of the maker and reviewer.','Choose from Choices'),
   ('primary_owner_flag','Primary owner',False,'Choose Yes for one Regulatory owner per obligation. Leave blank for Business, Check, Evidence and Data owners.','Leave blank for a Business owner'),
  ],
@@ -53,7 +58,7 @@ FIELDS={
 
 }
 SHEETS={sheet:[field[0] for field in fields] for sheet,fields in FIELDS.items()}
-READ_SHEETS={**SHEETS,'Obligations':[*SHEETS['Obligations'],'business_owner_unit_id'],
+READ_SHEETS={**SHEETS,'Obligations':[*SHEETS['Obligations'],'business_owner_unit_id','regulatory_owner_unit_id'],
              'Applicability':[*SHEETS['Applicability'],'process_id']}
 ARCHIVED_SHEETS={'Processes'}
 GUIDANCE_SHEETS={'How to fill','Example','Choices','References'}
@@ -68,8 +73,72 @@ CHOICE_KEYS=['primary_clause_id','category_id','frequency_id','primary_domain_id
 CHOICE_LABELS={key:next((label for fields in FIELDS.values() for name,label,*_ in fields if name==key),key) for key in CHOICE_KEYS}
 CHOICE_LABELS.update(org_unit_id='Department',user_id='Person',yes_no='Yes / No')
 
+# Choices displays a clause reference and heading followed by the exact edition
+# and identifier. A heading can contain the same semicolon used to separate choices.
+_SUPPORTING_CLAUSE_CHOICE = re.compile(
+    r'[^;]*? · .*? · edition [^\[\]]+ \[[^\[\]]+\](?=\s*(?:;|$))|[^;]+', re.DOTALL,
+)
 
-def label(sheet,key):return next((field[1] for field in FIELDS.get(sheet,[]) if field[0]==key),key)
+
+def supporting_clause_choices(value):
+    return [entry.strip() for entry in _SUPPORTING_CLAUSE_CHOICE.findall(str(value or '')) if entry.strip()]
+
+
+def label(sheet,key):
+    if sheet=='Obligations' and key=='regulatory_owner_unit_id':return 'Lead regulatory department'
+    return next((field[1] for field in FIELDS.get(sheet,[]) if field[0]==key),key)
+
+
+def workbook_text(value):
+    """Keep source wording literal while excluding unsupported XML characters."""
+    return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]', '\ufffd', '' if value is None else str(value))
+
+
+def prefill_obligation_template(layout, values):
+    book = load_workbook(io.BytesIO(layout), keep_links=False)
+    filled = PatternFill('solid', fgColor='FFEFE7F7')
+    required = PatternFill('solid', fgColor='FFFFECC7')
+    try:
+        sheet = book['Obligations']
+        fields = FIELDS['Obligations']
+        row_styles = [copy(sheet.cell(2, col)._style) for col in range(1, len(fields) + 1)]
+        row_height = sheet.row_dimensions[2].height or 38
+        for row, data in enumerate(values, 2):
+            max_lines = 1
+            for col, (key, _, mandatory, *_) in enumerate(fields, 1):
+                cell = sheet.cell(row, col)
+                cell._style = copy(row_styles[col - 1])
+                value = data.get(key)
+                if value is not None:
+                    cell.value = workbook_text(value) if isinstance(value, str) else value
+                    if isinstance(value, str):
+                        cell.data_type = 's'
+                        width = max(1, sheet.column_dimensions[cell.column_letter].width - 3)
+                        lines = sum(max(1, math.ceil(len(line) / width)) for line in value.split('\n'))
+                        max_lines = max(max_lines, lines)
+                    cell.fill = filled
+                elif mandatory:
+                    cell.fill = required
+            sheet.row_dimensions[row].height = min(409, max(row_height, 16 * max_lines + 8))
+
+        guide = book['How to fill']
+        legend = (
+            ('Prefilled from approved source', 'Plum cells contain approved source values or generated import references. Check the wording and read the matching source entry in References.'),
+            ('Complete before upload', 'Amber cells still require an entry. Enter one action in What needs to be done? Use the same Import reference on the related Owners and Applicability rows.'),
+        )
+        for entry, color in zip(legend, (filled, required)):
+            row = guide.max_row + 1
+            for col, value in enumerate(entry, 1):
+                cell = guide.cell(row, col, value)
+                cell._style = copy(guide.cell(2, col)._style)
+                cell.fill = color
+            guide.row_dimensions[row].height = 38
+        book.active = sheet
+        output = io.BytesIO()
+        book.save(output)
+        return output.getvalue()
+    finally:
+        book.close()
 
 
 def canonical_header(sheet,value):
@@ -78,7 +147,8 @@ def canonical_header(sheet,value):
         value={'nature':'obligation_nature','review / execution frequency':'frequency_id','title':'title',
                'requirement':'statement','internal interpretation':'internal_interpretation','criticality':'criticality',
                'breach consequence':'breach_consequence','evidence requirement':'evidence_standard',
-               'effective to (exclusive)':'effective_to','accountable business department':'business_owner_unit_id'}.get(value,value)
+               'effective to (exclusive)':'effective_to','accountable business department':'business_owner_unit_id',
+               'lead regulatory department':'regulatory_owner_unit_id'}.get(value,value)
     if sheet=='Owners' and value=='owner role':return 'owner_role'
     if sheet=='Applicability':
         value={'process':'process_id','process limit':'process_id','assessment basis / justification':'basis',

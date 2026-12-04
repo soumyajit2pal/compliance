@@ -2,6 +2,12 @@
   --help-radius: 14px;
 }
 
+.portal-mode .public-help {
+  --workspace-gutter: clamp(14px, 4vw, 32px);
+  max-width: 1260px;
+  min-height: 100dvh;
+}
+
 .help-search-box,
 .help-article,
 .help-contents,

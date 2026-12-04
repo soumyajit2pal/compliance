@@ -23,14 +23,21 @@ export function throwApiError(status: number, data: any, path: string): never {
 
 export function apiHeaders(path:string):Record<string,string>{return {...delegationHeaders(path),...(state.identity?.csrf_token?{'X-CSRF-Token':state.identity.csrf_token}:{})};}
 
-export async function downloadProtected(href:string){
+export async function downloadProtected(href:string, options: {body?: unknown; signal?: AbortSignal; contentType?: string} = {}){
  const url=new URL(href,location.href);
  if(url.origin!==location.origin||!url.pathname.startsWith('/api/'))throw new Error('This file is outside the authenticated application.');
- const path=url.pathname.slice(4)+url.search,response=await fetch(url.href,{headers:apiHeaders(path),cache:'no-store'});
+ const path=url.pathname.slice(4)+url.search,headers=apiHeaders(path);
+ const post=options.body!==undefined;
+ if(post)headers['Content-Type']='application/json';
+ const response=await fetch(url.href,{method:post?'POST':'GET',headers,body:post?JSON.stringify(options.body):undefined,cache:'no-store',signal:options.signal});
  if(!response.ok)throwApiError(response.status,await response.json(),path);
+ if(options.contentType&&response.headers.get('Content-Type')?.split(';')[0]!==options.contentType)throw new Error('The service did not return the requested file. Please try again.');
  const disposition=response.headers.get('Content-Disposition')||'',encoded=/filename\*=UTF-8''([^;]+)/i.exec(disposition),plain=/filename="?([^";]+)/i.exec(disposition);
  const name=encoded?decodeURIComponent(encoded[1]):plain?.[1]||'retained-record';
- const blob=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=blob;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(blob),1000);
+ const file=await response.blob();
+ options.signal?.throwIfAborted();
+ if(options.contentType&&!file.size)throw new Error('The service returned an empty file. Please try again.');
+ const blob=URL.createObjectURL(file),a=document.createElement('a');a.href=blob;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(blob),1000);
 }
 
 export async function signIn(username: string, password: string) {
@@ -42,7 +49,7 @@ function approvalRouteRevision(masters: Record<string, any[]> | null) {
 }
 
 /** Same-origin cookie authentication; CSRF is required for every write. */
-export async function api<T = any>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function api<T = any>(path: string, method = 'GET', body?: unknown, { signal }: { signal?: AbortSignal } = {}): Promise<T> {
   return withActivity(requestLabel(path, method), async () => {
     const headers: Record<string, string> = apiHeaders(path);
     if (path === '/auth/login') headers.Prefer = 'return=minimal';
@@ -54,7 +61,7 @@ export async function api<T = any>(path: string, method = 'GET', body?: unknown)
       headers['Content-Type'] = 'application/json';
       requestBody = JSON.stringify(body);
     }
-    const response = await fetch('/api' + path, { method, headers, body: requestBody });
+    const response = await fetch('/api' + path, { method, headers, body: requestBody, signal });
     let data: any;
     try {
       data = await response.json();

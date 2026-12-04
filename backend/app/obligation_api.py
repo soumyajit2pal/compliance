@@ -1,9 +1,10 @@
 """Routes share the application's authentication, database transaction and paging."""
 import json
 from collections import Counter
-from typing import Literal
+from typing import Annotated, Literal
 from fastapi import Depends,Query,Request,Response,HTTPException,UploadFile,File,Form
 from fastapi.responses import FileResponse
+from pydantic import Field, StringConstraints
 from .storage import stored_path
 from . import upload_policy
 from .upload_formats import validate_workbook
@@ -16,6 +17,19 @@ from .table_filters import column_choices, column_query, fields, filter_rows, la
 from .events import audit
 from .access import actor_for,REGULATORY_ROLES
 from .obligation_export import csv_bytes, issue_label, label as export_label, obligation_columns, reference_values
+from .obligation_import import MAX_OBLIGATION_ROWS, MAX_SUPPORTING_CLAUSES
+from .schemas import Input
+
+
+WorkbookClauseId = Annotated[str, StringConstraints(min_length=1, max_length=36)]
+WorkbookSupportingClauses = Annotated[list[WorkbookClauseId], Field(max_length=MAX_SUPPORTING_CLAUSES)]
+
+
+class WorkbookGeneration(Input):
+    edition_id: str = Field(min_length=1, max_length=36)
+    clause_ids: list[WorkbookClauseId] = Field(min_length=1, max_length=MAX_OBLIGATION_ROWS)
+    supporting_clause_ids_by_primary: dict[WorkbookClauseId, WorkbookSupportingClauses] = Field(
+        default_factory=dict, max_length=MAX_OBLIGATION_ROWS)
 
 
 def install(app,get_db,current):
@@ -123,6 +137,24 @@ def install(app,get_db,current):
         return Response(imports.template(db,actor),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             headers={'Content-Disposition':'attachment; filename="obligation-import-template.xlsx"','Cache-Control':'private, no-store'})
 
+    @app.get('/api/obligation-import-template/editions')
+    def generation_editions(response: Response, db=Depends(get_db), actor=Depends(current)):
+        response.headers['Cache-Control'] = 'private, no-store'
+        return imports.generation_editions(db, actor)
+
+    @app.get('/api/obligation-import-template/editions/{identifier}/clauses')
+    def generation_clauses(identifier: str, response: Response, db=Depends(get_db), actor=Depends(current)):
+        response.headers['Cache-Control'] = 'private, no-store'
+        return imports.generation_clauses(db, actor, identifier)
+
+    @app.post('/api/obligation-import-template/generate')
+    def generate_template(payload: WorkbookGeneration, db=Depends(get_db), actor=Depends(current)):
+        return Response(imports.generated_template(db, actor, payload.edition_id, payload.clause_ids,
+                                                   payload.supporting_clause_ids_by_primary),
+                        media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        headers={'Content-Disposition': 'attachment; filename="obligations-from-approved-document.xlsx"',
+                                 'Cache-Control': 'private, no-store'})
+
     @app.get('/api/obligation-imports')
     def batches(paging=Depends(page_query),columns=Depends(column_query),db=Depends(get_db),actor=Depends(current)):
         imports.require(actor)
@@ -155,7 +187,9 @@ def install(app,get_db,current):
         return FileResponse(path,filename=data['batch']['source_file'],media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
     @app.get('/api/obligation-imports/{identifier}')
-    def preview(identifier:str,db=Depends(get_db),actor=Depends(current)):return imports.preview(db,actor,identifier)
+    def preview(identifier:str,response:Response,db=Depends(get_db),actor=Depends(current)):
+        response.headers['Cache-Control'] = 'private, no-store'
+        return imports.preview(db,actor,identifier,include_citations=True)
 
     @app.post('/api/obligation-imports/{identifier}/validate')
     def validate(identifier:str,db=Depends(get_db),actor=Depends(current)):return imports.validate_batch(db,actor,identifier)

@@ -8,6 +8,7 @@ import { ObligationQuickView } from './components/obligation-quick-view';
 import { restoreLibraryLocation, retainLibraryLocation } from '../core/library-navigation.ts';
 import { restoreObligationLocation, retainObligationLocation } from '../core/obligation-navigation.ts';
 import { mountClauseExplorer } from '../features/clause-explorer.ts';
+import { mountObligationWorkbookPage } from '../features/obligation-workbook.ts';
 
 export function App() {
   const navigation = useRef<NavigationSnapshot | null>(null);
@@ -36,6 +37,7 @@ export function App() {
     if(document.querySelector('#obligation-editor'))document.dispatchEvent(new Event('portal:obligation-setup-mounted'));
     const clauseLayout = document.querySelector<HTMLElement>('[data-clause-explorer-layout]');
     if (clauseLayout) return mountClauseExplorer(clauseLayout);
+    if (document.querySelector('.obligation-workbook-page')) return mountObligationWorkbookPage();
   }, [view.revision]);
 
   useEffect(() => {

@@ -8,13 +8,16 @@ type TemplateUploadOptions = {
   excelTemplate: string;
   csvTemplate?: string;
   subtitle?: string;
+  templateDescription?: string;
 };
 
 export function templateUploadModal(title: string, fields: string, options: TemplateUploadOptions) {
-  const { formId, submitLabel, excelTemplate, csvTemplate, subtitle } = options;
+  const { formId, submitLabel, excelTemplate, csvTemplate, subtitle,
+    templateDescription = 'Download a fresh template before each upload. The Excel template includes the current dropdown choices and selectable values.',
+  } = options;
   const notice = note(`
     <strong>Use the latest template</strong>
-    <p>Download a fresh template before each upload. The Excel template includes the current dropdown choices and selectable values.</p>
+    <p>${esc(templateDescription)}</p>
     ${csvTemplate ? '<p>Use the CSV template for the current column headings.</p>' : ''}
     <div class="actions mt8">
       <a class="btn small" href="${esc(excelTemplate)}" download>Download latest Excel template</a>

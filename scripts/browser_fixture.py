@@ -102,16 +102,63 @@ def main():
             fixture_regulator=lookup(m.regulator,'RBI')
             if os.getenv('CBD_NOTIFICATION_BROWSER_QA')=='1':
                 fixture_regulator=insert(m.regulator,code='QAF'+new_id()[:8],name='TEST ONLY — family QA regulator',regulator_type='TEST',jurisdiction='TEST ONLY',effective_from=date.today())
-            record=repo.create_instrument(conn,author,InstrumentInput(regulator_id=fixture_regulator,instrument_type_id=lookup(m.instrument_type,'MD'),primary_domain_id=domain,official_reference_number='TEST-BROWSER-'+new_id()[:8],title='TEST ONLY — Browser regulatory lifecycle',issue_date=date.today()-timedelta(days=30),effective_date=date.today()-timedelta(days=20),materiality='HIGH',regulatory_owner_unit_id=unit,interpretation_owner_user_id=ids['author'],source_document_id=document,confidentiality_class_id=lookup(m.confidentiality_class,'INTERNAL')))
-            repo.add_clause(conn,author,record['version_id'],ClauseInput(code='QA-C1',heading='TEST ONLY source clause',clause_text='Synthetic original wording for browser testing.',internal_interpretation='A separate synthetic interpretation.',source_clause_reference='1'),imported=True)
+            workbook_domains = []
+            multiple_workbook_clauses = os.getenv('CBD_OBLIGATION_WORKBOOK_MULTI_QA') == '1'
+            if multiple_workbook_clauses:
+                # The fallback case models a domain whose assigned department is no longer effective.
+                alternate_owner = insert(m.organisational_unit, code='BROWSER-'+new_id()[:8],
+                    name='TEST ONLY — Alternate workbook lead', unit_type='DEPARTMENT', level_number=1,
+                    effective_from=date.today()-timedelta(days=45), parent_org_unit_id=lookup(m.organisational_unit,'BANK'))
+                expired_owner = insert(m.organisational_unit, code='BROWSER-'+new_id()[:8],
+                    name='TEST ONLY — Expired workbook lead', unit_type='DEPARTMENT', level_number=1,
+                    effective_from=date.today()-timedelta(days=45), effective_to=date.today()-timedelta(days=1),
+                    parent_org_unit_id=lookup(m.organisational_unit,'BANK'))
+                workbook_domains = [insert(m.regulatory_domain, code='TEST-'+new_id()[:8], name='TEST ONLY — '+name,
+                    description='Rollback-only workbook lead verification', scheme_id=lookup(m.taxonomy_scheme,'REGULATORY'),
+                    display_sequence=sequence, domain_owner_unit_id=owner, effective_from=date.today()-timedelta(days=45),
+                    active_flag=1) for sequence, (name, owner) in enumerate([
+                        ('Alternate workbook domain', alternate_owner), ('Compliance fallback domain', expired_owner),
+                    ], 101)]
+            record=repo.create_instrument(conn,author,InstrumentInput(regulator_id=fixture_regulator,instrument_type_id=lookup(m.instrument_type,'MD'),primary_domain_id=domain,secondary_domain_ids=workbook_domains,official_reference_number='TEST-BROWSER-'+new_id()[:8],title='TEST ONLY — Browser regulatory lifecycle',issue_date=date.today()-timedelta(days=30),effective_date=date.today()-timedelta(days=20),materiality='HIGH',regulatory_owner_unit_id=unit,interpretation_owner_user_id=ids['author'],source_document_id=document,confidentiality_class_id=lookup(m.confidentiality_class,'INTERNAL')))
+            primary_clause = repo.add_clause(conn,author,record['version_id'],ClauseInput(code='QA-C1',heading='TEST ONLY source clause',clause_text='Synthetic original wording for browser testing.',internal_interpretation='A separate synthetic interpretation.',source_clause_reference='1'),imported=True)['id']
             editions={}
             families_fixture={}
             obligations_fixture={}
             delivery_fixture={}
             if os.getenv('CBD_DELIVERY_BROWSER_QA')=='1':os.environ['CBD_OBLIGATION_BROWSER_QA']='1'
-            if os.getenv('CBD_OBLIGATION_BROWSER_QA')=='1':
+            if os.getenv('CBD_OBLIGATION_BROWSER_QA')=='1' or multiple_workbook_clauses:
                 from backend.app import obligations
                 from backend.app.obligation_schemas import ObligationInput
+                supporting_clause = None
+                if os.getenv('CBD_OBLIGATION_WORKBOOK_SUPPORT_QA') == '1' or multiple_workbook_clauses:
+                    supporting_clause = repo.add_clause(conn, author, record['version_id'], ClauseInput(
+                        heading='TEST ONLY supporting definition; qualifying conditions',
+                        clause_text='Synthetic definition supporting the test requirement.',
+                        internal_interpretation='Apply this definition when recording evidence.',
+                        source_clause_reference='1(1)', source_page_reference='Page 2',
+                    ))['id']
+                if multiple_workbook_clauses:
+                    workbook_clauses = {reference: repo.add_clause(conn, author, record['version_id'], ClauseInput(
+                        heading='TEST ONLY '+heading, clause_text='Synthetic wording for '+heading.lower()+'.',
+                        internal_interpretation='Record independent evidence for '+heading.lower()+'.',
+                        source_clause_reference=reference, source_page_reference='Page '+str(page),
+                    ))['id'] for page, (reference, heading) in enumerate([
+                        ('2', 'Quarterly workbook return'), ('3', 'Annual workbook review'),
+                        ('1(2)', 'Evidence summary · edition 2.0 [Exhibit A]; evidence to retain'),
+                        ('2(1)', 'Quarterly return due date'),
+                    ], 3)}
+                    workbook_cases = [
+                        dict(primary_clause_id=primary_clause, supporting_clause_ids=[supporting_clause, workbook_clauses['1(2)']],
+                            domain_id=domain, regulatory_lead_id=unit, lead_basis='DOMAIN_OWNER'),
+                        dict(primary_clause_id=workbook_clauses['2'], supporting_clause_ids=[workbook_clauses['2(1)']],
+                            domain_id=workbook_domains[0], regulatory_lead_id=alternate_owner, lead_basis='DOMAIN_OWNER'),
+                        dict(primary_clause_id=workbook_clauses['3'], supporting_clause_ids=[], domain_id=workbook_domains[1],
+                            regulatory_lead_id=lookup(m.organisational_unit,'COMPLIANCE'), lead_basis='COMPLIANCE'),
+                    ]
+                    workbook_overlap_clause = None
+                    if os.getenv('CBD_OBLIGATION_WORKBOOK_OVERLAP_QA') == '1':
+                        workbook_overlap_clause = workbook_cases[-1]['primary_clause_id']
+                        workbook_cases[0]['supporting_clause_ids'].append(workbook_overlap_clause)
                 if os.getenv('CBD_OWNER_POPUP_BROWSER_QA')=='1':
                     username='browser.business2.'+new_id()[:8]
                     identifier=insert(m.user,username=username,full_name='TEST ONLY Replacement Business Owner',password_hash=password_hash,org_unit_id=unit,must_change_password_flag=0)
@@ -120,7 +167,7 @@ def main():
                 repo.submit(conn,author,record['version_id'],Submit(reviewer_id=ids['reviewer'],approver_id=ids['approver'],comments='TEST ONLY Week 4 source submission'))
                 repo.decide(conn,actor_for(conn,ids['reviewer']),record['version_id'],Decision(decision='REVIEW',comments='TEST ONLY independent source review'))
                 repo.decide(conn,actor_for(conn,ids['approver']),record['version_id'],Decision(decision='APPROVE',comments='TEST ONLY independent source approval'))
-                cid=conn.execute(sa.select(m.regulatory_clause.c.id).where(m.regulatory_clause.c.instrument_version_id==record['version_id'])).scalar_one()
+                cid=primary_clause
                 legal=insert(m.legal_entity,code='BROWSER-'+new_id()[:8],name='TEST ONLY legal entity')
                 process=insert(m.process,code='BROWSER-'+new_id()[:8],name='TEST ONLY onboarding process',owner_unit_id=unit,criticality='HIGH')
                 payload=dict(primary_clause_id=cid,title='TEST ONLY browser obligation',statement='Perform the synthetic customer identification requirement.',
@@ -160,7 +207,12 @@ def main():
                     # Read compatibility for a historical nullable model field;
                     # the current create API still requires a department.
                     conn.execute(m.obligation_applicability.update().where(m.obligation_applicability.c.obligation_id==legacy_scope['id']).values(org_unit_id=None))
-                obligations_fixture={'draft':draft['id'],'payload':payload,'clause_id':cid,'legal_entity':legal,'process':process,'unit':unit,'users':ids,'coverage_units':coverage_units,'legacy_scope':legacy_scope}
+                obligations_fixture={'draft':draft['id'],'payload':payload,'clause_id':cid,'supporting_clause_id':supporting_clause,'legal_entity':legal,'process':process,'unit':unit,'users':ids,'coverage_units':coverage_units,'legacy_scope':legacy_scope}
+                if multiple_workbook_clauses:
+                    obligations_fixture['workbook_cases'] = workbook_cases
+                    obligations_fixture['workbook_department_ids'] = [unit, alternate_owner, expired_owner]
+                    if workbook_overlap_clause:
+                        obligations_fixture['workbook_overlap_clause_id'] = workbook_overlap_clause
             if os.getenv('CBD_NOTIFICATION_BROWSER_QA')=='1':
                 root_clause=repo.add_clause(conn,author,record['version_id'],ClauseInput(heading='TEST ONLY parent five',clause_text='TEST ONLY original section five.',source_clause_reference='5',source_page_reference='Old page 5'))['id']
                 parent_clause=repo.add_clause(conn,author,record['version_id'],ClauseInput(heading='TEST ONLY parent five point one',clause_text='TEST ONLY original paragraph five point one.',source_clause_reference='5.1',source_page_reference='Old page 6',parent_clause_id=root_clause))['id']

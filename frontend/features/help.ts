@@ -1,3 +1,4 @@
+import { root } from '../core/dom.ts';
 import { state } from '../core/state.ts';
 import { empty, esc, link } from '../ui/components.ts';
 import { icon } from '../ui/icons.ts';
@@ -26,7 +27,8 @@ const shortcuts = [
 ];
 
 function available(destination: HelpLink) {
-  return destination.permissions.every(canNavigate) && (!destination.role || state.identity.roles.includes(destination.role));
+  return Boolean(state.ready && state.identity && destination.permissions.every(canNavigate) &&
+    (!destination.role || state.identity.roles.includes(destination.role)));
 }
 
 function helpPath(tab: HelpTab, topic?: string) {
@@ -73,7 +75,7 @@ function topicArticle(topic: HelpTopic, showLinks = true) {
 function roleArticle(role: typeof roleHelp[number], showLink = true) {
   return `<article class="help-article">
     <header class="help-article-header"><span class="help-topic-icon">${icon('users')}</span><div>
-      <h2>${esc(role.title)}</h2>${showLink && state.identity.roles.includes(role.code) ? '<p>Assigned to you</p>' : ''}</div></header>
+      <h2>${esc(role.title)}</h2>${showLink && state.identity?.roles.includes(role.code) ? '<p>Assigned to you</p>' : ''}</div></header>
     <div class="help-role-duty"><h3>What you do</h3><p>${guideText(role.duty)}</p><h3>When you can act</h3><p>${guideText(role.limit)}</p></div>
     ${helpExample(role.example)}
     ${showLink ? `<div class="help-outcome"><h3>How access works</h3><p>Your approved roles define what you can do. Organisation scope defines which records you can reach. The workflow stage and named assignment determine who can act on a particular record.</p></div>
@@ -121,7 +123,7 @@ export function renderHelp(_id, query = new URLSearchParams()) {
   const tab = query.get('tab') === 'roles' ? 'roles' : query.get('tab') === 'troubleshooting' ? 'troubleshooting' : 'guide';
   const selected = query.get('topic');
   const search = (query.get('q') || '').trim();
-  const assigned = new Set(state.identity.roles);
+  const assigned = new Set(state.identity?.roles || []);
   let body: string;
   if (search) body = searchResults(search, tab);
   else if (tab === 'roles') {
@@ -137,7 +139,8 @@ export function renderHelp(_id, query = new URLSearchParams()) {
   }
 
   return `<div class="runtime-help">${heading('Help & workflow guide', 'Find the steps for your task, who acts next and what to check when you get stuck.',
-    `<button type="button" class="btn" data-action="print-guide">${icon('file')}Print guide</button>`)}
+    `<button type="button" class="btn" data-action="print-guide">${icon('file')}Print guide</button>` +
+    (state.identity ? '' : link('home', 'Sign in', 'btn primary')))}
     <div class="help-screen">
       <div class="help-search-box">
         <h2>Find help</h2>
@@ -150,4 +153,10 @@ export function renderHelp(_id, query = new URLSearchParams()) {
     <div class="help-print">${helpTopics.map(topic => topicArticle(topic, false)).join('')}
       <h2>Roles &amp; responsibilities</h2>${roleHelp.map(role => roleArticle(role, false)).join('')}${troubleshooting(undefined, true)}</div>
   </div>`;
+}
+
+export function renderPublicHelp(query: URLSearchParams) {
+  document.body.classList.add('portal-mode');
+  document.title = 'Help & workflow guide · Compliance by Design';
+  root.innerHTML = `<main class="content public-help" id="main-content">${renderHelp(undefined, query)}</main>`;
 }

@@ -60,8 +60,8 @@ export function loginView() {
             </form>
             <div class="auth-footer">
               <span>${icon('lock')} Secure access</span>
-              <a href="${assetUrl('guides/week-1-3-navigation.html')}" target="_blank" rel="noopener">
-                User guide ${icon('external')}
+              <a href="#help" target="_blank" rel="noopener" title="Opens in a new tab">
+                Help &amp; workflow guide ${icon('external')}
               </a>
             </div>
           </div>

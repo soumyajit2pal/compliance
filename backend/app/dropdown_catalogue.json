@@ -254,6 +254,12 @@
     "features/controls.ts",
     "features/delivery.ts"
   ],
+  "obligation-workbook-chapter": [
+    "features/obligation-workbook.ts"
+  ],
+  "obligation-workbook-edition": [
+    "features/obligation-workbook.ts"
+  ],
   "obligation_nature": [
     "features/obligation-summary.ts"
   ],

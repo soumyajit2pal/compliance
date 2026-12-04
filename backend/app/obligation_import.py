@@ -3,11 +3,12 @@ import hashlib,io,json,zipfile,re
 from datetime import date,datetime
 from pathlib import Path
 from collections import defaultdict,Counter
+from urllib.parse import urlencode
 import sqlalchemy as sa
 from fastapi import HTTPException
 from openpyxl import load_workbook
 from pydantic import ValidationError
-from . import models as m,obligations as service,repository as repo,business_ids
+from . import models as m,obligations as service,repository as repo,business_ids,import_hierarchy,upload_policy
 from .obligation_schemas import ObligationInput
 from .migration_service import require_migration
 from .events import new_id,now,audit
@@ -16,8 +17,15 @@ from .import_workbook import fill_reference_lists
 from .import_choices import current_master
 from .config import ROOT
 from .organisation_labels import units_with_labels
+from .access import can_read_instrument
 
 SHEETS=excel.SHEETS
+MAX_OBLIGATION_ROWS = 1000
+MAX_SUPPORTING_CLAUSES = 100
+MAX_EXCEL_CELL_TEXT = 32767
+MAX_EXPANDED_WORKBOOK = 50 * upload_policy.MIB
+DUPLICATE_REQUIREMENT = ('Duplicate requirement for the same primary clause. Use one obligation with multiple '
+                         'department scopes, or a governed revision of the existing record.')
 LOOKUPS={'primary_clause_id':m.regulatory_clause,'category_id':m.obligation_category,'frequency_id':m.frequency,
  'primary_domain_id':m.regulatory_domain,'regulatory_owner_unit_id':m.organisational_unit,'business_owner_unit_id':m.organisational_unit,
  'compliance_reviewer_user_id':m.user,'org_unit_id':m.organisational_unit,'user_id':m.user,'legal_entity_id':m.legal_entity,
@@ -27,20 +35,31 @@ LOOKUPS={'primary_clause_id':m.regulatory_clause,'category_id':m.obligation_cate
 def require(actor,roles={'AUTHOR','REVIEWER'}):require_migration(actor,roles)
 
 
-def template(db,actor):
+def clause_choice(row, *, exact=False):
+    comparison = row['id'] if exact else row['code']
+    # Reserve the workbook list separator for the boundary between citations.
+    heading = (row['heading'] or row['instrument_title'] or 'Source clause')[:90].replace(';', '；')
+    reference = (row.get('source_clause_reference') or 'Unnumbered').replace(';', '；')
+    return (f"{reference} · {heading} · "
+            f"edition {row['version_number']} [{comparison}]")
+
+
+def template(db,actor,*,clause_rows=None,source_references=()):
     from .user_access import assignment_rows
     owner_roles=set(service.ROLE.values())
     owner_choices={grant['user_id'] for grant in assignment_rows(db) if grant['effective_flag']
                    and grant['role_code'] in owner_roles}
-    choices={key:[] for key in excel.CHOICE_KEYS};references=[]
+    choices={key:[] for key in excel.CHOICE_KEYS};references=list(source_references)
+    domain_references, department_names = [], {}
     for key in choices:
         if key in excel.ENUMS:choices[key]=list(excel.ENUMS[key]);continue
         if key=='yes_no':choices[key]=['Yes','No'];continue
         table=LOOKUPS[key]
         if table is m.regulatory_clause:
-            for row in repo.clause_listing(db,actor):
+            rows = repo.clause_listing(db, actor) if clause_rows is None else clause_rows
+            for row in rows:
                 if row.get('heading_only_flag') or row['approval_status']!='APPROVED' or row['version_approval_status']!='APPROVED':continue
-                display=f"{row.get('source_clause_reference') or 'Unnumbered'} · {(row.get('heading') or row.get('instrument_title') or 'Source clause')[:90]} · edition {row['version_number']} [{row['code']}]"
+                display=clause_choice(row, exact=clause_rows is not None)
                 choices[key].append(display);references.append(['Primary / supporting clause',display,row['code'],row['instrument_title']])
         else:
             query=units_with_labels(table) if table is m.organisational_unit else sa.select(table)
@@ -50,8 +69,23 @@ def template(db,actor):
             for row in rows:
                 code=row.get('username') or row.get('code');name=row.get('full_name') or row.get('display_name') or row.get('name') or code
                 display=f'{name} ({code})' if table is m.user or names[str(name).casefold()]>1 else name
-                choices[key].append(display);references.append([excel.CHOICE_LABELS[key],display,code,name])
+                reference = [excel.CHOICE_LABELS[key], display, code, name]
+                choices[key].append(display);references.append(reference)
+                if table is m.regulatory_domain:
+                    domain_references.append((row['id'], reference))
+                elif table is m.organisational_unit:
+                    department_names[row['id']] = display
         choices[key].sort(key=str.casefold)
+    for domain_id, reference in domain_references:
+        try:
+            lead = service.default_lead(db, domain_id)['unit_id']
+        except HTTPException as error:
+            if error.status_code not in {404, 422}:
+                raise
+            lead = None
+        department = department_names.get(lead)
+        detail = f'Default lead regulatory department: {department}' if department else 'No default lead regulatory department configured'
+        reference[3] = f'{reference[3]} · {detail}'
     validations={}
     for sheet,fields in SHEETS.items():
         columns={}
@@ -59,14 +93,161 @@ def template(db,actor):
             choice='org_unit_id' if key in {'regulatory_owner_unit_id','business_owner_unit_id'} else 'user_id' if key=='compliance_reviewer_user_id' else 'yes_no' if key.endswith('_flag') else key
             if choice in choices:columns[chr(65+index)]=choice
         validations[sheet]=columns
+    if clause_rows is not None:
+        choices = {key: [excel.workbook_text(value) for value in values] for key, values in choices.items()}
+        references = [[excel.workbook_text(value) for value in row] for row in references]
     return fill_reference_lists((ROOT/'backend/templates/obligation-import-template.xlsx').read_bytes(),choices,validations,references)
+
+
+def _approved_provision(clause):
+    return sa.and_(clause.heading_only_flag == 0, clause.approval_status == 'APPROVED', clause.clause_status != 'DELETED')
+
+
+def generation_editions(db, actor):
+    require(actor, {'AUTHOR'})
+    instruments = {row['id']: row for row in repo.listing(db, actor, {})}
+    if not instruments:
+        return []
+    edition, clause = m.instrument_version.c, m.regulatory_clause.c
+    visible_ids = list(instruments)
+    scope = sa.or_(*(edition.instrument_id.in_(visible_ids[start:start + 900]) for start in range(0, len(visible_ids), 900)))
+    has_provision = sa.select(clause.id).where(clause.instrument_version_id == edition.id, _approved_provision(clause)).exists()
+    result = db.execute(sa.select(edition.id, edition.instrument_id, edition.version_number)
+                        .where(scope, edition.approval_status == 'APPROVED', has_provision)
+                        .order_by(edition.version_date.desc(), edition.id)).mappings()
+    return sorted([
+        {'id': row['id'], 'label': (f"{instruments[row['instrument_id']]['title']} · Edition "
+                                   f"{row['version_number']} · {instruments[row['instrument_id']]['code']}")}
+        for row in result
+    ], key=lambda row: row['label'].casefold())
+
+
+def _edition_provisions(db, actor, edition_id):
+    require(actor, {'AUTHOR'})
+    version, instrument = repo.read_version(db, actor, edition_id)
+    if version['approval_status'] != 'APPROVED':
+        raise HTTPException(422, 'Choose an approved source edition.')
+    table = m.regulatory_clause
+    records = {row['id']: dict(row) for row in db.execute(sa.select(table)
+               .where(table.c.instrument_version_id == version['id'])).mappings()}
+
+    def ancestors(row):
+        path = [row]
+        seen = {row['id']}
+        while (parent := records.get(path[-1]['parent_clause_id'])) and parent['id'] not in seen:
+            path.append(parent)
+            seen.add(parent['id'])
+        return list(reversed(path))
+
+    choices = []
+    for row in records.values():
+        if row['heading_only_flag'] or row['approval_status'] != 'APPROVED' or row['clause_status'] == 'DELETED':
+            continue
+        path = ancestors(row)
+        choices.append({
+            **row,
+            'chapter': path[0]['heading'] if import_hierarchy.chapter_heading(path[0]) else None,
+            'version_approval_status': version['approval_status'],
+            'version_number': version['version_number'],
+            'instrument_title': instrument['title'],
+            'source_order': tuple((parent['sequence_number'] or 0, parent['code'], parent['id']) for parent in path),
+        })
+    return version, instrument, sorted(choices, key=lambda row: row['source_order'])
+
+
+def _approved_interpretation(row):
+    return (row['internal_interpretation'] or '').strip() if row['interpretation_status'] == 'APPROVED' else ''
+
+
+def _preview_text(value):
+    return value[:4000] + '…' if len(value) > 4000 else value
+
+
+def generation_clauses(db, actor, edition_id):
+    from .clause_interpretations import apply_approved
+    _, _, rows = _edition_provisions(db, actor, edition_id)
+    apply_approved(db, rows)
+    return [{
+        'id': row['id'],
+        'reference': row['source_clause_reference'] or row['code'],
+        'heading': row['heading'] or 'Untitled clause',
+        'chapter': row['chapter'],
+        'source_reference': row['source_page_reference'],
+        'original_text': _preview_text(row['clause_text'] or ''),
+        'interpretation': _preview_text(_approved_interpretation(row)),
+    } for row in rows]
+
+
+def generated_template(db, actor, edition_id, clause_ids, supporting_clause_ids_by_primary=None):
+    from .clause_interpretations import apply_approved
+    version, instrument, rows = _edition_provisions(db, actor, edition_id)
+    selected_ids = set(clause_ids)
+    if not 0 < len(selected_ids) == len(clause_ids) <= MAX_OBLIGATION_ROWS:
+        raise HTTPException(422, f'Select 1–{MAX_OBLIGATION_ROWS} different source clauses.')
+    selected = [row for row in rows if row['id'] in selected_ids]
+    if len(selected) != len(selected_ids):
+        raise HTTPException(422, 'Select approved provisions from the selected source edition. Refresh the clause list and try again.')
+    by_id = {row['id']: row for row in rows}
+    supporting_by_primary = supporting_clause_ids_by_primary or {}
+    for primary_id, supporting_ids in supporting_by_primary.items():
+        if primary_id not in selected_ids:
+            raise HTTPException(422, 'Choose a selected primary clause for each supporting clause assignment.')
+        if len(supporting_ids) > MAX_SUPPORTING_CLAUSES:
+            raise HTTPException(422, f'Select at most {MAX_SUPPORTING_CLAUSES} supporting clauses per primary clause.')
+        if primary_id in supporting_ids or len(set(supporting_ids)) != len(supporting_ids):
+            raise HTTPException(422, 'Choose distinct supporting clauses other than their primary clause.')
+        if any(clause_id not in by_id for clause_id in supporting_ids):
+            raise HTTPException(422, 'Select supporting provisions from the selected approved source edition.')
+
+    apply_approved(db, selected)
+    domain = repo.one(db, m.regulatory_domain, instrument['primary_domain_id'])
+    prefix = 'SRC-' + new_id().replace('-', '').upper()
+    values, references = [], []
+    for number, row in enumerate(selected, 1):
+        reference = f'{prefix}-{number:04d}'
+        title = (row['heading'] or '').strip()
+        interpretation = _approved_interpretation(row)
+        prefilled_interpretation = interpretation if 10 <= len(interpretation) <= 20000 else None
+        supporting_rows = [by_id[clause_id] for clause_id in supporting_by_primary.get(row['id'], ())]
+        supporting_choices = '; '.join(clause_choice(supporting, exact=True) for supporting in supporting_rows)
+        if len(excel.workbook_text(supporting_choices).encode('utf-16-le')) // 2 > MAX_EXCEL_CELL_TEXT:
+            raise HTTPException(422, 'The Supporting clauses cell exceeds Excel’s text limit. Select fewer supporting clauses for this primary clause.')
+        values.append({
+            'import_reference': reference,
+            'primary_clause_id': clause_choice(row, exact=True),
+            'supporting_clause_ids': supporting_choices or None,
+            'primary_domain_id': domain['code'] if current_master(domain) else None,
+            'title': title if 3 <= len(title) <= 500 else None,
+            'internal_interpretation': prefilled_interpretation,
+        })
+        citation = f"{instrument['code']} · Edition {version['version_number']} · {row['code']}"
+        for role, provisions in (('Primary', (row,)), ('Supporting', supporting_rows)):
+            for provision in provisions:
+                details = ' · '.join(filter(None, (instrument['title'], provision['chapter'], provision['source_page_reference'],
+                                                    provision['source_clause_reference'], provision['heading'])))
+                references.append([f'{role} clause source', reference, clause_choice(provision, exact=True), excel.workbook_text(details)])
+        notes = [('Original regulatory text', row['clause_text'])]
+        if interpretation and prefilled_interpretation is None:
+            notes.append(('Approved interpretation', interpretation))
+        for label, value in notes:
+            wording = excel.workbook_text(value)
+            for start in range(0, len(wording), 1000):
+                references.append([label, reference, citation, wording[start:start + 1000]])
+    layout = template(db, actor, clause_rows=rows, source_references=references)
+    data = excel.prefill_obligation_template(layout, values)
+    limits, _ = upload_policy.configuration(db)
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        expanded_size = sum(entry.file_size for entry in archive.infolist())
+    if len(data) > limits.workbook_mib * upload_policy.MIB or expanded_size > MAX_EXPANDED_WORKBOOK:
+        raise HTTPException(413, 'The generated workbook exceeds the current upload limit. Select fewer clauses.')
+    return data
 
 
 def parse(filename,data):
     if not filename.lower().endswith('.xlsx'):raise HTTPException(422,'Use the obligation Excel template (.xlsx).')
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            if sum(item.file_size for item in archive.infolist())>50*1024*1024:raise ValueError('Expanded workbook too large')
+            if sum(item.file_size for item in archive.infolist())>MAX_EXPANDED_WORKBOOK:raise ValueError('Expanded workbook too large')
             if any('vbaProject' in item.filename or item.filename.startswith('xl/externalLinks/') for item in archive.infolist()):raise ValueError('Active content is not supported')
         book=load_workbook(io.BytesIO(data),read_only=True,data_only=False,keep_links=False)
         result=[]
@@ -88,9 +269,21 @@ def parse(filename,data):
                     result.append({'sheet':name,'number':number,'raw':raw,'source_values':dict(zip(source_headers,source_values))})
                     if len(result)>10000:raise ValueError('Too many rows')
         finally:book.close()
-        if not result or sum(r['sheet']=='Obligations' for r in result)>1000:raise ValueError('Enter 1–1000 obligations and at most 10,000 total rows')
+        if not result or sum(r['sheet']=='Obligations' for r in result)>MAX_OBLIGATION_ROWS:raise ValueError('Enter 1–1000 obligations and at most 10,000 total rows')
         return result
     except Exception as exc:raise HTTPException(422,'The workbook could not be read safely: '+str(exc)[:200]) from exc
+
+
+def _clause_reference_parts(value):
+    value = str(value).strip()
+    version = re.fullmatch(r'.+ · edition ([^\[\]]+) \[([^\[\]]+)\]', value, re.DOTALL)
+    display = re.fullmatch(r'.+\[([^\[\]]+)\]', value, re.DOTALL)
+    return (display.group(1) if display else value, version.group(1) if version else None)
+
+
+def _resolve_clause_reference(db, value):
+    identifier, version = _clause_reference_parts(value)
+    return business_ids.resolve(db, 'clause', identifier, version_number=version)
 
 
 def map_payload(db,group):
@@ -101,10 +294,7 @@ def map_payload(db,group):
         if key in LOOKUPS:
             table=LOOKUPS[key];value=str(value).strip()
             if table is m.regulatory_clause:
-                version=re.fullmatch(r'.+ · edition ([^\[\]]+) \[([^\[\]]+)\]',value,re.DOTALL)
-                display=re.fullmatch(r'.+\[([^\[\]]+)\]',value,re.DOTALL)
-                if display:value=display.group(1)
-                result=business_ids.resolve(db,'clause',value,version_number=version.group(1) if version else None)
+                result=_resolve_clause_reference(db,value)
                 if not result:raise ValueError(excel.label(sheet,key)+': choose an approved clause from Choices or enter its exact current or legacy reference.')
                 return result
             source=units_with_labels(table.c.id,table.c.name,table.c.code).subquery() if table is m.organisational_unit else table
@@ -135,11 +325,27 @@ def map_payload(db,group):
         if key in {'import_reference','legacy_reference','supporting_clause_ids','obligation_nature'}:continue
         mapped=convert(key,value)
         if mapped is not None:result[key]=mapped
-    result['supporting_clause_ids']=[convert('primary_clause_id',v.strip()) for v in str(raw.get('supporting_clause_ids') or '').split(';') if v.strip()]
+    result['supporting_clause_ids']=[convert('primary_clause_id',value) for value in excel.supporting_clause_choices(raw.get('supporting_clause_ids'))]
     for name,target in [('Owners','owners'),('Applicability','applicability')]:
         result[target]=[{key:convert(key,value,name) for key,value in row['raw'].items() if key!='import_reference' and value is not None and value!=''} for row in group if row['sheet']==name]
-    result['change_reason']='Imported legacy obligation; source reference '+str(raw.get('legacy_reference') or raw.get('import_reference'))[:150]
+    legacy = raw.get('legacy_reference')
+    result['change_reason'] = (f'Imported legacy obligation; source reference {str(legacy)[:150]}' if legacy
+                               else f"Imported obligation from workbook reference {str(raw.get('import_reference'))[:150]}")
     return ObligationInput(**result)
+
+
+def _requirement_fingerprint(clause_id, title, statement):
+    def clean(value):
+        return re.sub(r'\s+', ' ', value).strip().casefold()
+
+    return clause_id, clean(title), clean(statement)
+
+
+def _requirement_exists(db, fingerprint):
+    obligation = m.compliance_obligation.c
+    rows = db.execute(sa.select(obligation.primary_clause_id, obligation.title, obligation.statement)
+                      .where(obligation.primary_clause_id == fingerprint[0]))
+    return any(_requirement_fingerprint(*row) == fingerprint for row in rows)
 
 
 def stage(db,actor,filename,data,source_system,storage=None,replaces_batch_id=None):
@@ -175,11 +381,9 @@ def stage(db,actor,filename,data,source_system,storage=None,replaces_batch_id=No
         if not errors:
             try:
                 payload=map_payload(db,group);service.validate(db,actor,payload,draft=True)
-                clean=lambda value:re.sub(r'\s+',' ',value).strip().casefold()
-                fingerprint=(payload.primary_clause_id,clean(payload.title),clean(payload.statement))
-                possible=db.execute(sa.select(m.compliance_obligation).where(m.compliance_obligation.c.primary_clause_id==payload.primary_clause_id)).mappings()
-                if fingerprint in fingerprints or any((r['primary_clause_id'],clean(r['title']),clean(r['statement']))==fingerprint for r in possible):
-                    errors.append('Duplicate requirement for the same primary clause. Use one obligation with multiple department scopes, or a governed revision of the existing record.')
+                fingerprint = _requirement_fingerprint(payload.primary_clause_id, payload.title, payload.statement)
+                if fingerprint in fingerprints or _requirement_exists(db, fingerprint):
+                    errors.append(DUPLICATE_REQUIREMENT)
                 fingerprints.add(fingerprint)
             except (HTTPException,ValidationError,ValueError) as exc:errors.append(str(exc.detail) if isinstance(exc,HTTPException) else excel.validation_message(exc))
         parent=next((row for row in group if row['sheet']=='Obligations'),None)
@@ -212,7 +416,77 @@ def stage(db,actor,filename,data,source_system,storage=None,replaces_batch_id=No
     return {'id':identifier}
 
 
-def preview(db,actor,identifier,lock=False):
+def _read_citation_details(db, actor, identifiers):
+    clause, edition, instrument, confidentiality = (
+        m.regulatory_clause.c, m.instrument_version.c, m.regulatory_instrument.c, m.confidentiality_class.c)
+    query = (sa.select(clause.id.label('clause_id'), clause.heading, clause.source_clause_reference,
+                       clause.code, edition.id.label('edition_id'), edition.version_number,
+                       instrument.id, instrument.regulatory_owner_unit_id, instrument.title, confidentiality.rank_number)
+             .select_from(m.regulatory_clause)
+             .join(m.instrument_version, clause.instrument_version_id == edition.id)
+             .join(m.regulatory_instrument, edition.instrument_id == instrument.id)
+             .join(m.confidentiality_class, instrument.confidentiality_class_id == confidentiality.id)
+             .where(_approved_provision(clause), edition.approval_status == 'APPROVED'))
+    details = {}
+    for offset in range(0, len(identifiers), 900):
+        records = db.execute(query.where(clause.id.in_(identifiers[offset:offset + 900]))).mappings()
+        for row in records:
+            if can_read_instrument(actor, row, row['rank_number']):
+                details[row['clause_id']] = {
+                    'heading': row['heading'] or 'Untitled clause',
+                    'reference': row['source_clause_reference'] or row['code'],
+                    'instrument_title': row['title'],
+                    'edition_number': row['version_number'],
+                    'path': 'clauses?' + urlencode({'instrument': row['id'], 'edition': row['edition_id'], 'clause': row['clause_id']}),
+                }
+    return details
+
+
+def _add_preview_citations(db, actor, rows):
+    resolutions = {}
+    citations_by_row = []
+    identifiers = set()
+
+    def resolve(value):
+        value = str(value).strip()
+        if value not in resolutions:
+            identifier, version = _clause_reference_parts(value)
+            if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', identifier):
+                try:
+                    identifier = _resolve_clause_reference(db, value)
+                except HTTPException:
+                    identifier = None
+            resolutions[value] = (identifier, version)
+        return resolutions[value]
+
+    for row in rows:
+        if row['sheet_name'] != 'Obligations':
+            continue
+        profile = row['profile']
+        payload = profile.get('normalised')
+        if payload and payload.get('primary_clause_id'):
+            citations = [('PRIMARY', (payload['primary_clause_id'], None))]
+            citations.extend(('SUPPORTING', (identifier, None)) for identifier in payload.get('supporting_clause_ids', []))
+        else:
+            raw = {excel.canonical_header('Obligations', header): value
+                   for header, value in json.loads(row['source_payload'] or '{}').items()}
+            primary = raw.get('primary_clause_id')
+            supporting = excel.supporting_clause_choices(raw.get('supporting_clause_ids'))
+            citations = [('PRIMARY', resolve(primary))] if primary else []
+            citations.extend(('SUPPORTING', resolve(value)) for value in supporting[:MAX_SUPPORTING_CLAUSES])
+        citations_by_row.append((profile, citations))
+        identifiers.update(identifier for _, (identifier, _) in citations if identifier)
+
+    details = _read_citation_details(db, actor, sorted(identifiers))
+    for profile, citations in citations_by_row:
+        profile['citations'] = []
+        for role, (identifier, version) in citations:
+            detail = details.get(identifier)
+            available = detail and (version is None or detail['edition_number'] == version)
+            profile['citations'].append({'role': role, **(detail if available else {'restricted': True})})
+
+
+def preview(db,actor,identifier,lock=False,*,include_citations=False):
     require(actor);batch=repo.one(db,m.migration_batch,identifier,lock)
     if not batch['record_status'].startswith('OBL_'):raise HTTPException(404,'Not an obligation import.')
     rows=[dict(r) for r in db.execute(sa.select(m.migration_row).where(m.migration_row.c.batch_id==identifier).order_by(m.migration_row.c.sheet_name,m.migration_row.c.row_number)).mappings()]
@@ -224,6 +498,8 @@ def preview(db,actor,identifier,lock=False):
             assessments=payload.get('applicability',[])
             if any('process_id' in assessment for assessment in assessments):
                 payload['applicability']=service.written_assessments(db,assessments)
+    if include_citations:
+        _add_preview_citations(db, actor, rows)
     groups={row['profile'].get('reference') for row in rows if row['sheet_name']=='Obligations'}
     return {'batch':batch,'rows':rows,'obligation_count':len(groups),'ready_obligations':sum(row['sheet_name']=='Obligations' and row['validation_status']=='MIGRATION_READY' for row in rows)}
 
@@ -247,14 +523,34 @@ def load(db,actor,identifier):
     if batch['record_status']!='OBL_VALIDATED':raise HTTPException(409,'An independent import review is required before Draft loading; an import can be loaded once.')
     groups=defaultdict(list)
     for row in data['rows']:groups[row['profile']['reference']].append(row)
-    loaded=0;obligations=0
+    ready_groups = []
     for group in groups.values():
         parent=next((row for row in group if row['sheet_name']=='Obligations'),None)
-        if not parent or any(row['validation_status']!='MIGRATION_READY' for row in group):continue
+        if parent and all(row['validation_status']=='MIGRATION_READY' for row in group):
+            ready_groups.append((parent, group))
+
+    # Serialize reviewed imports for shared primary clauses regardless of workbook order.
+    clause_ids = {parent['profile']['normalised']['primary_clause_id'] for parent, _ in ready_groups}
+    clause = m.regulatory_clause.c
+    clause_codes = {}
+    for clause_id in sorted(clause_ids):
+        code = db.execute(sa.select(clause.code).where(clause.id == clause_id).with_for_update()).scalar_one_or_none()
+        if code is not None:
+            clause_codes[clause_id] = code
+
+    def clause_code_for(group):
+        return clause_codes.get(group[0]['profile']['normalised']['primary_clause_id'], '')
+
+    loaded=0;obligations=0
+    # Carried editions can share a clause code and therefore the same business-ID counter.
+    for parent, group in sorted(ready_groups, key=clause_code_for):
         # A failed/revoked mapping rejects this complete group and retains its source.
         try:
             with db.begin_nested():
                 payload=ObligationInput(**parent['profile']['normalised'])
+                fingerprint = _requirement_fingerprint(payload.primary_clause_id, payload.title, payload.statement)
+                if _requirement_exists(db, fingerprint):
+                    raise HTTPException(409, DUPLICATE_REQUIREMENT)
                 target=service.create(db,actor,payload,imported=True)
         except (HTTPException,ValidationError) as exc:
             for row in group:

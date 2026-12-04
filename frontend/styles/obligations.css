@@ -61,8 +61,53 @@
 .supporting-clause-preview h3 { margin:0 0 6px; }
 .supporting-clause-preview h4 { margin:14px 0 6px; }
 .supporting-clause-preview .tag+.source-wording { margin-top:6px; }
+.obligation-workbook-fields { min-width:0; margin:0; padding:0; border:0; }
+.obligation-workbook-fields [hidden] { display:none!important; }
+.obligation-workbook-filters { margin-bottom:8px; }
+.obligation-workbook-selection { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 12px; }
+.obligation-workbook-selection p,.obligation-workbook-filters [data-workbook-supporting-count] { margin:0 0 0 auto; color:var(--primary-dark); font-weight:650; }
+.obligation-workbook-fields .supporting-clause-results li:is(:has(input:checked),[data-workbook-primary-selected]) { background:var(--soft); }
+.obligation-workbook-fields [data-workbook-linked-clause] { grid-template-columns:minmax(0,1fr); }
+.obligation-workbook-row-actions { grid-column:2; display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+.obligation-workbook-fields [data-workbook-linked-clause] .obligation-workbook-row-actions { grid-column:1; }
+.obligation-workbook-fields .supporting-clause-results .obligation-workbook-row-actions .btn { border:1px solid var(--line); padding:5px 8px; background:var(--white,#fff); color:var(--primary-dark); white-space:normal; }
+.obligation-workbook-fields .supporting-clause-results .obligation-workbook-row-actions .btn:hover { background:var(--selection); }
+.obligation-workbook-supporting-heading { display:flex; flex-wrap:wrap; align-items:start; justify-content:space-between; gap:8px 16px; margin:16px 0 12px; }
+.obligation-workbook-supporting-heading>div { flex:1 1 240px; min-width:0; overflow-wrap:anywhere; }
+.obligation-workbook-supporting-heading h3 { margin:0 0 4px; }
+.obligation-workbook-supporting-heading p { margin:0; }
+.obligation-workbook-overlaps { overflow-wrap:anywhere; }
+.obligation-workbook-overlaps h3 { margin:0 0 4px; }
+.obligation-workbook-overlaps>ul { list-style:none; padding:0; margin:10px 0; max-height:24vh; overflow:auto; }
+.obligation-workbook-overlaps li { display:flex; justify-content:space-between; flex-wrap:wrap; align-items:start; gap:6px 12px; padding:8px 2px; border-bottom:1px solid #d8bb7b; }
+.obligation-workbook-overlaps li>div { flex:1 1 240px; min-width:0; }
+.obligation-workbook-acknowledgement { display:flex; align-items:center; gap:8px; font-weight:650; }
+.obligation-workbook-acknowledgement input { flex:none; width:18px; height:18px; margin:0; accent-color:var(--primary); }
+.obligation-workbook-overlaps [data-workbook-overlap-required] { font-weight:650; }
+.obligation-workbook-view-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+.portal-mode .runtime-dialog.obligation-workbook-fullscreen { inset:0; margin:0; width:100%; height:100dvh; max-width:none; max-height:none; border:0; border-radius:0; }
+.app-shell:has(.obligation-workbook-page) :is(#portal-sidebar,.portal-nav-toggle,.page-footer) { display:none; }
+.app-shell:has(.obligation-workbook-page) .main-shell { margin-inline-start:0; }
+.obligation-workbook-page { min-width:0; }
+.obligation-workbook-page-header { margin-bottom:20px; }
+.obligation-workbook-page-header h1 { margin:0 0 8px; }
+.obligation-workbook-page-header p { margin:0; color:var(--muted); }
+.obligation-workbook-page-form { min-width:0; }
+.obligation-workbook-page-body { padding:clamp(16px,2.5vw,32px); border:1px solid var(--line); border-radius:12px 12px 0 0; background:var(--surface); }
+.obligation-workbook-page-actions { position:sticky; bottom:0; z-index:15; display:flex; justify-content:flex-end; padding:14px clamp(16px,2.5vw,32px); border:1px solid var(--line); border-top:0; border-radius:0 0 12px 12px; background:var(--surface); }
+@media (min-width:681px) {
+  :is(.obligation-workbook-fullscreen,.obligation-workbook-page) .supporting-clause-explorer { grid-template-columns:minmax(0,2fr) minmax(0,3fr); }
+  :is(.obligation-workbook-fullscreen,.obligation-workbook-page) :is(.supporting-clause-results,.supporting-clause-preview) { max-height:max(50vh,calc(100dvh - 320px)); }
+}
+.obligation-import-citations { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:16px 0; }
+.obligation-import-citations section { min-width:0; padding:14px 16px; border:1px solid var(--line); border-radius:8px; background:var(--soft); overflow-wrap:anywhere; }
+.obligation-import-citations h3 { margin:0 0 8px; font-size:16px; }
+.obligation-import-citations p,.obligation-import-citations ul { margin:0; }
+.obligation-import-citations ul { padding-inline-start:20px; }
+.obligation-import-citations li+li { margin-top:8px; }
+.obligation-import-citations small { display:block; margin-top:4px; color:var(--muted); }
 @media (max-width:680px) {
-  .supporting-clause-explorer { grid-template-columns:minmax(0,1fr); }
+  .supporting-clause-explorer,.obligation-import-citations { grid-template-columns:minmax(0,1fr); }
   .supporting-clause-results { max-height:32vh; }
 }
 .obligation-editor-group { margin:24px 0 0; }

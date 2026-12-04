@@ -6,6 +6,64 @@ The staff flow is **My tasks → Start work → outcome and period-specific proo
 
 There are exactly two supported environments: `uat` and `prod`, with Standard/LDAP and no SSO by user direction. UAT uses `COMPLIANCE_PORTAL` on `localhost:1523/FREEPDB1`; Prod has a configuration template only. No passwords or existing user grants are reset by this change.
 
+## Obligation workbooks and supporting clauses · 3 December 2026
+
+In **Obligations → Import obligations**, use **Download blank Excel template** for manual entry. An Author with bank-wide import access can choose **Generate Excel from approved document** and select the primary clauses from one approved edition. Use **Add supporting clauses** beside each selected primary to add optional citations from that edition, then choose **Done**.
+
+In the generator, **Full screen** expands the dialog to the browser window and keeps the selections in place. **Open in new tab** copies the selected edition, primary clauses and supporting links into a full-page workspace. Review any overlaps in that tab before generating. After the download, use **Back to obligation imports** to upload the completed workbook.
+
+Linked supporting clauses are hidden from the primary list by default in the current workbook. Use **Show linked supporting clauses → Add as separate obligation** when the clause has a requirement of its own. **Review overlapping clauses** shows each clause selected in both roles and the primary clauses it supports. Remove the separate obligation or confirm **Keep these clauses in both roles** before choosing **Generate Excel**.
+
+The generated workbook creates one row per primary clause and fills its existing **Supporting clauses** column. **References** identifies the source citations by role and import reference. In the blank workbook, copy the full approved clause choices into **Supporting clauses** and separate them with semicolons. Download a fresh workbook if a copied heading contains text that looks like an edition reference. Current downloads distinguish punctuation inside headings from citation separators. Complete the highlighted fields, including **What needs to be done?**. Use the same import reference on the related **Owners** and **Applicability** rows.
+
+Both downloads use the selected **Regulatory domain** to derive the lead from its effective department owner, with active Compliance as the fallback. Look up the derived department beside the domain on **References**. Earlier workbooks can still supply **Lead regulatory department** under the existing validation rules.
+
+Both downloads go through **Upload obligations → Preview validation**. Expand an obligation row to review its primary and supporting clauses separately. The links open the exact approved edition. An independent Reviewer validates the import, then the uploading Author can load ready Drafts. Draft obligations go through the existing approval workflow. Deploy the matching frontend and API. This change uses the existing Oracle schema and requires no migration. [Obligation import guide](docs/week-4/obligation-lifecycle.md#import-workflow)
+
+### Full-screen and new-tab generator verification
+
+The overlap test kept both roles in the full-screen dialog and loaded three Drafts. It then added the same separate obligation, opened the new tab, removed the separate row there and loaded two Drafts. The removed row's clause stayed linked as supporting in Excel, the Author and Reviewer previews, and the surviving Draft. Each run checked correction handling, independent review, exact edition links and retained workbook bytes. The blank template also loaded three Drafts. No fixture records remained after the Oracle rollback.
+
+The production build, 158 frontend tests and 24 workbook and API checks passed. Chrome verified resizing, new-tab selection transfer, fresh confirmation, direct-route authorization and the 320 px layout. Local HTTPS UAT serves the rebuilt frontend. Native Excel was outside this verification. [Workspace verification](outputs/obligation-workbook-workspace-2026-12-03/verification.json) · [Full-screen dialog](outputs/obligation-workbook-workspace-2026-12-03/generate-obligation-full-screen-desktop.png) · [New-tab workspace](outputs/obligation-workbook-workspace-2026-12-03/generate-obligation-new-tab-desktop.png) · [Phone workspace](outputs/obligation-workbook-workspace-2026-12-03/generate-obligation-new-tab-phone.png)
+
+To repeat both overlap decisions, start the rollback fixture with `APP_ENV=uat`, `CBD_RUN_ORACLE_TESTS=1`, `CBD_OBLIGATION_WORKBOOK_MULTI_QA=1` and `CBD_OBLIGATION_WORKBOOK_OVERLAP_QA=1`. Run `frontend/tests/obligation-workbooks.live.cjs` with the local Playwright runtime, then stop the fixture with Ctrl-C.
+
+### Primary and supporting overlap review
+
+Chrome verified default hiding, bulk selection, explicit addition, acknowledgement and removal on desktop and at 320 px. Removing a separate obligation preserves the citations to that clause from other rows. Removing or editing a selection requires the Author to review the remaining overlaps again. The production build, 158 frontend tests and 24 workbook and API tests passed. Both workbook options loaded three Drafts each in rollback-only Oracle runs with and without an intentional overlap. Local HTTPS UAT serves the rebuilt frontend. Native Excel was outside this verification. [Overlap verification](outputs/obligation-workbook-overlaps-2026-12-03/verification.json) · [Desktop review](outputs/obligation-workbook-overlaps-2026-12-03/generate-obligation-overlap-desktop.png) · [Phone review](outputs/obligation-workbook-overlaps-2026-12-03/generate-obligation-overlap-phone.png)
+
+### Multi-row import recheck
+
+Chrome downloaded the blank and generated workbooks from the portal and tested three primary clauses in each. Their supporting clause counts were two, one and zero. The first upload reported the intentionally incomplete group and left the other groups pending review. The corrected uploads showed each group's citations separately and opened the approved source links. The Author and independent Reviewer saw the same leads. Two came from effective domain owners and the third used active Compliance because the assigned owner had expired.
+
+Each corrected workbook loaded three Drafts after independent review. The Drafts kept their own citations, derived lead, owners and department assessments. The retained upload bytes matched both versions of each workbook. The default backend suite passed 470 tests and the focused workbook and Oracle suite passed 31. Local HTTPS UAT serves the citation fix and the matching frontend. Native Excel was outside this verification. The Oracle fixture passed cleanup with zero remaining test records on `20261203_0058`. [Multi-row verification](outputs/obligation-workbook-multi-row-2026-12-03/verification.json)
+
+To repeat the check, start `scripts/browser_fixture.py` with `APP_ENV=uat`, `CBD_RUN_ORACLE_TESTS=1` and `CBD_OBLIGATION_WORKBOOK_MULTI_QA=1`. Run `frontend/tests/obligation-workbooks.live.cjs` with the local Playwright runtime against port 8011, then stop the fixture with Ctrl-C to roll back.
+
+### Initial supporting-clause verification
+
+The production build, 158 frontend tests, 468 default backend tests and 29 focused workbook and Oracle checks passed at the initial supporting-clause checkpoint. Chrome downloaded both workbooks, checked correction findings and separate citations, and loaded each as a Draft after independent review. [Initial verification report](outputs/obligation-workbook-citations-2026-12-03/verification.json) · [Desktop chooser](outputs/obligation-workbook-citations-2026-12-03/generate-obligation-supporting-desktop.png) · [Phone chooser](outputs/obligation-workbook-citations-2026-12-03/generate-obligation-supporting-phone.png)
+
+### Earlier workbook-generation verification
+
+The production build, 158 frontend tests and 465 default backend tests passed. The focused workbook suite passed 19 tests, including four rollback-only Oracle cases. It verified that a generated workbook can be completed, uploaded, independently validated and loaded as a Draft. Three synthetic Chrome suites checked the downloads, the chooser at 320 px, and the shared upload and layout. Local HTTPS UAT now serves the updated API and matching frontend. [Verification report](outputs/generated-obligation-workbook-2026-12-03/verification.json) · [Desktop chooser](outputs/generated-obligation-workbook-2026-12-03/generate-obligation-workbook-desktop.png) · [Phone chooser](outputs/generated-obligation-workbook-2026-12-03/generate-obligation-workbook-phone.png)
+
+### Earlier end-to-end recheck of both workbook options
+
+Chrome downloaded each workbook from the portal and uploaded a copy with a required value missing. Both imports displayed correction findings. After linked correction, an independent Reviewer validated each batch and the Author loaded one Draft per workbook. The Drafts retained the exact clause, owners and applicability, and the retained workbooks matched the uploaded bytes. The portal rejected early or repeated loads and review by the uploader.
+
+The recheck aligned the import actions with global Author and Reviewer grants, clarified that both downloads can use the same upload dialog, and fixed copied supporting-clause labels containing semicolons. Draft loading rechecks duplicate requirements so independently reviewed batches can retain newly detected duplicates as corrections.
+
+The production build, 158 frontend tests, 466 default backend tests and 27 focused workbook and Oracle checks passed. The real browser fixture reported zero remaining test batches, obligations, source instruments and test users after rollback. Two synthetic Chrome suites covered the chooser, role visibility and upload acknowledgment. The local HTTPS API was restarted and serves the matching bundle. To repeat the browser check, run `frontend/tests/obligation-workbooks.live.cjs` against the `CBD_OBLIGATION_BROWSER_QA=1` rollback fixture on port 8011. [End-to-end verification](outputs/generated-obligation-workbook-2026-12-03/end-to-end-review.json)
+
+## Workspace footer · 3 December 2026
+
+The signed-in workspace uses a compact plum footer with the Compliance by Design mark and the Bank of Maharashtra copyright in separate columns. At phone widths, the text wraps within each column. The footer follows the workspace width, stays at the bottom while scrolling and is hidden when printing.
+
+Rebuild with `npm --prefix frontend run build`. The footer uses the existing API and database schema. To preview it, sign in to local UAT and open **Connected applications**, then resize the window or toggle the navigation sidebar. [Shared workspace layout](frontend/ui/layout.ts) · [Layout regression](frontend/tests/application-design.browser.cjs)
+
+The production build and 158 frontend tests passed. Synthetic Chrome checks covered 23 screens and 80 responsive layouts. They verified the footer at 320, 390 and 1920 px, including the copyright year, sidebar alignment, bottom form controls and print layout. Local HTTPS UAT served the matching index and stylesheet. [Verification report](outputs/workspace-footer-2026-12-03/verification.json) · [Desktop preview](outputs/workspace-footer-2026-12-03/workspace-footer-desktop.png) · [Phone preview](outputs/workspace-footer-2026-12-03/workspace-footer-phone.png)
+
 ## Shimmer loading states · 3 December 2026
 
 A soft plum shimmer shows where content is loading. It covers portal startup, the demo-user picker, slower page navigation, both Quick views, source previews, and server-loaded filter and people choices. The shared loading bar appears after 160 ms and pending dialogs show progress in their header. Saves and same-page refreshes keep the current form or results visible. With reduced motion enabled, placeholders use static shading.
@@ -292,7 +350,7 @@ Local Oracle UAT has both reassignment guards enabled and valid at `20261128_004
 
 ## Obligation lead regulatory department · 28 November 2026
 
-New obligations default their regulatory lead to the approved owner of the regulatory domain. Compliance is the default when the domain has no effective owner. The **Rule** step shows the resulting lead. Leave **Lead regulatory department** blank in Excel to use the default. Existing workbooks with an explicit regulatory department remain valid when the Author has scope for it. Business ownership on current records follows [Department selection and Business owners](#department-selection-and-business-owners--2-december-2026). [Obligation import template](backend/templates/obligation-import-template.xlsx)
+New obligations default their regulatory lead to the approved owner of the regulatory domain. Compliance is the default when the domain has no effective owner. The **Rule** step shows the resulting lead. Current Excel downloads derive the same value from **Regulatory domain**. Earlier workbooks with an explicit regulatory department remain valid when the Author has scope for it. Business ownership on current records follows [Department selection and Business owners](#department-selection-and-business-owners--2-december-2026). [Obligation import template](backend/templates/obligation-import-template.xlsx)
 
 On an approved obligation, open **Owners → Assign / reassign owner**. An Author with scope in both departments can select a proposed lead, confirm its primary Regulatory owner and name a Compliance Reviewer and a separate final Approver. Named recipients see their tasks in **My decisions**. The current lead remains effective during review and owner acceptance. Final approval applies the transfer to the same obligation and retains the old assignments and decisions in history.
 
@@ -967,7 +1025,7 @@ In the desktop icon rail, hover over a group to open its labeled submenu. Click 
 
 Workspace forms and tables use the available width between the page gutters in both desktop drawer states. The instrument and obligation wizards align their forms and action buttons with the page heading. Tables with many columns can scroll within their panels on narrower screens. [Current page margins](#consistent-portal-side-margins--26-november-2026)
 
-The workspace footer stays at the bottom of the viewport on short pages and while scrolling. It follows the workspace width when the drawer is toggled. On phones it wraps when needed, and the end of the page can scroll above it so the final form controls remain accessible. The Bank of Maharashtra copyright notice displays the current year from the browser.
+The workspace footer stays at the bottom of the viewport on short pages and while scrolling. It follows the workspace width when the drawer is toggled. The bottom of a form can scroll above it so the final controls remain accessible. [Current footer design](#workspace-footer--3-december-2026)
 
 Rebuild the frontend with `npm --prefix frontend run build`. This update uses the existing migration head `20261124_0037`. [Navigation state](frontend/core/navigation-state.ts) · [Shared layout styles](frontend/styles/application.css)
 

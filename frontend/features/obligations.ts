@@ -3,7 +3,7 @@ import { referenceRefreshButton, referenceSelect, acceptReferenceSnapshot, refre
 import {customFieldGroup, captureCustom} from '../ui/dropdown-fields.ts';
 import { state } from '../core/state.ts';
 import { api } from '../core/api.ts';
-import { has,covered } from '../core/access.ts';
+import { has,covered,hasOwnGlobalRole } from '../core/access.ts';
 import { approvalRoleLabel, approvalRoute, approvalTemplateLink } from '../core/approval-routing.ts';
 import { detailPolicy,sectionSteps,ownerRoles,stageLabel,obligationReturnPath } from '../core/obligation-detail.ts';
 import { renderObligationDetail } from './obligation-detail.ts';
@@ -87,7 +87,7 @@ function exceptionOverview(counts: Record<string,number> | undefined, query: URL
       <ul class="obligation-exception-cards" role="list">${cards}</ul>
     </section>`;
   }).join('');
-  const importHelp=!state.identity.acting_for && covered(null,['AUTHOR','REVIEWER'])
+  const importHelp=hasOwnGlobalRole('AUTHOR','REVIEWER')
     ? ' For legacy workbook issues, open '+link('obligations/imports','Import obligations')+'.'
     : '';
   return pageHelp('Understanding findings',
@@ -161,7 +161,7 @@ export async function obligationsPage(identifier,query=new URLSearchParams()) {
   ]);
   return `<div class="obligation-register">`+
     (report?exceptionOverview(response.finding_counts,query):workspaceHeading(
-      (has('AUTHOR')?link('obligations/new','Add obligation','btn primary'):'')+(has('AUTHOR','REVIEWER')?link('obligations/imports','Import obligations','btn'):'')+obligationExportButton())+
+      (has('AUTHOR')?link('obligations/new','Add obligation','btn primary'):'')+(hasOwnGlobalRole('AUTHOR','REVIEWER')?link('obligations/imports','Import obligations','btn'):'')+obligationExportButton())+
       workspaceTabs('register',query))+
     `<form id="view-filter" class="obligation-register-filters" data-reference-toolbar aria-label="${report?'Exception report filters':'Register filters'}">
       <div class="obligation-register-filter-heading">
