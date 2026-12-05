@@ -28,7 +28,7 @@ FIELDS={
   ('compliance_reviewer_user_id','Compliance reviewer',True,'Choose an independent reviewer with access to the default lead department shown for your domain in References.','Choose from Choices'),
   ('effective_from','Effective from',True,'Use an Excel date, DD/MM/YYYY or YYYY-MM-DD.','01/11/2026'),
   ('effective_to','End date (first day it no longer applies)',False,'Optional. This date is excluded from the effective period and must be later than Effective from.',''),
-  ('next_review_date','Next obligation review',True,'Use a date on or after Effective from.','01/02/2027'),
+  ('next_review_date','Next review of the whole obligation',True,'Enter one date for this obligation. Review what the bank must do and who owns the requirement. Use a date on or after Effective from.','30/06/2027'),
   ('testing_required_flag','Testing required',False,'Choose Yes or No. Blank means No.','No'),
   ('certification_required_flag','Certification required',False,'Choose Yes or No. Blank means No.','No'),
   ('reporting_required_flag','Reporting required',False,'Choose Yes or No. Blank means No.','No'),
@@ -52,7 +52,7 @@ FIELDS={
   ('applicability_status','Applicability',True,'Choose Applies, Applies to some activities or Does not apply — exclusion proposed.','Applies to some activities'),
   ('basis','Why have you made this decision?',False,'Optional for Applies. If you enter a reason, use at least 10 characters. For Applies to some activities, enter at least 10 characters explaining why only those activities are covered. For Does not apply — exclusion proposed, enter at least 20 characters explaining why the department is outside the requirement.','The requirement covers online onboarding only. Branch staff follow a separate rule.'),
   ('conditions','Which activities are included, and which are excluded?',False,'Required for Applies to some activities. Describe what is included and excluded in at least 10 characters.','Online account applications are included. Applications submitted at a branch are excluded from this assessment.'),
-  ('next_review_date','Next assessment review',True,'Use a date on or after the obligation Effective from.','01/02/2027'),
+  ('next_review_date','Next review of applicability to this department',True,'Enter a date for this assessment row. Check whether the requirement still applies to this department and which activities it covers. Use a date on or after the obligation’s Effective from date.','31/03/2027'),
  ],
 
 }
@@ -65,7 +65,7 @@ GUIDANCE_SHEETS={'How to fill','Example','Choices','References'}
 HISTORICAL_OUTCOME_GUIDE = (
     'Record completed periods',
     'Leave Historical outcome blank or choose COMPLETED. Enter the original outcome, completion date and accepted '
-    'Evidence vault code or approved HTTPS proof URL with SHA-256.',
+    'Evidence vault code or approved HTTPS proof URL with SHA-256. To attach a PDF after approval, leave all proof fields blank and use Upload historical proof in the preview.',
 )
 HISTORICAL_ASSIGN_GUIDE = (
     'Assign work still due',
@@ -171,12 +171,12 @@ def canonical_header(sheet,value):
                'requirement':'statement','internal interpretation':'internal_interpretation','criticality':'criticality',
                'breach consequence':'breach_consequence','evidence requirement':'evidence_standard',
                'effective to (exclusive)':'effective_to','accountable business department':'business_owner_unit_id',
-               'lead regulatory department':'regulatory_owner_unit_id'}.get(value,value)
+               'lead regulatory department':'regulatory_owner_unit_id','next obligation review':'next_review_date'}.get(value,value)
     if sheet=='Owners':
         value={'owner role':'owner_role','primary owner':'primary_owner_flag'}.get(value,value)
     if sheet=='Applicability':
         value={'process':'process_id','process limit':'process_id','assessment basis / justification':'basis',
-               'applicable component / limitations':'conditions'}.get(value,value)
+               'applicable component / limitations':'conditions','next assessment review':'next_review_date'}.get(value,value)
     return next((key for key,name,*_ in FIELDS[sheet] if value in {key.casefold(),name.casefold()}),value)
 
 

@@ -465,6 +465,7 @@ migration_row = table("migration_row", fk("batch_id", "migration_batch"), string
     col("row_number", sa.Integer()), string("source_system", 100), string("legacy_id", 250),
     text("source_payload"), string("validation_status", 40, default="'PENDING'"), text("validation_errors", True),
     string("target_entity_type", 60, True), string("target_entity_id", 36, True), time("loaded_at", True),
+    fk("proof_document_id", "document", True),
     unique("source_system", "legacy_id"), unique("batch_id", "sheet_name", "row_number"),
     check("migration_row_number", "row_number > 0"))
 historical_compliance = table("historical_compliance",
@@ -474,13 +475,16 @@ historical_compliance = table("historical_compliance",
     string("original_signoff", 500, True), text("original_result"), fk("evidence_id", "evidence_item", True),
     string("repository_uri", 1000, True), string("file_hash", 256, True), fk("verified_by", "user"),
     time("verified_at"), text("review_reason"),
+    fk("proof_document_id", "document", True),
     unique("migration_row_id"), unique("source_system", "legacy_reference"),
     unique("obligation_id", "org_unit_id", "period_from", "period_to"),
     check("history_disposition", "disposition IN ('VERIFIED','OUTSTANDING')"),
-    check("history_proof", "(evidence_id IS NULL OR repository_uri IS NULL) AND "
-        "(repository_uri IS NULL OR file_hash IS NOT NULL)"),
-    check("verified_history_proof", "disposition <> 'VERIFIED' OR "
-        "(completed_on IS NOT NULL AND completed_on >= period_to AND (evidence_id IS NOT NULL OR repository_uri IS NOT NULL))"))
+    check("history_proof_source", "(evidence_id IS NULL OR repository_uri IS NULL) AND "
+        "(proof_document_id IS NULL OR (disposition = 'VERIFIED' AND evidence_id IS NULL AND repository_uri IS NULL)) AND "
+        "((repository_uri IS NULL AND proof_document_id IS NULL) OR file_hash IS NOT NULL)"),
+    check("history_verified_proof", "disposition <> 'VERIFIED' OR "
+        "(completed_on IS NOT NULL AND completed_on >= period_to AND "
+        "(evidence_id IS NOT NULL OR repository_uri IS NOT NULL OR proof_document_id IS NOT NULL))"))
 sa.Index("ix_cbd_hist_comp_scope", historical_compliance.c.org_unit_id, historical_compliance.c.obligation_id)
 application_link = master("application_link", 40, string("url", 1000, True), text("description"))
 id_counter = table("id_counter", string("entity_type", 60), string("prefix", 40),

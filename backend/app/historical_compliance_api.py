@@ -17,6 +17,8 @@ class Review(Input):
     row_ids: list[Annotated[str, Field(min_length=1, max_length=36)]] = Field(min_length=1, max_length=service.MAX_ROWS)
     decision: Literal['VERIFY', 'RETURN']
     reason: str = Field(min_length=10, max_length=4000)
+    proof_documents: dict[Annotated[str, Field(min_length=1, max_length=36)],
+                          Annotated[str, Field(min_length=1, max_length=36)]] = Field(default_factory=dict, max_length=service.MAX_ROWS)
 
 
 def register_historical_compliance(app, get_db, current):
@@ -66,6 +68,20 @@ def register_historical_compliance(app, get_db, current):
     def historical_import_review(batch_id: str, payload: Review, request: Request,
                                  db=Depends(get_db), actor=Depends(current)):
         return service.review(db, actor, batch_id, payload, request.app.state.settings.storage)
+
+    @app.post(BASE + '/imports/{batch_id}/rows/{row_id}/proof', status_code=201)
+    def historical_proof_upload(batch_id: str, row_id: str, request: Request, file: UploadFile = File(...),
+                                db=Depends(get_db), actor=Depends(current)):
+        service.require(actor, 'AUTHOR')
+        limits, _ = upload_policy.configuration(db)
+        content = upload_policy.read_file(file, limits.evidence_mib)
+        return service.upload_proof(db, actor, batch_id, row_id, file.filename or '', content,
+                                    request.app.state.settings.storage)
+
+    @app.get(BASE + '/imports/{batch_id}/rows/{row_id}/proof')
+    def historical_proof_download(batch_id: str, row_id: str, request: Request, db=Depends(get_db), actor=Depends(current)):
+        path, filename = service.download_proof(db, actor, batch_id, row_id, request.app.state.settings.storage)
+        return FileResponse(path, filename=filename, media_type='application/pdf', headers=PRIVATE)
 
     @app.get(BASE + '/obligations/{obligation_id}')
     def historical_obligation_results(obligation_id: str, db=Depends(get_db), actor=Depends(current)):

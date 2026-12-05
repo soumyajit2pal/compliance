@@ -24,7 +24,7 @@ from .bank_time import today
 from .events import audit, new_id, now
 from .import_choices import department_choices, resolve_department
 from .migration_work import has_global_role
-from .source_documents import preserve_bytes
+from .source_documents import inspect_source, preserve_bytes
 from .storage import readable_filename, stored_path
 
 SHEET = 'Historical compliance'
@@ -62,6 +62,8 @@ FINAL = ('VERIFIED', 'OUTSTANDING')
 CORRECTABLE = (CORRECTION, RETURNED)
 APPROVED_SCOPE = ('APPLICABLE', 'PARTIALLY_APPLICABLE')
 OUTSTANDING_WORK = 'Remove this Excel row and use Assign work on the approved obligation for work that is still due.'
+PROOF_FIELDS = ('evidence_code', 'repository_uri', 'file_hash')
+PROOF_LABELS = frozenset(FIELDS[key] for key in PROOF_FIELDS)
 
 
 def require(actor, *roles):
@@ -192,7 +194,7 @@ def _template_book(departments=()):
         'Use the same legacy reference shown in the validation preview when correcting a row.',
         'Enter both dates in YYYY-MM-DD or DD/MM/YYYY format. Use the same date for a one-day event.',
         'Leave Historical outcome blank or choose COMPLETED. Enter the original completion date and a short outcome. Enter any original sign-off reference.',
-        'Provide an accepted portal evidence code or an authorised HTTPS proof URL and SHA-256.',
+        'Provide an accepted Evidence vault code or an authorised HTTPS proof URL and SHA-256. To attach a PDF in the Historical compliance preview, leave all three proof fields blank.',
         'Portal evidence must be current and cover the exact department and period. Compliance opens and checks externally held proof.',
         'Use Assign work on the approved obligation for work that is still due.',
         'Upload creates a preview. An independent Compliance Reviewer verifies or returns rows before they enter the record.',
@@ -337,7 +339,8 @@ def safe_repository_uri(value):
         return False
 
 
-def normalise(row_number, row, *, linked=False, allow_blank_department=False, allow_legacy_outstanding=False):
+def normalise(row_number, row, *, linked=False, allow_blank_department=False, allow_legacy_outstanding=False,
+              uploaded_pdf=False):
     fields = LINKED_FIELDS if linked else FIELDS
     values = {key: _text(row.get(key)) for key in fields}
     findings = []
@@ -392,14 +395,17 @@ def normalise(row_number, row, *, linked=False, allow_blank_department=False, al
             add('period_to', 'Verify completion only for a reporting period that has ended.')
         if not completed or completed > day or end and completed < end:
             add('completed_on', 'Enter the actual completion date on or after the period end and on or before today.')
-        evidence, url, digest = (values[key] for key in ('evidence_code', 'repository_uri', 'file_hash'))
-        if evidence and (url or digest):
+        evidence, url, digest = (values[key] for key in PROOF_FIELDS)
+        if uploaded_pdf:
+            if evidence or url or digest:
+                add('evidence_code', 'Clear the Excel proof fields before using an uploaded PDF.')
+        elif evidence and (url or digest):
             add('evidence_code', 'Enter only the Evidence vault code, or clear it and use a proof URL and hash.')
         elif not evidence:
             if not safe_repository_uri(url):
-                add('repository_uri', 'Enter an approved HTTPS proof URL without embedded credentials, or use an Evidence vault code.')
+                add('repository_uri', 'Use Upload historical proof in the preview, enter an Evidence vault code, or provide an approved HTTPS proof URL and SHA-256.')
             if not re.fullmatch(r'[0-9a-f]{64}', digest):
-                add('file_hash', 'Enter the 64-character SHA-256 of the original file at the repository link.')
+                add('file_hash', 'The portal calculates SHA-256 for an uploaded PDF. If using a proof URL, enter the 64-character SHA-256 of the file at the link.')
     elif values['disposition'] == 'OUTSTANDING':
         for key in ('completed_on', 'original_signoff', 'evidence_code', 'repository_uri', 'file_hash'):
             if row.get(key) is not None and _text(row[key]):
@@ -782,6 +788,12 @@ def _reconcile_references(workbook, candidates=(), *, linked=False, correction=F
                 values['legacy_reference'] = saved
                 if profile.get('legacy_reference_generated'):
                     values['legacy_reference_generated'] = True
+            if (not linked and row.get('proof_document_id') and values['disposition'] == 'COMPLETED'
+                    and not any(_text(source[number].get(key)) for key in PROOF_FIELDS)
+                    and _history_identity(values, linked=False) == _history_identity(profile, linked=False)):
+                values.update(proof_document_id=row['proof_document_id'], file_hash=profile['file_hash'],
+                              obligation_id=profile['obligation_id'])
+                findings[:] = [issue for issue in findings if issue['field'] not in PROOF_LABELS]
         elif correction and (not linked or _history_identity(values, linked=True) in by_identity):
             values['unmatched_correction'] = True
             findings.append(finding(number, 'legacy_reference',
@@ -918,6 +930,15 @@ def stage(db, actor, filename, content, source_system, storage, replaces_batch_i
     for number, values, findings in prepared:
         if not findings:
             values, findings = _mapped(db, actor, number, values, system)
+        if not findings and (document_id := values.get('proof_document_id')):
+            try:
+                document = _attached_document(db, document_id, values['org_unit_id'])
+                _checked_document_path(document, storage, values['file_hash'])
+            except HTTPException as error:
+                if error.status_code not in {404, 409}:
+                    raise
+                findings.append(finding(number, None, str(error.detail),
+                                        action='Use Replace historical proof to upload a readable PDF.'))
         records.append((number, values, findings))
 
     supported = [record for record in records if record[1]['disposition'] != 'OUTSTANDING']
@@ -943,6 +964,7 @@ def stage(db, actor, filename, content, source_system, storage, replaces_batch_i
     for number, values, findings in records:
         db.execute(source_rows.insert().values(id=new_id(), batch_id=batch_id, sheet_name=SHEET, row_number=number,
             source_system=f'HIST-STAGED:{batch_id}', legacy_id=str(number), source_payload=json.dumps(sources[number], default=str),
+            proof_document_id=values.get('proof_document_id'),
             validation_status=CORRECTION if findings else ELIGIBLE,
             validation_errors=json.dumps({**values, 'findings': findings}, default=str)))
     preserve_bytes(db, storage, batch_id, filename, content, staging=True)
@@ -1001,15 +1023,40 @@ def template_options(db, actor, query):
     return {'items': result}
 
 
-def _review_values(db, actor, row, system, *, storage=None, allow_legacy_outstanding=False):
+def _attached_document(db, document_id, unit_id):
+    document = repository.one(db, m.document, document_id)
+    if (document['owner_unit_id'] != unit_id or document['storage_uri'] != 'portal://' + document_id
+            or document['content_type'] != 'application/pdf'
+            or not re.fullmatch(r'[0-9a-f]{64}', document['file_hash'] or '')):
+        raise HTTPException(409, 'The uploaded historical proof no longer matches this row.')
+    return document
+
+
+def _checked_document_path(document, storage, expected_hash):
+    path = stored_path(storage, document['id'], document['file_name'])
+    if not path.is_file():
+        raise HTTPException(404, 'The uploaded historical proof is unavailable.')
+    with path.open('rb') as content:
+        valid = hashlib.file_digest(content, 'sha256').hexdigest() == expected_hash == document['file_hash']
+    if not valid:
+        raise HTTPException(409, 'The uploaded historical proof failed its SHA-256 integrity check.')
+    return path
+
+
+def _review_values(db, actor, row, system, *, storage=None, allow_legacy_outstanding=False, attaching_pdf=False):
     profile = _profile(row)
     raw = json.loads(row['source_payload'])
+    document_id = row.get('proof_document_id')
     linked = 'import_reference' in raw
     number = row['row_number']
     if profile.get('org_unit_id') and profile.get('department_code'):
         raw['department_code'] = profile['department_code']
     values, findings = normalise(number, raw, linked=linked,
-        allow_legacy_outstanding=allow_legacy_outstanding and profile.get('disposition') == 'OUTSTANDING')
+        allow_legacy_outstanding=allow_legacy_outstanding and profile.get('disposition') == 'OUTSTANDING',
+        uploaded_pdf=attaching_pdf or bool(document_id))
+    if document_id and not attaching_pdf:
+        values.update(proof_document_id=document_id, file_hash=profile.get('file_hash'),
+                      obligation_id=profile['obligation_id'])
     if profile.get('org_unit_id'):
         values.update(org_unit_id=profile['org_unit_id'], department_name=profile.get('department_name'))
     if profile.get('legacy_reference'):
@@ -1025,11 +1072,25 @@ def _review_values(db, actor, row, system, *, storage=None, allow_legacy_outstan
         values.update(obligation_code=obligation['code'], obligation_version=obligation['version_number'])
     if not findings:
         values, findings = _mapped(db, actor, number, values, system, storage=storage, linked=linked)
+    if not findings and document_id and not attaching_pdf:
+        try:
+            document = _attached_document(db, document_id, values['org_unit_id'])
+            if storage is not None:
+                if document['uploaded_by'] in actor.parties:
+                    raise HTTPException(403, 'An independent Compliance Reviewer must verify the uploaded PDF.')
+                _checked_document_path(document, storage, profile.get('file_hash'))
+            values['file_hash'] = document['file_hash']
+        except HTTPException as error:
+            if error.status_code not in {404, 409}:
+                raise
+            findings.append(finding(number, None, str(error.detail), linked=linked,
+                                    action='Use Replace historical proof to upload a readable PDF.'))
     return values, findings
 
 
 def _same_proof_scope(values, profile):
-    return all(values.get(key) == profile.get(key) for key in ('obligation_id', 'org_unit_id', 'evidence_id', 'file_hash'))
+    return all(values.get(key) == profile.get(key) for key in
+               ('obligation_id', 'org_unit_id', 'evidence_id', 'proof_document_id', 'file_hash'))
 
 
 def _review_rows(db, actor, batch):
@@ -1078,6 +1139,85 @@ def _review_rows(db, actor, batch):
     return resolved
 
 
+def _proof_upload_candidate(row, profile):
+    if (row['validation_status'] not in CORRECTABLE or row['target_entity_id']
+            or profile.get('disposition') != 'COMPLETED'):
+        return False
+    if row.get('proof_document_id'):
+        return True
+    raw = json.loads(row['source_payload'])
+    return (not any(_text(raw.get(key)) for key in PROOF_FIELDS)
+            and all(issue['field'] in PROOF_LABELS for issue in profile.get('findings', [])))
+
+
+def _proof_upload_obligation(db, actor, row, profile):
+    if not _proof_upload_candidate(row, profile):
+        return None
+    if profile.get('import_reference'):
+        obligation = _find(db, m.compliance_obligation,
+                           m.compliance_obligation.c.id == profile.get('obligation_id'))
+        return obligation if obligation and obligation['approval_status'] == 'APPROVED' else None
+    try:
+        return _approved_obligation(db, actor, profile['obligation_code'], profile['obligation_version'])
+    except HTTPException as error:
+        if error.status_code not in {403, 404}:
+            raise
+        return None
+
+
+def _proof_row(db, batch_id, row_id):
+    row = _find(db, m.migration_row, sa.and_(m.migration_row.c.id == row_id, m.migration_row.c.batch_id == batch_id))
+    if not row or row['sheet_name'] != SHEET:
+        raise HTTPException(404, 'Historical compliance row not found.')
+    return row
+
+
+def upload_proof(db, actor, batch_id, row_id, filename, content, storage):
+    require(actor, 'AUTHOR')
+    batch = _batch(db, batch_id, lock=True)
+    if batch['uploaded_by'] != actor.id:
+        raise HTTPException(403, 'Ask the original uploading Author to attach the historical proof.')
+    row = _proof_row(db, batch_id, row_id)
+    profile = _profile(row)
+    if not _proof_upload_candidate(row, profile):
+        raise HTTPException(409, 'Attach a PDF to a completed row with blank Excel proof fields. Compliance must return a pending PDF before it can be replaced.')
+    if profile.get('obligation_id'):
+        _require_source_access(db, actor, profile['obligation_id'])
+    notes = _notes(batch)
+    values, findings = _review_values(db, actor, row, notes['source_system'], attaching_pdf=True)
+    if findings:
+        raise HTTPException(409, findings[0]['message'])
+    _retained_workbook_path(batch, storage)
+
+    ready = [(other['row_number'], _profile(other), []) for other in _review_rows(db, actor, batch)
+             if other['id'] != row_id and other['validation_status'] == ELIGIBLE]
+    ready.append((row['row_number'], {**values, 'period_from': values['period_from'].isoformat(),
+                                    'period_to': values['period_to'].isoformat()}, []))
+    if row['row_number'] in _duplicate_periods(ready):
+        raise HTTPException(409, 'Resolve the overlap with another completed row for this department and period first.')
+
+    if not filename.lower().endswith('.pdf'):
+        raise HTTPException(422, 'Choose a PDF file for historical proof.')
+    details = inspect_source(filename, content)
+    classification = _find(db, m.confidentiality_class, sa.and_(m.confidentiality_class.c.code == 'INTERNAL',
+                                                               m.confidentiality_class.c.active_flag == 1))
+    if not classification:
+        raise HTTPException(503, 'The Internal document classification is unavailable. Contact a portal administrator.')
+    document_id = new_id()
+    preserve_bytes(db, storage, document_id, details['file_name'], content)
+    db.execute(m.document.insert().values(id=document_id, storage_uri='portal://' + document_id,
+        owner_unit_id=values['org_unit_id'], confidentiality_class_id=classification['id'],
+        uploaded_by=actor.id, uploaded_at=now(), **details))
+    values.update(proof_document_id=document_id, file_hash=details['file_hash'], findings=[])
+    _save_row(db, row_id, ELIGIBLE, values, proof_document_id=document_id)
+    _rollup(db, batch_id, notes)
+    audit(db, actor, 'historical_compliance_import', batch_id, 'PROOF_UPLOADED',
+          old={'document_id': row.get('proof_document_id')},
+          new={'migration_row_id': row_id, 'document_id': document_id, 'sha256': details['file_hash'],
+               'obligation_id': values['obligation_id'], 'org_unit_id': values['org_unit_id']})
+    return {'id': document_id, 'file_hash': details['file_hash']}
+
+
 def review(db, actor, identifier, payload, storage):
     require(actor, 'REVIEWER')
     batch = _batch(db, identifier, lock=True)
@@ -1091,6 +1231,9 @@ def review(db, actor, identifier, payload, storage):
     rows = [row for row in _review_rows(db, actor, batch) if row['id'] in selected]
     if len(rows) != len(selected) or any(row['validation_status'] != ELIGIBLE for row in rows):
         raise HTTPException(409, 'Some rows are no longer ready for review. Refresh and select the pending rows.')
+    if getattr(payload, 'proof_documents', {}) != {row['id']: row['proof_document_id'] for row in rows
+                                                   if row.get('proof_document_id')}:
+        raise HTTPException(409, 'The historical proof changed. Refresh the preview and open the current PDF before deciding.')
     profiles = [_profile(row) for row in rows]
     for obligation_id in {profile['obligation_id'] for profile in profiles}:
         _require_source_access(db, actor, obligation_id)
@@ -1138,7 +1281,8 @@ def review(db, actor, identifier, payload, storage):
                     period_from=values['period_from'], period_to=values['period_to'], disposition=disposition,
                     completed_on=values['completed_on'],
                     original_result=values['original_result'], original_signoff=values['original_signoff'] or None,
-                    evidence_id=values.get('evidence_id'), repository_uri=values['repository_uri'] or None,
+                    evidence_id=values.get('evidence_id'), proof_document_id=values.get('proof_document_id'),
+                    repository_uri=values['repository_uri'] or None,
                     file_hash=values['file_hash'] or None, verified_by=actor.id, verified_at=stamp, review_reason=payload.reason))
                 _save_row(db, row['id'], disposition, {**values, 'findings': [], **decision},
                           target_entity_type='historical_compliance', target_entity_id=target, loaded_at=stamp)
@@ -1178,6 +1322,47 @@ def _read_proof(db, actor, evidence_id, repository_uri):
                 'repository_uri': uri if safe_repository_uri(uri) else None}
     return {'evidence_id': None, 'evidence_code': None, 'evidence_downloadable': False,
             'repository_uri': repository_uri if safe_repository_uri(repository_uri) else None}
+
+
+def _attached_proof(db, batch_id, row_id, document_id, unit_id):
+    if not document_id:
+        return None
+    try:
+        document = _attached_document(db, document_id, unit_id)
+    except HTTPException as error:
+        if error.status_code not in {404, 409}:
+            raise
+        return None
+    uploader = repository.one(db, m.user, document['uploaded_by'])
+    return {'id': document_id, 'file_name': document['file_name'], 'uploaded_at': document['uploaded_at'],
+            'uploaded_by_name': uploader['full_name'],
+            'download_path': f'/api/historical-compliance/imports/{batch_id}/rows/{row_id}/proof'}
+
+
+def download_proof(db, actor, batch_id, row_id, storage):
+    _batch(db, batch_id)
+    row = _proof_row(db, batch_id, row_id)
+    document_id = row.get('proof_document_id')
+    if not document_id:
+        raise HTTPException(404, 'There is no PDF attached to this historical row.')
+    if row['target_entity_type'] == 'historical_compliance' and row['target_entity_id']:
+        historical = repository.one(db, m.historical_compliance, row['target_entity_id'])
+        _read_history_scope(db, actor, historical)
+        if document_id != historical['proof_document_id']:
+            raise HTTPException(409, 'The uploaded historical proof no longer matches the retained decision.')
+        unit_id, fingerprint = historical['org_unit_id'], historical['file_hash']
+    else:
+        require(actor, 'AUTHOR', 'REVIEWER')
+        profile = _profile(row)
+        if not profile.get('obligation_id'):
+            raise HTTPException(404, 'The attached proof is unavailable for this obligation revision.')
+        _require_source_access(db, actor, profile['obligation_id'])
+        unit_id, fingerprint = profile['org_unit_id'], profile['file_hash']
+    document = _attached_document(db, document_id, unit_id)
+    path = _checked_document_path(document, storage, fingerprint)
+    audit(db, actor, 'historical_compliance_import', batch_id, 'PROOF_DOWNLOADED',
+          new={'migration_row_id': row_id, 'document_id': document_id})
+    return path, document['file_name']
 
 
 def _work_context(db, actor, historical, original):
@@ -1253,16 +1438,19 @@ def assignment_context(db, actor, identifier):
     return _work_context(db, actor, historical, obligation)
 
 
-def _published_record(db, actor, historical, original, profile, source_system):
+def _published_record(db, actor, historical, original, source, batch):
+    profile = _profile(source)
     unit = repository.one(db, m.organisational_unit, historical['org_unit_id'])
     who = repository.one(db, m.user, historical['verified_by'])
     proof = _read_proof(db, actor, historical['evidence_id'], historical['repository_uri'])
+    proof['attached_proof'] = _attached_proof(db, batch['id'], source['id'], historical.get('proof_document_id'),
+                                              historical['org_unit_id'])
     work = _work_context(db, actor, historical, original)
     return {**historical, **proof, **work, 'obligation_id': original['id'],
             'file_hash': historical['file_hash'] if not historical['evidence_id'] or proof['evidence_id'] else None,
             'assignment_obligation_id': work['assignment_obligation_id'],
             'legacy_reference': profile.get('legacy_reference', historical['legacy_reference']),
-            'source_system': source_system,
+            'source_system': _notes(batch).get('source_system'),
             'obligation_code': original['code'], 'obligation_title': original['title'],
             'obligation_version': original['version_number'],
             'department_code': unit['code'], 'department_name': unit['name'],
@@ -1282,11 +1470,11 @@ def history_detail(db, actor, identifier):
             continue
         source = repository.one(db, m.migration_row, row['migration_row_id'])
         batch = _batch(db, source['batch_id'])
-        items.append(_published_record(db, actor, row, original, _profile(source), _notes(batch).get('source_system')))
+        items.append(_published_record(db, actor, row, original, source, batch))
     return {'items': items}
 
 
-def _row_view(db, actor, row):
+def _row_view(db, actor, row, *, can_attach=False):
     profile = _profile(row)
     # The row may contain malformed or credential-bearing links. Retain the
     # workbook unchanged but do not expose them as actionable URLs in the preview.
@@ -1308,6 +1496,13 @@ def _row_view(db, actor, row):
         issue = finding(row['row_number'], None, 'Ask a Compliance Reviewer with access to the cited source to view or verify this row.')
         return {**details, 'review_available': False, 'target_id': None, 'findings': [issue]}
     proof = _read_proof(db, actor, profile.get('evidence_id'), profile.get('repository_uri'))
+    document_id = row.get('proof_document_id') if profile.get('obligation_id') else None
+    proof['attached_proof'] = _attached_proof(db, row['batch_id'], row['id'], document_id, profile.get('org_unit_id'))
+    upload_obligation = _proof_upload_obligation(db, actor, row, profile) if can_attach else None
+    details['can_upload_proof'] = upload_obligation is not None
+    if upload_obligation:
+        details.update(obligation_id=upload_obligation['id'], obligation_title=upload_obligation['title'],
+                       obligation_code=upload_obligation['code'], obligation_version=upload_obligation['version_number'])
     if profile.get('evidence_code') and not profile.get('evidence_id'):
         proof['evidence_code'] = profile['evidence_code']
     if profile.get('evidence_id') and not proof['evidence_id']:
@@ -1318,7 +1513,8 @@ def _row_view(db, actor, row):
 def preview(db, actor, identifier):
     require(actor, 'AUTHOR', 'REVIEWER')
     batch = _batch(db, identifier)
-    rows = [_row_view(db, actor, row) for row in _review_rows(db, actor, batch)]
+    can_attach = batch['uploaded_by'] == actor.id and has_global_role(actor, 'AUTHOR')
+    rows = [_row_view(db, actor, row, can_attach=can_attach) for row in _review_rows(db, actor, batch)]
     return {
         'batch': _batch_view(batch),
         'rows': rows,

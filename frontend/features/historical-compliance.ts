@@ -17,6 +17,13 @@ export const historicalCompliancePath = 'obligations/imports?history=1';
 type Finding = { field?: string; message: string; cell?: string; action?: string };
 type ReviewDecision = 'VERIFY' | 'RETURN';
 type RowStatus = 'AWAITING_OBLIGATION_APPROVAL' | 'REVIEW_PENDING' | 'CORRECTION_REQUIRED' | 'RETURNED' | 'VERIFIED' | 'OUTSTANDING' | 'REPLACED';
+type AttachedProof = {
+  id: string;
+  file_name: string;
+  uploaded_at: string;
+  uploaded_by_name?: string | null;
+  download_path: string;
+};
 type Batch = {
   id: string;
   code: string;
@@ -53,6 +60,7 @@ export type HistoricalComplianceItem = {
   evidence_id?: string | null;
   evidence_downloadable?: boolean;
   repository_uri?: string | null;
+  attached_proof?: AttachedProof | null;
   file_hash?: string | null;
   verified_at?: string | null;
   reviewer_name?: string | null;
@@ -68,6 +76,7 @@ type ImportRow = Omit<HistoricalComplianceItem, 'disposition'> & {
   row_number: number;
   validation_status: RowStatus;
   review_available?: boolean;
+  can_upload_proof?: boolean;
   disposition?: 'COMPLETED' | 'OUTSTANDING' | null;
   reviewed_at?: string | null;
   findings?: Finding[];
@@ -124,10 +133,20 @@ function proofLinks(item: HistoricalComplianceItem | ImportRow) {
       }
     } catch { /* Skip malformed links in retained rows. */ }
   }
+  const attached = item.attached_proof;
+  let attachedFile = '';
+  if (attached) {
+    const path = attached.download_path;
+    const download = /^\/api\/historical-compliance\/imports\/[\w-]+\/rows\/[\w-]+\/proof$/.test(path)
+      ? `<a class="text-link" href="${esc(path)}" download>${esc('Download historical proof · ' + attached.file_name)}</a>`
+      : esc(attached.file_name);
+    const metadata = [attached.uploaded_by_name, attached.uploaded_at && dateTime(attached.uploaded_at)].filter(Boolean).join(' · ');
+    attachedFile = download + (metadata ? `<div class="muted">${esc(metadata)}</div>` : '');
+  }
   const fingerprint = item.file_hash
     ? `<details><summary>Proof fingerprint (SHA-256)</summary><code>${esc(item.file_hash)}</code></details>`
     : '';
-  return [retainedFile, repository, fingerprint].filter(Boolean).join('<br>') || '—';
+  return [attachedFile, retainedFile, repository, fingerprint].filter(Boolean).join('<br>') || '—';
 }
 
 function workLink(item: HistoricalComplianceItem) {
@@ -188,8 +207,10 @@ function isReviewable(row: ImportRow) {
 }
 
 function importRowCells(row: ImportRow, canReview: boolean) {
+  const documentId = row.attached_proof?.id;
   const checkbox = canReview && isReviewable(row)
-    ? `<input type="checkbox" name="review_row" value="${esc(row.id)}" aria-label="${esc('Select row ' + row.row_number + (row.legacy_reference ? ', ' + row.legacy_reference : ''))}">`
+    ? `<input type="checkbox" name="review_row" value="${esc(row.id)}" aria-label="${esc('Select row ' + row.row_number + (row.legacy_reference ? ', ' + row.legacy_reference : ''))}"
+        ${documentId ? `data-proof-document="${esc(documentId)}"` : ''}>`
     : '';
   const source = row.obligation_code ? [row.obligation_code, row.obligation_version == null ? '' : 'v' + versionLabel(row.obligation_version)].filter(Boolean).join(' · ') : '';
   const obligationTitle = row.obligation_title || row.obligation_code;
@@ -202,13 +223,19 @@ function importRowCells(row: ImportRow, canReview: boolean) {
   const work = row.validation_status === 'OUTSTANDING' && row.target_id
     ? workLink({...row, id: row.target_id, disposition: 'OUTSTANDING'})
     : '';
+  const proofAction = row.can_upload_proof ? button('historical-proof-upload',
+    row.attached_proof ? 'Replace historical proof' : 'Upload historical proof',
+    `data-row="${esc(row.id)}" data-row-number="${esc(row.row_number)}" data-reference="${esc(row.legacy_reference || row.import_reference)}"
+     data-obligation="${esc([row.obligation_title, source].filter(Boolean).join(' · '))}"
+     data-department="${department(row)}" data-period="${reportingPeriod(row)}" data-file-name="${esc(row.attached_proof?.file_name)}"`,
+    'small') : '';
   return [
     `${checkbox} <strong>Row ${esc(row.row_number)}</strong>${row.legacy_reference ? `<div class="muted">Legacy reference <code>${esc(row.legacy_reference)}</code>${row.legacy_reference_generated ? ' · Generated' : ''}</div>` : ''}${
       row.import_reference ? `<div class="muted">Import reference <code>${esc(row.import_reference)}</code></div>` : ''}`,
     `${obligationLabel}${source ? `<div class="muted">${esc(source)}</div>` : ''}<div>${department(row)}</div>`,
     reportingPeriod(row),
     status,
-    `${workbookFindings(row)}<details><summary>View proof and decision</summary>${complianceProof(row)}</details>${work}`,
+    `${workbookFindings(row)}<details><summary>View proof and decision</summary>${complianceProof(row)}</details>${proofAction}${work}`,
   ];
 }
 
@@ -238,7 +265,7 @@ function importPreview({batch, rows, permissions}: BatchPreview, query: URLSearc
   return link(historicalCompliancePath, '← Historical compliance imports', 'back-link') +
     heading(batch.source_file, batch.code + ' · ' + batch.source_system, headingActions) +
     (batch.obligation_import_batch_id ? note('These rows came from ' + link('obligations/imports?' + new URLSearchParams({batch: batch.obligation_import_batch_id}), 'the obligation workbook') +
-      '. Proof can be reviewed after the linked obligation revision is approved.') : '') +
+      '. Attach PDF proof after the exact linked obligation revision is approved. Compliance reviews the proof separately.') : '') +
     (batch.replaces_batch_id ? note('Corrects ' + link(historicalComplianceBatchPath(batch.replaces_batch_id), 'an earlier upload') + '.') : '') +
     (batch.corrected_by_batch_id ? note('A ' + link(historicalComplianceBatchPath(batch.corrected_by_batch_id), 'linked correction') + ' is available.') : '') +
     panel('Import reconciliation', detailFields([
@@ -400,8 +427,28 @@ function uploadDialog(batch = '', source = '', linked = false) {
         ? 'Keep the Legacy reference. The copy includes the linked obligation revision when available. Use the obligation workbook to correct its import link before Draft loading.'
         : batch
         ? 'Keep the prefilled Legacy references on the rows you correct. The new preview links to the earlier workbook.'
-        : 'Enter completed work with its original outcome and existing proof. Enter the old tracker ID if available, or leave Legacy reference blank.',
+        : 'Enter completed work and its original outcome. For a local PDF, leave the Excel proof fields blank and attach it in the row preview. Use the old tracker ID for Legacy reference or leave it blank.',
     });
+}
+
+function openHistoricalProofUpload(trigger: HTMLElement) {
+  const batch = trigger.closest<HTMLElement>('[data-historical-batch]')?.dataset.historicalBatch;
+  const { row, rowNumber, reference, obligation, department, period, fileName } = trigger.dataset;
+  if (!batch || !row) return;
+  const replacing = Boolean(fileName);
+  modal(replacing ? 'Replace historical proof' : 'Upload historical proof',
+    detailFields([
+      ['Workbook row', esc(rowNumber)],
+      ...(reference ? [['Reference', esc(reference)]] : []),
+      ['Approved obligation revision', esc(obligation), true],
+      ['Department', esc(department)],
+      ['Reporting period', esc(period)],
+      ...(fileName ? [['Current proof', esc(fileName), true]] : []),
+    ]) + field('Historical proof PDF', input('file', '', 'file', 'required accept=".pdf,application/pdf"'),
+      'PDF only. ' + fileLimitHint('evidence_mib')) +
+    input('batch_id', batch, 'hidden') + input('row_id', row, 'hidden'),
+    'historical-proof-upload-form', replacing ? 'Replace PDF' : 'Upload PDF',
+    'Check the obligation, department and period before attaching the original proof.', trigger);
 }
 
 export function historicalComplianceHandlers({render}) {
@@ -410,6 +457,7 @@ export function historicalComplianceHandlers({render}) {
       'historical-import-template': (_data, trigger: HTMLElement) => openTemplateDialog(trigger),
       'historical-import-upload': () => uploadDialog(),
       'historical-import-correct': ({batch, source, linked}) => uploadDialog(batch, source, linked === '1'),
+      'historical-proof-upload': (_data, trigger: HTMLElement) => openHistoricalProofUpload(trigger),
       'historical-import-select': (_data, trigger: HTMLElement) => {
         const checkboxes = trigger.closest('[data-historical-batch]')?.querySelectorAll<HTMLInputElement>('[name="review_row"]');
         for (const checkbox of checkboxes ?? []) {
@@ -430,11 +478,30 @@ export function historicalComplianceHandlers({render}) {
             verifying ? 'Explain why the selected historical entries can be retained.'
               : 'Describe what the Author should fix before another review.') +
           input('batch_id', view.dataset.historicalBatch, 'hidden') + input('decision', decision, 'hidden') +
-          selected.map(row => input('row_ids', row.value, 'hidden')).join(''),
+          selected.map(row => input('row_ids', row.value, 'hidden') + (row.dataset.proofDocument
+            ? input('proof_document_' + row.value, row.dataset.proofDocument, 'hidden') : '')).join(''),
           'historical-import-review-form', verifying ? 'Verify rows' : 'Return rows', undefined, trigger);
       },
     },
     forms: {
+      'historical-proof-upload-form': async (form: HTMLFormElement) => {
+        const fields = new FormData(form);
+        const file = fields.get('file');
+        if (!(file instanceof File) || !file.size || !/\.pdf$/i.test(file.name)) {
+          throw new Error('Choose a non-empty PDF file.');
+        }
+        const batch = encodeURIComponent(String(fields.get('batch_id')));
+        const row = encodeURIComponent(String(fields.get('row_id')));
+        const body = new FormData();
+        body.set('file', file);
+        const route = location.hash;
+        await api(importsEndpoint + '/' + batch + '/rows/' + row + '/proof', 'POST', body);
+        if (location.hash !== route) return;
+        if (form.isConnected && form.closest('dialog[open]')) close();
+        if (document.querySelector('dialog[open]')) return;
+        await render();
+        if (location.hash === route) message('Historical proof saved.');
+      },
       'historical-import-upload-form': async (form: HTMLFormElement) => {
         const result = await api<{id: string}>(importsEndpoint, 'POST', new FormData(form));
         close();
@@ -443,10 +510,16 @@ export function historicalComplianceHandlers({render}) {
       'historical-import-review-form': async (form: HTMLFormElement) => {
         const fields = new FormData(form);
         const decision = String(fields.get('decision')) as ReviewDecision;
+        const rowIds = fields.getAll('row_ids').map(String);
+        const proofDocuments = Object.fromEntries(rowIds.flatMap(rowId => {
+          const documentId = fields.get('proof_document_' + rowId);
+          return documentId ? [[rowId, String(documentId)]] : [];
+        }));
         const result = await api<ReviewResult>(importsEndpoint + '/' + encodeURIComponent(String(fields.get('batch_id'))) + '/review', 'POST', {
-          row_ids: fields.getAll('row_ids'),
+          row_ids: rowIds,
           decision,
           reason: String(fields.get('reason')).trim(),
+          ...(Object.keys(proofDocuments).length ? { proof_documents: proofDocuments } : {}),
         });
         close();
         const summary = [
