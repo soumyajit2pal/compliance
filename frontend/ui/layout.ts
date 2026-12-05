@@ -10,6 +10,8 @@ import {navigationModel,navigationLabel,reportViews} from '../core/navigation.ts
 import {employeeWarning} from './employee-profile.ts';
 import { pageSkeletonMarkup } from './loading.ts';
 
+export const footerCreditMarkup = '<span class="footer-credit"><strong>Developed By Soumyajit Pal</strong> <span class="footer-credit-team">· HO Testing Team</span></span>';
+
 const names = {
   controls: 'Checks and procedures', 'control-mappings': 'Obligation links', evidence: 'Evidence vault',
   actions: 'Compliance work tracker', team: reportViews.operational.label, library: 'Compliance library',
@@ -112,7 +114,8 @@ export function shell(contents, key, {showEmployeeWarning = true} = {}) {
   <div class="topbar-right">${state.ready ? `<button class="global-search" type="button" data-action="workspace-search" aria-label="Search the workspace">${icon('search')}<span>${canNavigate('repository') ? 'Find a notification or task' : 'Find a person or setting'}</span><span class="kbd">⌘ K</span></button><a class="portal-help-top" href="#help">${icon('book')}Help</a><a class="icon-button portal-notifications" href="#notifications" aria-label="Notifications">${icon('bell')}${unread ? '<i class="notification-dot"></i>' : ''}</a>` : ''}<button class="portal-person" type="button" data-action="profile"><span class="avatar">${esc(initials)}</span>${profileDetails}</button><button type="button" class="icon-button" data-action="logout" aria-label="Sign out" title="Sign out">${icon('logout')}</button></div></header>
   <main class="content" id="main-content">${pageSkeletonMarkup}${showEmployeeWarning ? employeeWarning(state.identity.user.employee_warning?{...state.identity.employee_profile,warning:state.identity.user.employee_warning}:state.identity.employee_profile) : ''}${state.ready ? actingBanner() + scopeBanner() + adminAccessNotice() : ''}${contents}</main>
   <footer class="page-footer">
-    <span class="footer-brand"><img src="${brandIconUrl}" width="28" height="28" alt=""><span>Compliance by Design</span></span>
+    <span class="footer-brand"><img src="${brandIconUrl}" width="26" height="26" alt=""><span class="footer-brand-name">Compliance by Design</span></span>
+    ${footerCreditMarkup}
     <small class="footer-copyright"><strong>© ${localDate().slice(0, 4)} Bank of Maharashtra.</strong> <span>All rights reserved.</span></small>
   </footer></div></div>`;
 }

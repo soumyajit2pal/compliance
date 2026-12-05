@@ -264,6 +264,7 @@ def batch_detail(db,actor,identifier):
     require_migration(actor)
     batch=repo.one(db,m.migration_batch,identifier)
     if batch['record_status'].startswith('OBL_'):raise HTTPException(404,'Open this batch in Obligation imports.')
+    if batch['record_status'].startswith('HIST_'):raise HTTPException(404,'Open this batch in Historical compliance imports.')
     from . import combined_import, import_discard
     discarded = batch['record_status'] == migration_work.DISCARDED
     provisional = batch['record_status'] == migration_work.REPLACEMENT_PENDING
@@ -382,6 +383,7 @@ def profiling_csv(db,data):
 def load_batch(db,actor,identifier,storage=None,payload=None):
     require_migration(actor,{'AUTHOR'});batch=repo.one(db,m.migration_batch,identifier,lock=True)
     if batch['record_status'].startswith('OBL_'):raise HTTPException(404,'Open this batch in Obligation imports.')
+    if batch['record_status'].startswith('HIST_'):raise HTTPException(404,'Open this batch in Historical compliance imports.')
     require_active_batch(batch)
     if actor.id != batch['uploaded_by']:
         raise HTTPException(403, 'Only the uploading Regulatory Author can save this import as Draft.')

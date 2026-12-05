@@ -56,6 +56,7 @@ class ProcessMap(Input):
 
 
 OBLIGATION_STATEMENT_MAX_LENGTH=20000
+MAX_OBLIGATION_OWNERS=100
 
 
 class ObligationInput(Input):
@@ -84,7 +85,7 @@ class ObligationInput(Input):
     effective_to:date|None=None
     next_review_date:date
     supporting_clause_ids:list[str]=Field(default_factory=list,max_length=100)
-    owners:list[Owner]=Field(default_factory=list,max_length=100)
+    owners:list[Owner]=Field(default_factory=list,max_length=MAX_OBLIGATION_OWNERS)
     applicability:list[Applicability]=Field(default_factory=list,max_length=100)
     processes:SkipJsonSchema[list[ProcessMap]]=Field(default_factory=list,max_length=100)
     expected_revision:int|None=Field(default=None,ge=1)
@@ -125,6 +126,12 @@ class ObligationDecision(Input):
 
 class Revision(Input):
     reason:str=Field(min_length=10,max_length=2000)
+
+
+class CorrectionAssignee(Revision):
+    workflow_id:str=Field(min_length=1,max_length=36)
+    expected_assignment_id:str|None=Field(default=None,min_length=1,max_length=36)
+    assignee_user_id:str=Field(min_length=1,max_length=36)
 
 
 class OwnershipChange(Revision):

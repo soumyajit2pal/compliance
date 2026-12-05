@@ -7,7 +7,7 @@ import { api, signIn } from '../core/api.ts';
 import { esc, button, field, input, message } from '../ui/components.ts';
 import { close } from '../ui/dialog.ts';
 import { icon } from '../ui/icons.ts';
-import { shell, heading } from '../ui/layout.ts';
+import { shell, heading, footerCreditMarkup } from '../ui/layout.ts';
 import { departmentGate } from './ldap-department.ts';
 import { workProfilePage } from './work-profile.ts';
 import { loadingMarkup } from '../ui/loading.ts';
@@ -104,7 +104,11 @@ export function loginView() {
           <footer class="auth-story-footer"><span>Keep responsibilities clear<br>and decisions traceable.</span>${icon('arrow')}</footer>
         </aside>
       </main>
-      <footer class="auth-page-footer"><span>Compliance by Design</span><span>Clarity <i></i> Accountability <i></i> Traceability</span></footer>
+      <footer class="auth-page-footer">
+        <span class="auth-footer-brand">Compliance by Design</span>
+        ${footerCreditMarkup}
+        <span class="auth-footer-principles">Clarity <i></i> Accountability <i></i> Traceability</span>
+      </footer>
     </div>
   `;
   loadDemoOptions(revision);

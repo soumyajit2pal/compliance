@@ -391,13 +391,15 @@ action_proof_request = table("action_proof_request", fk("action_id", "action"),
     fk("requested_by", "user"), fk("assignee_user_id", "user"),
     col("requested_revision", sa.Integer()), string("instructions", 1000, True),
     string("record_status", 12), time("closed_at", True), fk("closed_by", "user", True),
-    unique("action_id", "requested_revision"),
+    unique("action_id", "requested_revision", "assignee_user_id"),
     check("proof_request_status", "record_status IN ('OPEN','READY','WITHDRAWN')"),
     check("proof_request_closed", "(record_status='OPEN' AND closed_at IS NULL AND closed_by IS NULL) OR "
           "(record_status<>'OPEN' AND closed_at IS NOT NULL AND closed_by IS NOT NULL)"))
 sa.Index("ix_cbd_proof_request_queue", action_proof_request.c.assignee_user_id, action_proof_request.c.record_status)
-sa.Index("ux_cbd_proof_request_open", sa.case((action_proof_request.c.record_status == sa.literal_column("'OPEN'"),
-    action_proof_request.c.action_id)), unique=True)
+sa.Index("ux_cbd_proof_req_open_owner",
+    sa.case((action_proof_request.c.record_status == sa.literal_column("'OPEN'"), action_proof_request.c.action_id)),
+    sa.case((action_proof_request.c.record_status == sa.literal_column("'OPEN'"), action_proof_request.c.assignee_user_id)),
+    unique=True)
 
 # Typed evidence targets retain actual FKs instead of unvalidated entity IDs (§7.5).
 evidence_link = table("evidence_link", fk("evidence_id", "evidence_item"),
@@ -465,6 +467,21 @@ migration_row = table("migration_row", fk("batch_id", "migration_batch"), string
     string("target_entity_type", 60, True), string("target_entity_id", 36, True), time("loaded_at", True),
     unique("source_system", "legacy_id"), unique("batch_id", "sheet_name", "row_number"),
     check("migration_row_number", "row_number > 0"))
+historical_compliance = table("historical_compliance",
+    fk("migration_row_id", "migration_row"), string("source_system", 100), string("legacy_reference", 250),
+    fk("obligation_id", "compliance_obligation"), fk("org_unit_id", "organisational_unit"),
+    date("period_from"), date("period_to"), string("disposition", 20), date("completed_on", True),
+    string("original_signoff", 500, True), text("original_result"), fk("evidence_id", "evidence_item", True),
+    string("repository_uri", 1000, True), string("file_hash", 256, True), fk("verified_by", "user"),
+    time("verified_at"), text("review_reason"),
+    unique("migration_row_id"), unique("source_system", "legacy_reference"),
+    unique("obligation_id", "org_unit_id", "period_from", "period_to"),
+    check("history_disposition", "disposition IN ('VERIFIED','OUTSTANDING')"),
+    check("history_proof", "(evidence_id IS NULL OR repository_uri IS NULL) AND "
+        "(repository_uri IS NULL OR file_hash IS NOT NULL)"),
+    check("verified_history_proof", "disposition <> 'VERIFIED' OR "
+        "(completed_on IS NOT NULL AND completed_on >= period_to AND (evidence_id IS NOT NULL OR repository_uri IS NOT NULL))"))
+sa.Index("ix_cbd_hist_comp_scope", historical_compliance.c.org_unit_id, historical_compliance.c.obligation_id)
 application_link = master("application_link", 40, string("url", 1000, True), text("description"))
 id_counter = table("id_counter", string("entity_type", 60), string("prefix", 40),
     col("next_value", sa.BigInteger(), default="1"), unique("entity_type"), check("counter_positive", "next_value > 0"))

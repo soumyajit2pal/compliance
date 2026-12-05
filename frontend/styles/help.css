@@ -117,6 +117,18 @@
 .help-definitions dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin: .65rem 0 0; }
 .help-definitions dt { font-weight: 700; }
 .help-definitions dd { margin: 0; color: var(--muted); }
+.help-field-group { margin-top: 24px; }
+.help-field-group h3 { padding-bottom: 7px; border-bottom: 2px solid var(--line); }
+.help-field-group dl { margin: 0; }
+.help-field-group dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 4px 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+.help-field-group dt { font-weight: 650; overflow-wrap: anywhere; }
+.help-field-group dd { margin: 0; overflow-wrap: anywhere; }
 .help-instructions { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .help-instructions li { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: start; gap: 12px; }
 .help-instructions li > span {
@@ -193,6 +205,7 @@
   .help-shortcuts a small, .help-shortcuts > a > .icon:last-child { display: none; }
   .help-definitions dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   .help-definitions dd + dt { margin-top: 8px; }
+  .help-field-group dl > div { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media print {
@@ -200,5 +213,6 @@
   .help-print { display: block; }
   .help-print .help-article { padding: .5rem 0; border: 0; break-inside: auto; }
   .help-print .help-article-header { break-after: avoid; }
-  .help-print :is(.help-instructions li,.help-question-list details) { break-inside: avoid; }
+  .help-print :is(.help-instructions li,.help-question-list details,.help-field-group dl > div) { break-inside: avoid; }
+  .help-print .help-field-group h3 { break-after: avoid; }
 }

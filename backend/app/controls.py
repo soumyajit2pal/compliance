@@ -298,8 +298,24 @@ def decide_result(db,actor,identifier,p,storage):
     db.execute(m.action_control_result.update().where(m.action_control_result.c.id==identifier).values(decision=p.decision,decision_reason=p.reason))
     audit(db,actor,'control_execution',execution['id'],p.decision,old=execution,new={'result':r['proposed_result'] if p.decision=='ACCEPT' else 'FAILED','decision':p.decision},reason=p.reason);d.update(db,actor,a,{},'CONTROL_RESULT_'+p.decision,p.reason)
     return {'ok':True}
+def closure_findings(context, submission_id, reviewer_id):
+    for item in context:
+        mapping, control = item['mapping'], item['control']
+        if not (current(mapping) and current(control) and mapping['mapping_status']=='ACTIVE'
+                and control['control_status']=='IMPLEMENTED'):
+            yield ('blocked', 'Current approved check coverage is required before closing linked work.', control['title'])
+            continue
+        results = [result for result in item['results'] if result['submission_id']==submission_id]
+        if len(results)==1 and results[0]['decision']=='ACCEPT' and results[0]['execution']['result']=='EFFECTIVE':
+            continue
+        can_review = (len(results)==1 and results[0]['decision']=='PENDING'
+                      and results[0]['execution']['performed_by']!=reviewer_id)
+        yield ('checks' if can_review else 'return',
+               'Each linked check needs an independently accepted effective result for this submission. Exceptions and failures require correction.',
+               control['title'])
+
+
 def closure(db,actor,a,submission):
-    for x in action_context(db,actor,a):
-        fail(current(x['mapping']) and current(x['control']) and x['mapping']['mapping_status']=='ACTIVE' and x['control']['control_status']=='IMPLEMENTED','Current approved check coverage is required before closing linked work.',409)
-        matched=[r for r in x['results'] if r['submission_id']==submission['id']]
-        fail(len(matched)==1 and matched[0]['decision']=='ACCEPT' and matched[0]['execution']['result']=='EFFECTIVE','Each linked check needs an independently accepted effective result for this submission. Exceptions and failures require correction.',409)
+    finding = next(closure_findings(action_context(db,actor,a), submission['id'], actor.id), None)
+    if finding:
+        raise HTTPException(409, finding[1])

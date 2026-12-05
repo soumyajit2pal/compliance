@@ -1,8 +1,58 @@
 """Authorised record links for in-app notifications and outbound mail."""
 from fastapi import HTTPException
+import sqlalchemy as sa
 
-from . import clause_interpretations, models as m, notification_families as families, repository as repo
+from . import clause_interpretations, models as m, notification_families as families, obligation_corrections, repository as repo
 from .user_access import current_access
+
+CORRECTION_ASSIGNED = obligation_corrections.ASSIGNED_EVENT
+OBLIGATION_OUTCOMES = {
+    'OBLIGATION_RETURN': 'Obligation returned for correction',
+    'OBLIGATION_OBJECT': 'Obligation returned after owner objection',
+    'OBLIGATION_APPROVE': 'Obligation approved',
+    'OBLIGATION_REJECT': 'Obligation rejected',
+    CORRECTION_ASSIGNED: 'Obligation correction assigned to you',
+}
+OBLIGATION_RETURNS = {'OBLIGATION_RETURN', 'OBLIGATION_OBJECT'}
+
+
+def obligation_outcome(db, actor, item, record):
+    from . import obligations
+
+    kind = item['notification_type']
+    item['notification_title'] = OBLIGATION_OUTCOMES[kind]
+    workflow_id, _, event = str(item.get('trigger_key') or '').partition(':')
+    task, workflow = m.workflow_action.c, m.workflow_instance.c
+    actions = sa.select(task.comments).join(m.workflow_instance, workflow.id == task.instance_id).where(
+        workflow.id == workflow_id, workflow.entity_type == 'obligation', workflow.entity_id == record['id'],
+    )
+    if kind == CORRECTION_ASSIGNED:
+        assignment_id = event.removeprefix('CORRECTION:')
+        actions = actions.where(task.id == assignment_id, task.stage == obligation_corrections.STAGE, task.assignee_user_id == actor.id)
+    else:
+        assignment_id = None
+        actions = actions.where(task.decision == kind.removeprefix('OBLIGATION_'))
+
+    item.update(action_path='obligations/'+record['id']+'?tab=history', action_label='View decision')
+    try:
+        obligations.require_citations(db, actor, record['id'])
+    except HTTPException:
+        return
+    item['outcome_reason'] = db.execute(actions.order_by(task.acted_at.desc().nulls_last(), task.id.desc()).limit(1)).scalar_one_or_none()
+
+    if kind in OBLIGATION_RETURNS or kind == CORRECTION_ASSIGNED:
+        current = obligation_corrections.current(db, record)
+        if current and current['workflow_id'] == workflow_id and (assignment_id is None or current['assignment_id'] == assignment_id):
+            responsible = current['assignee_eligible'] and current['assignee_user_id'] == actor.id
+            item.update(correction_action_required=responsible, action_path='obligations/'+record['id'], action_label='Open returned Draft')
+            if responsible:
+                item['message'] = 'You are responsible for coordinating the correction.'
+            elif current['assignee_eligible'] and current['assignee_name']:
+                item['message'] = f"{current['assignee_name']} is responsible for coordinating the correction."
+            else:
+                item['message'] = 'The correction is available in Drafts to complete and needs an assigned Author.'
+        elif kind == CORRECTION_ASSIGNED:
+            item['action_label'] = 'View correction history'
 
 
 def resolve_notification(db, actor, item, *, strict=False, include_mail_details=False):
@@ -46,6 +96,8 @@ def resolve_notification(db, actor, item, *, strict=False, include_mail_details=
         try:record=obligations.read(db,actor,item['entity_id'])
         except HTTPException:return None
         item.update(source_title=record['code']+' · '+record['title'],action_path='obligations/'+record['id'],action_label='Open obligation')
+        if item['notification_type'] in OBLIGATION_OUTCOMES:
+            obligation_outcome(db, actor, item, record)
     elif item['entity_type']=='leave_delegation':
         from . import delegations
         try:record=delegations.read(db,actor,item['entity_id'])

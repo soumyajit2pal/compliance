@@ -6,7 +6,7 @@ from fastapi import Depends,Query,Request,Response,HTTPException,UploadFile,File
 from fastapi.responses import FileResponse
 from pydantic import Field, StringConstraints
 from .storage import stored_path
-from . import upload_policy
+from . import historical_compliance, upload_policy
 from .upload_formats import validate_workbook
 import hashlib
 import sqlalchemy as sa
@@ -30,6 +30,8 @@ class WorkbookGeneration(Input):
     clause_ids: list[WorkbookClauseId] = Field(min_length=1, max_length=MAX_OBLIGATION_ROWS)
     supporting_clause_ids_by_primary: dict[WorkbookClauseId, WorkbookSupportingClauses] = Field(
         default_factory=dict, max_length=MAX_OBLIGATION_ROWS)
+    include_historical_compliance: bool = False
+    historical_clause_ids: list[WorkbookClauseId] | None = Field(default=None, max_length=MAX_OBLIGATION_ROWS)
 
 
 def install(app,get_db,current):
@@ -121,6 +123,14 @@ def install(app,get_db,current):
     @app.post('/api/obligations/{identifier}/decision')
     def decide(identifier:str,payload:contracts.ObligationDecision,db=Depends(get_db),actor=Depends(current)):return service.decide(db,actor,identifier,payload)
 
+    @app.get('/api/obligations/{identifier}/correction-assignees')
+    def correction_assignees(identifier:str,db=Depends(get_db),actor=Depends(current)):
+        return service.correction_assignees(db,actor,identifier)
+
+    @app.put('/api/obligations/{identifier}/correction-assignee')
+    def reassign_correction(identifier:str,payload:contracts.CorrectionAssignee,db=Depends(get_db),actor=Depends(current)):
+        return service.reassign_correction(db,actor,identifier,payload)
+
     @app.post('/api/obligations/{identifier}/revisions')
     def revision(identifier:str,payload:contracts.Revision,db=Depends(get_db),actor=Depends(current)):return service.revise(db,actor,identifier,payload)
 
@@ -150,7 +160,9 @@ def install(app,get_db,current):
     @app.post('/api/obligation-import-template/generate')
     def generate_template(payload: WorkbookGeneration, db=Depends(get_db), actor=Depends(current)):
         return Response(imports.generated_template(db, actor, payload.edition_id, payload.clause_ids,
-                                                   payload.supporting_clause_ids_by_primary),
+                                                   payload.supporting_clause_ids_by_primary,
+                                                   include_historical_compliance=payload.include_historical_compliance,
+                                                   historical_clause_ids=payload.historical_clause_ids),
                         media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                         headers={'Content-Disposition': 'attachment; filename="obligations-from-approved-document.xlsx"',
                                  'Cache-Control': 'private, no-store'})
@@ -173,18 +185,39 @@ def install(app,get_db,current):
     async def stage(request:Request,file:UploadFile=File(...),source_system:str=Form(...),replaces_batch_id:str|None=Form(default=None),db=Depends(get_db),actor=Depends(current)):
         imports.require(actor,{'AUTHOR'})
         limits,_=upload_policy.configuration(db)
-        data=await upload_policy.read_upload(file,limits.workbook_mib)
-        validate_workbook(data)
+        try:
+            data=await upload_policy.read_upload(file,limits.workbook_mib)
+        except HTTPException as error:
+            raise imports.upload_error(error.detail,
+                'Choose a non-empty .xlsx file within the current upload limit. If needed, split the workbook while keeping each import reference together.',
+                status=error.status_code) from error
+        try:
+            validate_workbook(data)
+        except HTTPException as error:
+            raise imports.upload_error(error.detail,
+                'Copy the values into a fresh .xlsx obligation workbook. Remove macros, embedded objects and active external content before uploading.',
+                status=error.status_code) from error
         return imports.stage(db,actor,file.filename or '',data,source_system,request.app.state.settings.storage,replaces_batch_id)
 
     @app.get('/api/obligation-imports/{identifier}/source')
     def original(identifier:str,request:Request,db=Depends(get_db),actor=Depends(current)):
         data=imports.preview(db,actor,identifier)
+        if data['historical_batch_id']:
+            historical_compliance.require_workbook_source_access(db, actor, data['historical_batch_id'])
         path=stored_path(request.app.state.settings.storage,identifier,data['batch']['source_file'],staging=True)
         if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest()!=data['batch']['file_hash']:
             raise HTTPException(409,'The retained workbook is unavailable or failed its integrity check.')
         audit(db,actor,'obligation_import',identifier,'SOURCE_DOWNLOADED')
-        return FileResponse(path,filename=data['batch']['source_file'],media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        return FileResponse(path,filename=data['batch']['source_file'],media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                            headers={'Cache-Control':'private, no-store'})
+
+    @app.get('/api/obligation-imports/{identifier}/correction-template')
+    def correction_workbook(identifier: str, request: Request, db=Depends(get_db), actor=Depends(current)):
+        contents = imports.combined_correction_workbook(db, actor, identifier, request.app.state.settings.storage)
+        return Response(contents, media_type=historical_compliance.MIME, headers={
+            'Content-Disposition': 'attachment; filename="obligations-for-correction.xlsx"',
+            'Cache-Control': 'private, no-store',
+        })
 
     @app.get('/api/obligation-imports/{identifier}')
     def preview(identifier:str,response:Response,db=Depends(get_db),actor=Depends(current)):

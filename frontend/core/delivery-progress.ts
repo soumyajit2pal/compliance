@@ -1,5 +1,17 @@
 import { localDate } from './bank-time.ts';
 
+export type WorkProofRequest = {
+  id: string;
+  record_status: 'OPEN' | 'READY' | 'WITHDRAWN';
+  assignee_user_id: string;
+  assignee_name: string;
+  instructions?: string | null;
+};
+
+export function workProofRequests(detail): WorkProofRequest[] {
+  return detail.proof_requests ?? (detail.proof_request ? [detail.proof_request] : []);
+}
+
 const phases = {
   UPCOMING: {label:'Upcoming', step:0, tone:'blue', role:'owner', next:'Start when the period opens'},
   OPEN: {label:'Ready to start', step:0, tone:'blue', role:'owner', next:'Start work'},
@@ -32,6 +44,7 @@ export function deliveryPhase(action, day=localDate()) {
 
 /** Describe the next review action from the retained decisions on this submission. */
 export function deliveryReviewStep(detail, submission, proof) {
+  if(detail.completion_readiness)return detail.completion_readiness.next_step;
   if(!submission||!proof.length)return 'return';
   const {action,evidence_decisions,controls,validations}=detail;
   const proofDecisions=new Map(evidence_decisions.filter(item=>item.submission_id===submission?.id)

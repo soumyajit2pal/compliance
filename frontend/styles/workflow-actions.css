@@ -18,6 +18,8 @@
 .portal-mode :is(.app-shell, .runtime-dialog) .btn.workflow-confirm:hover { color: #fff; background: #1e513a; border-color: #1e513a; }
 .portal-mode :is(.app-shell, .runtime-dialog) .btn.workflow-return { color: #744713; background: #fff2d9; border-color: #d7b885; }
 .portal-mode :is(.app-shell, .runtime-dialog) .btn.workflow-return:hover { color: #633a0c; background: #ffe7bc; border-color: #c69d62; }
+.portal-mode .app-shell .btn.workflow-return-primary { color: #fff; background: #80531b; border-color: #80531b; }
+.portal-mode .app-shell .btn.workflow-return-primary:hover { color: #fff; background: #683f11; border-color: #683f11; }
 .portal-mode :is(.app-shell, .runtime-dialog) .btn.workflow-reject { color: #932d42; background: #fff0f3; border-color: #d997a6; }
 .portal-mode :is(.app-shell, .runtime-dialog) .btn.workflow-reject:hover { color: #772235; background: #ffe2e9; border-color: #b96a7d; }
 .portal-mode :is(.app-shell, .runtime-dialog) .btn.workflow-control:focus-visible {
@@ -101,6 +103,9 @@
 
 #metadata-correction-panel { scroll-margin-top: 88px; }
 .delivery-work-review { margin-bottom: 22px; }
+.delivery-completion-blockers { margin-block: 12px; padding: 10px 12px; border-inline-start: 3px solid #a9782b; border-radius: 6px; background: #fff7e7; color: #654515; overflow-wrap: anywhere; }
+.delivery-completion-blockers p { margin: 0; }
+.delivery-completion-blockers ul { margin: 4px 0 0; padding-inline-start: 20px; }
 
 .family-review-panel { margin-block: 20px; scroll-margin-top: 88px; }
 .family-review-panel .data-table { table-layout: fixed; }

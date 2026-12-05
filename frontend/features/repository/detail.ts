@@ -224,7 +224,7 @@ export function renderRecord(q) {
   let actions = headerNextStep + (editable ? button('edit-version', 'Edit draft version', '', nextStep.shortcut ? '' : 'primary', 'pen') : '');
   actions += link(obligationRegisterPath, 'Linked obligations', 'btn quiet', 'link');
   if (has('AUTHOR') && state.identity.menu.some(item => item.id === 'obligations') &&
-      v.approval_status === 'APPROVED' && editionClauses.some(clause => clause.approval_status === 'APPROVED')) {
+      v.approval_status === 'APPROVED' && editionClauses.some(clause => clause.approval_status === 'APPROVED' && clause.clause_status !== 'DELETED')) {
     const newObligationPath = 'obligations/new?' + new URLSearchParams({ instrument: i.id, edition: v.id });
     actions += link(newObligationPath, 'Add obligation', 'btn', 'plus');
   }

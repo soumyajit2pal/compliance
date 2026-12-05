@@ -1,4 +1,4 @@
-import { deliveryReviewStep } from '../core/delivery-progress.ts';
+import { deliveryReviewStep,workProofRequests } from '../core/delivery-progress.ts';
 import { button, date, esc, localDate, ref } from '../ui/components.ts';
 import { workCutoverNextStep } from './work-cutover.ts';
 
@@ -11,14 +11,14 @@ export function workResponsible(action,role){
   return name&&name!==id?name:roleLabels[role]||'';
 }
 
-const jump=(label,target)=>button('delivery-jump',label,
-  `data-target="${target}"`,'primary','arrow');
+const jump=(label,target,appearance='primary')=>button('delivery-jump',label,
+  `data-target="${target}"`,appearance,'arrow');
 
 function reviewHandoff(detail,submission,proof){
   const reviewing=detail.permissions.can_review;
   switch(deliveryReviewStep(detail,submission,proof)){
     case 'return': return {next:'Return the work for correction',description:'The submitted proof or check result needs correction. The owner receives the work again after the reviewer records the reason.',
-      action:reviewing?jump('Open review decision','delivery-review'):''};
+      action:reviewing?jump('Open review decision','delivery-review',detail.completion_readiness?.proof_rejected?'btn':'primary'):''};
     case 'proof': return {next:'Review the submitted proof',description:'Review each submitted proof item and record a decision.',
       action:reviewing?jump('Go to supporting evidence','delivery-evidence'):''};
     case 'checks': return {next:'Review the linked check results',description:'Record a decision for the check results in this submission.',
@@ -27,6 +27,8 @@ function reviewHandoff(detail,submission,proof){
       action:reviewing?jump('Go to testing or certification result','delivery-validation-results'):''};
     case 'record-result': return {role:'author',next:'Record a passing testing or certification result',description:'The Regulatory Author records the formal result. The named Compliance reviewer then reviews it before the work can close.',
       action:detail.permissions.can_validate?button('delivery-validation','Record retained result','','primary'):''};
+    case 'blocked': return {next:'Check completion requirements',description:'Open the review decision to see what is still pending.',
+      action:reviewing?jump('Open review decision','delivery-review'):''};
     default: return {next:'Complete or return the work',description:'Review the submitted outcome and record the decision for this period.',
       action:reviewing?jump('Open review decision','delivery-review'):''};
   }
@@ -36,7 +38,9 @@ export function workProgress(detail,phase,submission,proof){
   const {action,permissions}=detail;
   const transition=workCutoverNextStep(action.cutover);
   const recording=['IN_PROGRESS','RETURNED'].includes(phase.key);
-  const waitingForProof=recording&&!transition&&detail.proof_request?.record_status==='OPEN';
+  const requests=workProofRequests(detail);
+  const pendingProof=requests.filter(request=>request.record_status==='OPEN');
+  const waitingForProof=recording&&!transition&&pendingProof.length>0;
   const handoff={role:phase.role,next:phase.next,description:'',action:''};
   if(phase.key==='CANCELLATION_PENDING'){
     const review=detail.cancellation_request?.stage==='COMPLIANCE_REVIEW';
@@ -72,8 +76,9 @@ export function workProgress(detail,phase,submission,proof){
     if(permissions.can_work)handoff.action=jump(phase.key==='RETURNED'?'Go to corrections':'Go to outcome and proof','delivery-outcome-editor');
     if(waitingForProof){
       handoff.next='Record the outcome while proof is collected';
-      handoff.description='Submit for independent review after the Evidence Owner sends the requested proof.';
-    }else if(detail.proof_request?.record_status==='READY'){
+      handoff.description=pendingProof.length===1?'Submit for independent review after the Evidence Owner sends the requested proof.'
+        :'Submit for independent review after the remaining Evidence Owners send their proof.';
+    }else if(requests.some(request=>request.record_status==='READY')){
       handoff.next='Check the uploaded proof';
       handoff.description='Check the proof and record the outcome before submitting for independent review.';
     }
@@ -87,9 +92,9 @@ export function workProgress(detail,phase,submission,proof){
   }else{
     handoff.description='The assignment needs a reporting period and named Compliance reviewer before delivery can proceed.';
   }
-  const name=waitingForProof?detail.proof_request.assignee_name:
+  const name=waitingForProof?pendingProof.map(request=>request.assignee_name).join(', '):
     phase.key==='CANCELLATION_PENDING'&&detail.cancellation_request?.approver_name||workResponsible(action,handoff.role);
-  const role=waitingForProof?'Evidence Owner':
+  const role=waitingForProof?(pendingProof.length===1?'Evidence Owner':'Evidence Owners'):
     phase.key==='CANCELLATION_PENDING'&&detail.cancellation_request?.required_role==='CCO'?'CCO':
     phase.key==='CANCELLATION_PENDING'&&detail.cancellation_request?.stage==='COMPLIANCE_REVIEW'?'Compliance reviewer':roleLabels[handoff.role];
   const stepper=phase.step<0?'':`<ol class="delivery-steps" aria-label="Work progress">${steps.map((label,index)=>

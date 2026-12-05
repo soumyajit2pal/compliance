@@ -7,6 +7,7 @@ const appearances = {
   ACCEPT: ['confirm', 'check'],
   COMPLETE: ['confirm', 'check'],
   RETURN: ['return', 'back'],
+  RETURN_PRIMARY: ['return-primary', 'back'],
   OBJECT: ['return', 'message'],
   REJECT: ['reject', 'x'],
   WITHDRAW: ['secondary', 'back'],

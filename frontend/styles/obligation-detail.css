@@ -15,6 +15,8 @@
 .obligation-next-step p { font-size:13px; color:var(--muted); line-height:1.65; margin:0; }
 .obligation-status { flex:0 1 auto; }
 .obligation-guidance { flex:1 1 310px; min-width:0; overflow-wrap:anywhere; }
+.obligation-correction-details { margin-top:12px; }
+.obligation-correction-details dd { white-space:pre-wrap; }
 .obligation-workflow-actions { flex:1 1 100%; padding-top:4px; }
 .obligation-workflow-actions:empty { display:none; }
 .obligation-source-changes { margin:0 0 20px; padding:16px 18px; border:1px solid #e7c98c; border-inline-start:4px solid var(--amber); border-radius:10px; color:#674716; background:#fff8e9; }

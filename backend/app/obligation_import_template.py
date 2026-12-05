@@ -37,10 +37,9 @@ FIELDS={
  ],
  'Owners':[
   ('import_reference','Import reference',True,'Match one Obligations row. Add one row per named assignment.','OBL-001'),
-  ('owner_role','Assigned role',True,'Add one Business owner for each department marked Applies or Applies to some activities before submission. Add Check, Evidence or Data owners where needed. Select the Compliance reviewer on Obligations.','Business owner'),
-  ('org_unit_id','Owner department',True,'Use the lead department shown for the domain in References for the primary Regulatory owner. Match each Business owner to a covered department in Applicability. The named person must hold the assigned role for the selected department.','Choose from Choices'),
-  ('user_id','Named owner',True,'Choose a person from Choices. Business, Check, Evidence and Data owners must be independent of the maker and reviewer.','Choose from Choices'),
-  ('primary_owner_flag','Primary owner',False,'Choose Yes for one Regulatory owner per obligation. Leave blank for Business, Check, Evidence and Data owners.','Leave blank for a Business owner'),
+  ('owner_role','Assigned role',True,'Omit the Regulatory owner row to use the uploading Author when eligible. Add a Regulatory owner row to name another eligible Author. Before sending for review, name one Business owner for each department marked Applies or Applies to some activities. Add Check, Evidence or Data owners where needed. Select the Compliance reviewer on Obligations.','Business owner'),
+  ('org_unit_id','Owner department',False,'Leave blank for a Regulatory owner. The portal uses the lead department derived from Regulatory domain. For Business, Check, Evidence and Data owners, choose the department or sub-department for the assignment. Match each Business owner to a covered unit in Applicability.','Retail Lending (Business owner). Leave blank for a Regulatory owner.'),
+  ('user_id','Named owner',True,'Choose a person from Choices who holds the assigned role for the derived or selected department. Business, Check, Evidence and Data owners must be independent of the maker and reviewer.','Choose from Choices'),
  ],
  'Applicability':[
   ('import_reference','Import reference',True,'Match one Obligations row. Add one row per assessed business scope.','OBL-001'),
@@ -59,9 +58,19 @@ FIELDS={
 }
 SHEETS={sheet:[field[0] for field in fields] for sheet,fields in FIELDS.items()}
 READ_SHEETS={**SHEETS,'Obligations':[*SHEETS['Obligations'],'business_owner_unit_id','regulatory_owner_unit_id'],
+             'Owners':[*SHEETS['Owners'],'primary_owner_flag'],
              'Applicability':[*SHEETS['Applicability'],'process_id']}
 ARCHIVED_SHEETS={'Processes'}
 GUIDANCE_SHEETS={'How to fill','Example','Choices','References'}
+HISTORICAL_OUTCOME_GUIDE = (
+    'Record completed periods',
+    'Leave Historical outcome blank or choose COMPLETED. Enter the original outcome, completion date and accepted '
+    'Evidence vault code or approved HTTPS proof URL with SHA-256.',
+)
+HISTORICAL_ASSIGN_GUIDE = (
+    'Assign work still due',
+    'Use Assign work on the approved obligation for work that is still due.',
+)
 ENUMS={
  'criticality':{'Critical':'CRITICAL','High':'HIGH','Medium':'MEDIUM','Low':'LOW'},
  'owner_role':{'Regulatory owner':'REGULATORY','Business owner':'BUSINESS','Check owner':'CONTROL','Evidence owner':'EVIDENCE','Data owner':'DATA'},
@@ -86,6 +95,7 @@ def supporting_clause_choices(value):
 
 def label(sheet,key):
     if sheet=='Obligations' and key=='regulatory_owner_unit_id':return 'Lead regulatory department'
+    if sheet=='Owners' and key=='primary_owner_flag':return 'Primary owner'
     return next((field[1] for field in FIELDS.get(sheet,[]) if field[0]==key),key)
 
 
@@ -94,7 +104,7 @@ def workbook_text(value):
     return re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]', '\ufffd', '' if value is None else str(value))
 
 
-def prefill_obligation_template(layout, values):
+def prefill_obligation_template(layout, values, *, include_historical_compliance=False, historical_references=None):
     book = load_workbook(io.BytesIO(layout), keep_links=False)
     filled = PatternFill('solid', fgColor='FFEFE7F7')
     required = PatternFill('solid', fgColor='FFFFECC7')
@@ -122,13 +132,26 @@ def prefill_obligation_template(layout, values):
             sheet.row_dimensions[row].height = min(409, max(row_height, 16 * max_lines + 8))
 
         guide = book['How to fill']
-        legend = (
-            ('Prefilled from approved source', 'Plum cells contain approved source values or generated import references. Check the wording and read the matching source entry in References.'),
-            ('Complete before upload', 'Amber cells still require an entry. Enter one action in What needs to be done? Use the same Import reference on the related Owners and Applicability rows.'),
-        )
-        for entry, color in zip(legend, (filled, required)):
+        legend = [
+            ('Prefilled from approved source', 'Plum cells contain approved source values or generated import references. Check the wording and read the matching source entry in References.', filled),
+            ('Complete before upload', 'Amber cells still require an entry. Enter one action in What needs to be done? Repeat the same Import reference on Applicability and any Owners rows you add.', required),
+        ]
+        if include_historical_compliance and historical_references is None:
+            historical_references = [data['import_reference'] for data in values]
+        if include_historical_compliance and historical_references:
+            from .historical_compliance import add_linked_sheet
+            add_linked_sheet(book, historical_references)
+            legend.extend([
+                ('Link historical periods', 'Keep the prefilled Import reference for each clause selected for historical compliance. Add one row per department and completed period. Use Excel dates, YYYY-MM-DD or DD/MM/YYYY.', filled),
+                ('Choose a department', 'The starter row suggests a department when only one is covered on Applicability. Confirm it or choose from the Department dropdown. You can also paste its portal code.', filled),
+                ('Legacy reference (optional)', 'Enter the existing tracker ID or leave it blank for the portal to assign one on upload. Keep the same reference when correcting the row.', filled),
+                (*HISTORICAL_OUTCOME_GUIDE, required),
+                (*HISTORICAL_ASSIGN_GUIDE, filled),
+                ('Upload and review', 'Upload this workbook through Upload obligations. The obligation follows its Draft and approval workflow before an independent Compliance Reviewer can verify its history.', filled),
+            ])
+        for label, description, color in legend:
             row = guide.max_row + 1
-            for col, value in enumerate(entry, 1):
+            for col, value in enumerate((label, description), 1):
                 cell = guide.cell(row, col, value)
                 cell._style = copy(guide.cell(2, col)._style)
                 cell.fill = color
@@ -149,7 +172,8 @@ def canonical_header(sheet,value):
                'breach consequence':'breach_consequence','evidence requirement':'evidence_standard',
                'effective to (exclusive)':'effective_to','accountable business department':'business_owner_unit_id',
                'lead regulatory department':'regulatory_owner_unit_id'}.get(value,value)
-    if sheet=='Owners' and value=='owner role':return 'owner_role'
+    if sheet=='Owners':
+        value={'owner role':'owner_role','primary owner':'primary_owner_flag'}.get(value,value)
     if sheet=='Applicability':
         value={'process':'process_id','process limit':'process_id','assessment basis / justification':'basis',
                'applicable component / limitations':'conditions'}.get(value,value)
@@ -173,6 +197,14 @@ def friendly_value(key,value):
     return value
 
 
+def error_instruction(error,key=None):
+    if key in ENUMS and error['type']=='literal_error':
+        return 'Choose '+', '.join(ENUMS[key])+'.'
+    if error['type']=='missing':
+        return 'Field required. Enter a value using the workbook template.'
+    return error['msg'].removeprefix('Value error, ')
+
+
 def validation_message(exc):
     """Show the same column labels in preview findings as in Excel."""
     if not hasattr(exc,'errors'):return str(exc)
@@ -181,6 +213,5 @@ def validation_message(exc):
         location=error.get('loc',());sheet={'owners':'Owners','applicability':'Applicability','processes':'Processes'}.get(location[0] if location else '', 'Obligations')
         key=location[-1] if location and isinstance(location[-1],str) else None
         name=label(sheet,key) if key else sheet
-        message='Choose '+', '.join(ENUMS[key])+'.' if key in ENUMS and error['type']=='literal_error' else error['msg'].removeprefix('Value error, ')
-        messages.append(name+': '+message)
+        messages.append(name+': '+error_instruction(error,key))
     return '; '.join(messages)

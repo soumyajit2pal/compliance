@@ -18,7 +18,7 @@ export function throwApiError(status: number, data: any, path: string): never {
     if (hadIdentity) window.dispatchEvent(new Event('portal:session-expired'));
     throw new SessionExpired(detail);
   }
-  throw Object.assign(new Error(detail), {status,unitId:data?.detail?.unit_id,delegationUnavailable:data?.detail?.code==='DELEGATION_UNAVAILABLE'});
+  throw Object.assign(new Error(detail), {status,detail:data?.detail,unitId:data?.detail?.unit_id,delegationUnavailable:data?.detail?.code==='DELEGATION_UNAVAILABLE'});
 }
 
 export function apiHeaders(path:string):Record<string,string>{return {...delegationHeaders(path),...(state.identity?.csrf_token?{'X-CSRF-Token':state.identity.csrf_token}:{})};}

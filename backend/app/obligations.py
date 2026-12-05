@@ -10,10 +10,12 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from .bank_time import today
 from . import approval_templates, models as m,repository as repo,business_ids,team_workflow
-from . import clause_reassessment
-from .access import actor_for,READ_ROLES,REGULATORY_ROLES
+from . import clause_reassessment,obligation_corrections
+from .access import actor_for,READ_ROLES,REGULATORY_ROLES,RoleScopeDenied
 from .events import audit,history,notify,new_id,now,record_audit
-from .obligation_schemas import Applicability, ObligationInput, PRIMARY_OWNER_ROLES, REQUIRED_OWNER_ROLES
+from .obligation_schemas import (
+    Applicability, MAX_OBLIGATION_OWNERS, ObligationInput, Owner, PRIMARY_OWNER_ROLES, REQUIRED_OWNER_ROLES,
+)
 from .department_ownership import COVERED, business_departments, missing_department_owners
 
 ROLE={'REGULATORY':'AUTHOR','BUSINESS':'BUSINESS_OWNER','CONTROL':'CONTROL_OWNER',
@@ -231,6 +233,24 @@ def eligible(db,user_id,role,unit,exclude=()):
     return candidate
 
 
+class AssignmentEligibilityError(HTTPException):
+    """Keep the original response while carrying the failed assignment for import diagnostics."""
+    def __init__(self,error,user_id,role,unit,owner_index):
+        super().__init__(error.status_code,error.detail,error.headers)
+        self.user_id=user_id
+        self.role=role
+        self.unit=unit
+        self.owner_index=owner_index
+        self.scope_denied=isinstance(error,RoleScopeDenied)
+
+
+def _validate_assignee(db,user_id,role,unit,exclude=(),*,owner_index=None):
+    try:
+        return eligible(db,user_id,role,unit,exclude)
+    except HTTPException as error:
+        raise AssignmentEligibilityError(error,user_id,role,unit,owner_index) from error
+
+
 def owner_signature(owner):
     return (owner['owner_role'],owner['org_unit_id'],owner['user_id'],bool(owner['primary_owner_flag']))
 
@@ -249,6 +269,23 @@ def default_lead(db,domain_id):
     if not compliance:
         raise HTTPException(422,'Set an effective domain owner or configure the active Compliance department.')
     return {'unit_id':compliance,'basis':'COMPLIANCE'}
+
+
+def assign_default_regulatory_owner(db, actor, payload):
+    """Assign the direct Author after validation resolves the regulatory department."""
+    if actor.delegation or any(owner.owner_role == 'REGULATORY' for owner in payload.owners):
+        return
+    unit = payload.regulatory_owner_unit_id
+    try:
+        eligible(db, actor.id, ROLE['REGULATORY'], unit)
+    except HTTPException as error:
+        if error.status_code not in {403, 422}:
+            raise
+        return
+    reviewer_slot = not any(owner.owner_role == 'COMPLIANCE_REVIEWER' for owner in payload.owners)
+    if len(payload.owners) + 1 + reviewer_slot > MAX_OBLIGATION_OWNERS:
+        raise HTTPException(422, 'Remove an optional owner assignment to make room for the Regulatory owner and Compliance reviewer.')
+    payload.owners.append(Owner(org_unit_id=unit, user_id=actor.id, owner_role='REGULATORY', primary_owner_flag=True))
 
 
 def require_valid_task_due_date(task_due_date,effective_from):
@@ -295,9 +332,11 @@ def validate(db,actor,payload,retained=None,*,draft=False,reviewing=False,lead_t
     domains={instrument['primary_domain_id'],*db.execute(sa.select(m.instrument_domain_map.c.domain_id).where(
         m.instrument_domain_map.c.instrument_id==instrument['id'],m.instrument_domain_map.c.effective_to.is_(None))).scalars()}
     if payload.primary_domain_id not in domains:raise HTTPException(422,'Choose an affected regulatory domain from the primary instrument.')
-    eligible(db,payload.compliance_reviewer_user_id,'REVIEWER',payload.regulatory_owner_unit_id,() if reviewing else actor.parties)
+    _validate_assignee(db,payload.compliance_reviewer_user_id,'REVIEWER',payload.regulatory_owner_unit_id,() if reviewing else actor.parties)
     for identifier in [payload.primary_clause_id,*payload.supporting_clause_ids]:
         c,v,_=source(db,actor,identifier)
+        if c['clause_status'] == 'DELETED':
+            raise HTTPException(422, 'A cited clause has been removed. Choose an available approved clause.')
         if c['approval_status']!='APPROVED' or v['approval_status']!='APPROVED':
             raise HTTPException(422,'Every cited clause and its source edition must be approved.')
         if not draft and c['interpretation_status']!='APPROVED':
@@ -312,9 +351,9 @@ def validate(db,actor,payload,retained=None,*,draft=False,reviewing=False,lead_t
                    if owner['owner_role']=='BUSINESS'} if retained.get('id') else set()
             if any((owner.org_unit_id,owner.user_id) not in saved for owner in outside):
                 raise HTTPException(422,'Assign Business owners only to departments covered by the obligation.')
-    for owner in payload.owners:
+    for index,owner in enumerate(payload.owners):
         repo.active(db,m.organisational_unit,owner.org_unit_id)
-        eligible(db,owner.user_id,ROLE[owner.owner_role],owner.org_unit_id)
+        _validate_assignee(db,owner.user_id,ROLE[owner.owner_role],owner.org_unit_id,owner_index=index)
         if owner.owner_role=='REGULATORY' and owner.primary_owner_flag and owner.org_unit_id!=payload.regulatory_owner_unit_id:
             raise HTTPException(422,'The primary regulatory owner must belong to the lead regulatory department scope.')
         if owner.owner_role=='BUSINESS':
@@ -359,7 +398,6 @@ def save_owners(db,actor,row,payload):
     db.execute(m.obligation_owner.update().where(m.obligation_owner.c.obligation_id==identifier,
         m.obligation_owner.c.approval_status.in_(PENDING)).values(approval_status='WITHDRAWN'))
     owners=list(payload.owners)
-    from .obligation_schemas import Owner
     if not any(o.owner_role=='COMPLIANCE_REVIEWER' for o in owners):
         owners.append(Owner(org_unit_id=payload.regulatory_owner_unit_id,user_id=payload.compliance_reviewer_user_id,owner_role='COMPLIANCE_REVIEWER'))
     for owner in owners:
@@ -383,6 +421,8 @@ def save_children(db,actor,row,payload):
 def create(db,actor,payload,*,imported=False,code=None,version=1,supersedes=None,copy_fields_from=None):
     retained = repo.one(db,m.compliance_obligation,copy_fields_from) if copy_fields_from else None
     validate(db,actor,payload,retained,draft=True)
+    if not imported and not copy_fields_from:
+        assign_default_regulatory_owner(db, actor, payload)
     identifier=new_id()
     primary=repo.one(db,m.regulatory_clause,payload.primary_clause_id)
     values=dict(id=identifier,code=code or business_ids.obligation(db,primary['code']),version_number=version,
@@ -516,6 +556,7 @@ def submit(db,actor,identifier,payload):
         approval_role=None
     for participant in {reviewer,approver,*[o['user_id'] for o in owners]} - {None}:
         require_citations(db,actor_for(db,participant),identifier)
+    obligation_corrections.finish_current(db,row,actor,'RESUBMITTED')
     workflow=new_id();at=now()
     template_id=template['id'] if template else None
     db.execute(m.workflow_instance.insert().values(id=workflow,workflow_type='OBLIGATION',entity_type='obligation',entity_id=identifier,
@@ -677,12 +718,20 @@ def decide(db,actor,identifier,payload,*,administrative=False):
                 recipients.update(candidate.id for candidate in team_workflow.role_candidates(
                     db,row['regulatory_owner_unit_id'],role,excluded,lambda candidate: require_citations(db,candidate,identifier)))
         for recipient in recipients:notify(db,'obligation',identifier,recipient,'OBLIGATION_DECISION_ASSIGNED',workflow['id']+':'+next_stage+':'+recipient)
+    correction_assignee=None
     if closed:
         db.execute(m.workflow_instance.update().where(m.workflow_instance.c.id==workflow['id']).values(current_stage='CLOSED',record_status=closed,completed_at=at))
-        notify(db,'obligation',identifier,workflow['started_by'],'OBLIGATION_'+decision,workflow['id']+':'+decision)
+        recipients={workflow['started_by']}
+        if closed in {'APPROVED','REJECTED','RETURNED'}:
+            regulatory=obligation_corrections.regulatory_owner(db,row)
+            if regulatory:recipients.add(regulatory)
+            if closed=='RETURNED':correction_assignee=obligation_corrections.assign_after_return(db,row,workflow,regulatory)
+        for recipient in sorted(recipients):
+            notify(db,'obligation',identifier,recipient,'OBLIGATION_'+decision,workflow['id']+':'+decision)
     history(db,actor,'obligation',identifier,stage,next_stage or closed or stage,payload.comments)
     audit(db,actor,'obligation',identifier,decision,new={'task_id':task['id'] if task else None,
-        'workflow_id':workflow['id'],'workflow_stage':stage,'next_stage':next_stage or closed or stage},reason=payload.comments)
+        'workflow_id':workflow['id'],'workflow_stage':stage,'next_stage':next_stage or closed or stage,
+        **({'correction_assignee_user_id':correction_assignee} if closed=='RETURNED' else {})},reason=payload.comments)
     if decision=='APPROVE' and row['effective_from']<=today():activate(db,actor,identifier)
     return {'status':next_stage or closed or stage}
 
@@ -801,9 +850,20 @@ def assign_owners(db,actor,identifier,payload):
     return {**result,'created_revision':False,'changed':True}
 
 
+def correction_assignees(db,actor,identifier):
+    row=read(db,actor,identifier)
+    return obligation_corrections.candidates(db,row,actor)
+
+
+def reassign_correction(db,actor,identifier,payload):
+    row=read(db,actor,identifier,True)
+    return obligation_corrections.reassign(db,row,actor,payload)
+
+
 def cancel(db,actor,identifier,payload):
     row=read(db,actor,identifier,True);actor.require({'AUTHOR'},row['regulatory_owner_unit_id'])
     if row['created_by']!=actor.id or row['approval_status']!='DRAFT':raise HTTPException(409,'Only the maker may cancel an editable, unapproved Draft.')
+    obligation_corrections.finish_current(db,row,actor,'CANCELLED')
     db.execute(m.compliance_obligation.update().where(m.compliance_obligation.c.id==identifier).values(approval_status='WITHDRAWN'))
     for table in CHILDREN:db.execute(table.update().where(table.c.obligation_id==identifier,table.c.approval_status=='DRAFT').values(approval_status='WITHDRAWN'))
     history(db,actor,'obligation',identifier,'DRAFT','WITHDRAWN',payload.reason)
@@ -837,7 +897,8 @@ def detail(db,actor,identifier):
     tasks=[dict(r) for r in db.execute(sa.select(m.workflow_action,m.workflow_instance.c.current_stage,m.workflow_instance.c.record_status.label('workflow_status'),
         m.workflow_instance.c.entity_id,m.workflow_instance.c.started_by,m.workflow_instance.c.approval_template_version_id)
         .join(m.workflow_instance,m.workflow_instance.c.id==m.workflow_action.c.instance_id).where(
-            m.workflow_instance.c.entity_type=='obligation',m.workflow_instance.c.entity_id.in_(version_ids)).order_by(m.workflow_action.c.created_at,m.workflow_action.c.id)).mappings()]
+            m.workflow_instance.c.entity_type=='obligation',m.workflow_instance.c.entity_id.in_(version_ids),
+            m.workflow_action.c.stage!=obligation_corrections.STAGE).order_by(m.workflow_action.c.created_at,m.workflow_action.c.id)).mappings()]
     for task in tasks:
         if task['stage']=='BUSINESS_VALIDATION':
             owner=owner_for_task(db,task);task.update(owner_id=owner['id'],owner_role=owner['owner_role'])
@@ -890,7 +951,7 @@ def detail(db,actor,identifier):
             and not task.get('ownership_change_id') and task.get('workflow_status') in {'OPEN','APPROVED'}),None):
         template=approval_templates.pinned(db,active_task)
     return {'obligation':row,'instrument':instrument,'clause':clause,'edition':edition,'citations':citations,
-        'approval_template':template,
+        'approval_template':template,'correction':obligation_corrections.current(db,row,actor),
         'can_activate':can_activate(db,actor,row),
         'owners':current_owners,'ownership_history':own,'applicability':written_assessments(db,assessments),
         'applicability_history':written_assessments(db,rows(db,m.obligation_applicability,identifier,False)),
@@ -968,14 +1029,22 @@ def notify_reassessment(db,actor,kind,identifier):
 
 
 def tasks(db,actor):
-    result=[]
+    drafts={}
     for raw in db.execute(sa.select(m.compliance_obligation).where(m.compliance_obligation.c.approval_status=='DRAFT')).mappings():
         row=dict(raw)
         if actor.covers(row['regulatory_owner_unit_id'],{'AUTHOR'}):
             try:clause,edition,instrument=source(db,actor,row['primary_clause_id'])
             except HTTPException:continue
-            result.append({'kind':'DRAFT','workflow_kind':'OBLIGATION','obligation_id':row['id'],'instrument_id':instrument['id'],
-                'title':row['title'],'code':row['code'],'department_id':row['regulatory_owner_unit_id'],'due_at':None})
+            drafts[row['id']]=(row,instrument['id'])
+    workflows=obligation_corrections.latest_returned(db,list(drafts))
+    result=[]
+    for identifier,(row,instrument_id) in drafts.items():
+        item={'kind':'DRAFT','workflow_kind':'OBLIGATION','obligation_id':identifier,'instrument_id':instrument_id,
+              'title':row['title'],'code':row['code'],'department_id':row['regulatory_owner_unit_id'],'due_at':None}
+        if identifier in workflows and (correction:=obligation_corrections.project(db,row,workflows[identifier],actor)):
+            item.update(correction=correction,is_correction_assignee=correction['assignee_user_id']==actor.id
+                        and correction['assignee_eligible'])
+        result.append(item)
     query=sa.select(m.workflow_action,m.workflow_instance.c.entity_id,m.workflow_instance.c.current_stage,m.workflow_instance.c.started_by).join(m.workflow_instance,
         m.workflow_instance.c.id==m.workflow_action.c.instance_id).where(m.workflow_instance.c.entity_type=='obligation',m.workflow_instance.c.record_status=='OPEN',
         team_workflow.candidate_decision_tasks(actor),m.workflow_action.c.decision.is_(None),m.workflow_action.c.stage==m.workflow_instance.c.current_stage)

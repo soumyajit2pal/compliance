@@ -38,7 +38,8 @@ type Department={
   draft:DepartmentDraft; targetEdited?:boolean;
 };
 type WorkReference={id:string;code:string;unit_id:string};
-type ReviewRow={unit:string;issues:string[];existing?:{id:string;code:string}};
+type WorkConflict={id:string;code:string}|{historical_record_id:string};
+type ReviewRow={unit:string;issues:string[];existing?:WorkConflict};
 type CopyChange={unit:string;field:string;before:string;after:string};
 type Workspace={
   id:string; key:string; step:'departments'|'details'|'review'|'saved';
@@ -119,7 +120,8 @@ function dateFields(row:Department,prefix:string){
       ${assignmentDateField('Period ends','period_to',draft.period_to,draft.period_from,cap,periodError,prefix)}
       ${assignmentDateField('Internal target date','due_date',draft.due_date,draft.period_to,cap,targetError,prefix,row.targetEdited)}
     </div>
-    ${defaults.period_from&&defaults.period_to?'<p class="muted">The obligation’s frequency suggests this period. You can edit either date.</p>':''}
+    ${defaults.historical_period_suggestion?'<p class="muted">Suggested from the first uncovered period in this department’s compliance history. You can edit either date.</p>':
+      defaults.period_from&&defaults.period_to?'<p class="muted">The obligation’s frequency suggests this period. You can edit either date.</p>':''}
     ${defaults.task_due_date?`<p class="muted">Obligation due date <strong>${date(defaults.task_due_date)}</strong></p>`:''}
     <p class="muted" data-assignment-deadline ${cap?'':'hidden'}>Approved regulatory deadline <strong>${date(defaults.source_regulatory_due_date??defaults.regulatory_due_date)}</strong></p>
   </fieldset>`;
@@ -247,12 +249,15 @@ async function reviewAssignments(batch:Workspace,workspace:HTMLElement){
 
 function reviewPage(batch:Workspace){
   const open=batch.review.filter(row=>!row.existing);
+  const includesHistory=batch.review.some(row=>row.existing&&'historical_record_id' in row.existing);
   const canSave=open.length>0&&open.every(row=>!row.issues.length);
   const rows=batch.review.map(({unit,issues,existing})=>{
     const row=batch.departments.get(unit),draft=row.draft;
     const owner=row.owners.find(person=>person.id===draft.owner_user_id);
     const workMode=draft.control_mapping_ids.length? 'Includes a reusable check':'Direct work';
-    const status=existing?`Already assigned · ${link('actions/'+existing.id,existing.code,'text-link')}`:
+    const status=existing?'historical_record_id' in existing
+      ?'Overlaps verified historical compliance · '+link('obligations/'+batch.id+'?tab=historical-compliance','View history','text-link')
+      :`Already assigned · ${link('actions/'+existing.id,existing.code,'text-link')}`:
       issues.length?`<ul class="assignment-review-issues">${issues.map(issue=>`<li>${esc(issue)}</li>`).join('')}</ul>`:`Ready to assign <small class="assignment-review-mode">${workMode}</small>`;
     return [esc(label(unit)),esc(owner?.option_label||owner?.full_name||'—'),
       draft.period_from&&draft.period_to?date(draft.period_from)+' – '+date(draft.period_to):'—',
@@ -263,7 +268,9 @@ function reviewPage(batch:Workspace){
     (batch.saveError?note(esc(batch.saveError),'warn'):'')+
     table(['Department','Named owner','Reporting period','Internal target','Type of work','Status','Actions'],rows,
       {summary:false,caption:'Assignments by department',rowHeaders:true})+
-    `<p class="muted">${open.length?('The portal will create '+open.length+(open.length===1?' separate work item.':' separate work items.')):'Each selected department already has work for its reporting period.'} ${open.length<rows.length?'Existing assignments will be skipped.':''}</p>
+    `<p class="muted">${open.length?('The portal will create '+open.length+(open.length===1?' separate work item.':' separate work items.')):
+      includesHistory?'Each selected period is already assigned or overlaps verified historical compliance.':'Each selected department already has work for its reporting period.'}
+      ${open.length<rows.length?(includesHistory?'Already assigned or overlapping periods will be skipped.':'Existing assignments will be skipped.'):''}</p>
     <form id="delivery-batch-confirm" class="actions assignment-footer">
       ${button('assignment-edit-tab','Back to department details')}
       ${open.length?`<button type="submit" class="btn primary" ${canSave?'':'disabled'}>${open.length===1?'Assign and notify owner':`Assign work to ${open.length} departments`}</button>`:''}
@@ -277,7 +284,12 @@ export async function assignmentWorkspace(query:URLSearchParams){
   const scopes=await api(routeFor('/actions/assignment-scopes',{obligation_id:id}));
   const header=heading('Assign work',scopes.title,link('obligations/'+id,'View approved requirement','btn'));
   if(before!==state.routeNumber)return '';
-  if(!scopes.unit_ids.length)return header+panel('No assignable work scopes',
+  const covered=new Set<string>(scopes.historically_covered_unit_ids||[]);
+  const assignable=scopes.unit_ids.filter(unit=>!covered.has(unit));
+  const historyLink=link('obligations/'+id+'?tab=historical-compliance','View historical compliance','text-link');
+  if(!assignable.length&&covered.size)return header+panel('One-time work already verified',
+    note('Verified historical compliance covers this one-time requirement in each available department.')+historyLink);
+  if(!assignable.length)return header+panel('No assignable work scopes',
     note('There is no currently applicable department where your role can assign this work.')+link('actions/new','Change obligation','text-link'));
   let batch=current();
   const isNew=batch?.key!==key;
@@ -285,23 +297,24 @@ export async function assignmentWorkspace(query:URLSearchParams){
   if(isNew){
     batch={key,id,step:'departments',selected:[],departments:new Map(),review:[]};
   }
-  const stillAvailable=batch.selected.filter(unit=>scopes.unit_ids.includes(unit));
+  const stillAvailable=batch.selected.filter(unit=>assignable.includes(unit));
   if(batch.step!=='saved'&&stillAvailable.length!==batch.selected.length){
     batch.step='departments';
     batch.selected=stillAvailable;
   }
   if(batch.step==='departments'){
-    if(scopes.unit_ids.length===1)await loadSelection(batch,[scopes.unit_ids[0]]);
-    else if(isNew&&scopes.unit_ids.includes(requestedDepartment))await loadSelection(batch,[requestedDepartment]);
+    if(assignable.length===1)await loadSelection(batch,[assignable[0]]);
+    else if(isNew&&assignable.includes(requestedDepartment))await loadSelection(batch,[requestedDepartment]);
   }
   if(before!==state.routeNumber)return '';
   state.view.deliveryBatch=batch;
-  const body=batch.step==='departments'?scopePicker(batch,scopes.unit_ids):batch.step==='details'?detailsPage(batch,scopes.unit_ids.length>1):
+  const body=batch.step==='departments'?scopePicker(batch,assignable):batch.step==='details'?detailsPage(batch,assignable.length>1):
     batch.step==='review'?reviewPage(batch):panel('Work assigned',`<ul class="assignment-result-list">${batch.results.map(work=>`<li>
       ${esc(label(work.unit_id))} · ${link('actions/'+work.id,work.code,'text-link')}</li>`).join('')}</ul>
       <div class="actions">${link('actions?obligation='+encodeURIComponent(id),'Open the work tracker','btn primary')}
         ${button('assignment-restart','Assign more work')}</div>`);
-  return header+`<div id="assignment-workspace">${body}</div>`;
+  const coverageNotice=covered.size?note('One-time work already verified for '+esc([...covered].map(label).join(', '))+'. '+historyLink):'';
+  return header+coverageNotice+`<div id="assignment-workspace">${body}</div>`;
 }
 
 function activateTab(tab:HTMLButtonElement,focus=true){

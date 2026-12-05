@@ -17,7 +17,7 @@ from .employee_identity import blocked
 from .events import new_id, now
 from .mail_content import MailContent, bodies
 from .mail_diagnostics import SMTPFailure, error_code
-from .notification_context import resolve_notification
+from .notification_context import CORRECTION_ASSIGNED, OBLIGATION_OUTCOMES, OBLIGATION_RETURNS, resolve_notification
 from .task_queue import list_tasks
 
 LOG = logging.getLogger('cbd.mail')
@@ -28,6 +28,7 @@ EVENT_LIFETIME = timedelta(days=2)
 TEST_LIFETIME = timedelta(hours=1)
 STATUSES = ('PENDING', 'SENDING', 'RETRY', 'SENT', 'FAILED', 'SKIPPED')
 EVENT_LABELS = {
+    **OBLIGATION_OUTCOMES,
     'REVIEW_ASSIGNED': 'Compliance review assigned', 'APPROVAL_ASSIGNED': 'Final approval assigned',
     'OBLIGATION_OWNER_VALIDATION': 'Obligation ownership confirmation needed',
     'CONTROL_REVIEW': 'Check or obligation link decision assigned',
@@ -249,6 +250,16 @@ class SkipMail(Exception):
 
 
 def event_content(kind, item):
+    if kind in OBLIGATION_OUTCOMES:
+        title = event_label(kind)
+        if item.get('correction_action_required'):
+            return MailContent(title, 'Action required',
+                'Read the reason in the portal, coordinate the correction, and submit the Draft when ready.', 'Open returned Draft')
+        if kind in OBLIGATION_RETURNS:
+            return MailContent(title, 'Workflow update',
+                'Open the obligation to see the reason for the return and the current correction assignment.', item['action_label'])
+        return MailContent(title, 'Workflow update',
+            'Open the obligation to see the recorded decision.', item['action_label'])
     if kind == 'OBLIGATION_CLAUSE_SUPERSESSION':
         effective_from = item['effective_from']
         return MailContent('Obligation reassessment required', 'Action required',
@@ -337,6 +348,8 @@ def message_for(db, job, cfg, timestamp):
             kind = item['notification_type']
             if ((kind in PENDING_EVENTS and not still_pending(db, actor, item))
                     or (kind in ACTION_REMINDERS and not reminder_applies(db, actor, item))):
+                raise SkipMail('EVENT_OUTDATED')
+            if kind == CORRECTION_ASSIGNED and not item.get('correction_action_required'):
                 raise SkipMail('EVENT_OUTDATED')
             if kind == 'CHECK_REVIEW_DUE':
                 check = controls.read(db, actor, 'controls', item['entity_id'])

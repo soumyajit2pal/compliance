@@ -829,6 +829,8 @@ def create_app(settings=None,engine=None):
     install_delegations(app,get_db,current)
     from .obligation_api import install as install_obligations
     install_obligations(app,get_db,current)
+    from .historical_compliance_api import register_historical_compliance
+    register_historical_compliance(app,get_db,current)
     from .regulation_registers import install as install_regulation_registers
     install_regulation_registers(app,get_db,current)
     from .clause_browser import install as install_clause_browser

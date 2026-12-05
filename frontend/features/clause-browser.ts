@@ -1,8 +1,8 @@
 import { pageParam, sizeParam, type PageInfo } from '../core/pagination.ts';
 import { api } from '../core/api.ts';
 import { clauseWorkspacePath } from '../core/source-navigation.ts';
+import { clauseBranchToggle, setClauseBranchExpanded } from '../ui/clause-branch.ts';
 import { esc } from '../ui/components.ts';
-import { icon } from '../ui/icons.ts';
 import { clauseTreeContent } from './clause-workspace.ts';
 
 export type BrowserClause = Record<string, any>;
@@ -54,17 +54,16 @@ function node(row: BrowserClause, query: URLSearchParams, trail: BrowserClause[]
   const batch = trail.length ? branches[row.id] : undefined;
   const children = trail.slice(1);
   const expanded = Boolean(batch || children.length);
+  const controls = 'children-' + row.id;
   return `<li data-clause-row="${esc(row.id)}" ${pinned ? 'data-clause-pinned' : ''}><div class="clause-browser-row">
     <a class="clause-tree-node ${selected ? 'active' : ''}" data-edition="${esc(row.instrument_version_id)}"
       href="#${esc(browsePath(row, query))}" ${selected ? 'aria-current="true"' : ''}>
       ${clauseTreeContent(row)}
     </a>
-    ${row.has_children || expanded ? `<button type="button" class="icon-button clause-branch-toggle"
-      aria-label="${esc((expanded ? 'Collapse' : 'Expand') + ' children of ' + label)}" aria-expanded="${expanded}"
-      aria-controls="children-${esc(row.id)}" data-action="toggle-clause-children" data-parent="${esc(row.id)}"
-      data-label="${esc(label)}" data-edition="${esc(row.instrument_version_id)}">${icon('down')}</button>` : ''}
+    ${row.has_children || expanded ? clauseBranchToggle({ label, controls, expanded,
+      action: 'toggle-clause-children', parent: row.id, edition: row.instrument_version_id }) : ''}
   </div>
-  ${row.has_children || expanded ? `<div class="clause-browser-children" id="children-${esc(row.id)}" ${expanded ? '' : 'hidden'}>
+  ${row.has_children || expanded ? `<div class="clause-browser-children" id="${esc(controls)}" ${expanded ? '' : 'hidden'}>
     <ul class="clause-hierarchy-list" data-clause-items ${batch ? 'data-loaded="true"' : ''}>${treeRows(batch?.items || [], query, children, branches)}</ul>
     ${batch?.next_page ? more(batch.next_page, row.id, row.instrument_version_id, label) : ''}
   </div>` : ''}</li>`;
@@ -118,20 +117,14 @@ async function loadRows(container: HTMLElement, parent: string, edition: string,
 export const clauseBrowserActions = {
   'toggle-clause-children': async ({ parent, edition, label }, trigger: HTMLButtonElement) => {
     const container = document.getElementById(trigger.getAttribute('aria-controls'));
-    const expand = container.hidden;
-    container.hidden = !expand;
-    trigger.setAttribute('aria-expanded', String(expand));
-    trigger.setAttribute('aria-label', (expand ? 'Collapse' : 'Expand') + ' children of ' + label);
+    const expand = Boolean(container.hidden);
+    setClauseBranchExpanded(trigger, container, expand);
     const list = container.querySelector<HTMLElement>(':scope > [data-clause-items]');
     if (!expand || list.dataset.loaded) return;
     try {
       await loadRows(container, parent, edition, 1, label);
     } catch (error) {
-      if (trigger.isConnected) {
-        container.hidden = true;
-        trigger.setAttribute('aria-expanded', 'false');
-        trigger.setAttribute('aria-label', 'Expand children of ' + label);
-      }
+      if (trigger.isConnected) setClauseBranchExpanded(trigger, container, false);
       throw error;
     }
   },

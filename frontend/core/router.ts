@@ -7,6 +7,7 @@ import { clausesPage } from '../features/clauses.ts';
 import { regulationRegistersPage } from '../features/regulation-registers.ts';
 import { obligationsPage } from '../features/obligations.ts';
 import { workbookTitle } from '../features/obligation-workbook.ts';
+import { historicalComplianceTitle } from '../features/historical-compliance.ts';
 import { notificationFamiliesPage } from '../features/notification-families.ts';
 import { migrationPage } from '../features/migration.ts';
 import { tasksPage, notificationsPage } from '../features/work.ts';
@@ -122,13 +123,14 @@ export async function render() {
     displayedPath = path;
     shell(contents, page);
     const workbookPage = page === 'obligations' && id === 'imports' && query.get('generate') === '1';
+    const historicalPage = page === 'obligations' && id === 'imports' && query.get('history') === '1';
     if (page === 'team') {
       const records = document.querySelector<HTMLElement>('#dashboard-records[data-selected-metric]');
       records?.focus({ preventScroll: true });
       records?.scrollIntoView({ block: 'start' });
     }
     document.title =
-      (workbookPage ? workbookTitle : page === 'actions' && !id ? 'Compliance work tracker' : page === 'repository' && id && id !== 'new'
+      (historicalPage ? historicalComplianceTitle : workbookPage ? workbookTitle : page === 'actions' && !id ? 'Compliance work tracker' : page === 'repository' && id && id !== 'new'
         ? state.record.instrument.code
         : page === 'obligations' && !id ? view==='register'&&query.get('tab')==='reports'?label:'Obligations · '+title(view)
         : page === 'team' ? label : page === 'clauses'

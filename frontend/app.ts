@@ -18,6 +18,7 @@ import { notificationFamilyHandlers } from './features/notification-families.ts'
 import { installSearchableSelects } from './ui/searchable-select.ts';
 import { regulationRegisterHandlers } from './features/regulation-registers.ts';
 import { obligationHandlers,installObligationEditorEvents } from './features/obligations.ts';
+import { historicalComplianceHandlers } from './features/historical-compliance.ts';
 import { deliveryHandlers } from './features/delivery.ts';
 import { reportHandlers } from './features/report-dashboard.ts';
 import { auditTrailHandlers } from './features/audit-trail.ts';
@@ -57,6 +58,7 @@ const features = [
   clauseHandlers,
   notificationFamilyHandlers,
   obligationHandlers,
+  historicalComplianceHandlers,
   regulationRegisterHandlers,
 ].map((factory) => factory(context));
 

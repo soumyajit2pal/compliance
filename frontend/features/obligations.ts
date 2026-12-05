@@ -7,6 +7,7 @@ import { has,covered,hasOwnGlobalRole } from '../core/access.ts';
 import { approvalRoleLabel, approvalRoute, approvalTemplateLink } from '../core/approval-routing.ts';
 import { detailPolicy,sectionSteps,ownerRoles,stageLabel,obligationReturnPath } from '../core/obligation-detail.ts';
 import { renderObligationDetail } from './obligation-detail.ts';
+import { renderHistoricalComplianceRecords } from './historical-compliance.ts';
 import { obligationSetupSteps,assessmentChoices,assessmentActivitiesLabel,assessmentActivitiesExample } from '../core/obligation-setup.ts';
 import { renderSetupQuestions,renderSetupReview,refreshDepartmentFields,setupDepartmentCard,syncTaskTiming,syncRequirementDetails } from './obligation-setup.ts';
 import { departmentOwnerProblems,isDepartmentOwner,loadDepartmentOwner,renderDepartmentOwnerRow,renderDepartmentOwners,setDepartmentOwnerOptions,syncDepartmentOwners } from './obligation-department-owners.ts';
@@ -201,12 +202,18 @@ export async function obligationsPage(identifier,query=new URLSearchParams()) {
 async function detailPage(identifier,query){
   const request=state.routeNumber,d=await api('/obligations/'+identifier);
   if(request!==state.routeNumber||!state.identity||location.hash.slice(1).split('?')[0]!=='obligations/'+identifier)return '';
+  let historicalContent='';
+  if(query.get('tab')==='historical-compliance'&&d.obligation.approval_status==='APPROVED'){
+    const history=await api('/historical-compliance/obligations/'+encodeURIComponent(identifier));
+    if(request!==state.routeNumber||!state.identity)return '';
+    historicalContent=renderHistoricalComplianceRecords(history.items);
+  }
   state.view.obligation=d;
   const policy=detailPolicy(d,state.identity.user.id,covered,localDate());
   const obligation=d.obligation;
   const hasBusinessDepartment=obligation.business_department_ids?.length ?? Boolean(obligation.business_owner_unit_id);
   const assignWork=obligation.record_status==='ACTIVE' && hasBusinessDepartment && has('AUTHOR','BUSINESS_OWNER');
-  return renderObligationDetail(d,policy,query,obligationReturnPath(query.get('return_to'))||'obligations'+(state.view.obligationRegisterQuery?'?'+state.view.obligationRegisterQuery:''))+
+  return renderObligationDetail(d,policy,query,obligationReturnPath(query.get('return_to'))||'obligations'+(state.view.obligationRegisterQuery?'?'+state.view.obligationRegisterQuery:''),historicalContent)+
     (state.identity.menu.some(i=>i.id==='actions')?`<section class="panel delivery-linked-work"><div class="panel-body"><h2>Work linked to this requirement</h2><p>Keep the approved obligation active while each period’s work and proof receive independent review.</p><div class="actions">${link('actions?obligation='+identifier,'View linked actions','btn')}${assignWork?link('actions/new?obligation='+identifier,'Assign work','btn primary'):''}</div></div></section>`:'');
 }
 
@@ -240,10 +247,28 @@ function rowControls(kind,value:any={}){
   return `<fieldset class="obligation-form-row" data-obl-row="${kind}"><legend>Department assessment</legend><div class="form-grid">${fields}</div>${button('obl-remove-row','Remove row','','small')}</fieldset>`;
 }
 
-function renderRegulatoryOwners(value, people){
+const unassignedRegulatoryOwner='Not assigned yet';
+
+function ownAuthorId() {
+  const identity=state.identity;
+  return identity&&!identity.acting_for?identity.user.id:'';
+}
+
+function defaultRegulatoryOwner(people: {id: string}[]) {
+  const author=ownAuthorId();
+  return people.some(person=>person.id===author)?author:'';
+}
+
+function renderRegulatoryOwners(value, people, compact=false){
   const primary=value.owners.find(owner=>owner.owner_role==='REGULATORY'&&owner.primary_owner_flag);
   const unit=value.regulatory_owner_unit_id||'';
   const earlier=value.owners.filter(owner=>owner.owner_role==='REGULATORY'&&owner!==primary);
+  const choices=savedChoices(people,primary?.user_id);
+  const owner=choices.find(person=>person.id===primary?.user_id);
+  const picker=guidedField('Named Regulatory owner',select('wizard_regulatory_owner',choices,primary?.user_id,'full_name',
+    'data-obl-field="user_id"'+(unit?'':' disabled'),unassignedRegulatoryOwner),
+    'Choose an Author with access to the regulatory department. The Regulatory owner keeps the obligation and its citations up to date.',
+    'Choose the Author who tracks changes to the applicable lending direction and prepares revisions.');
   return `<section class="obligation-editor-group">
     <h3>Regulatory owner</h3>
     <p>Regulatory department <strong data-regulatory-owner-department>${esc(ref('organisational_unit',unit))}</strong></p>
@@ -251,10 +276,11 @@ function renderRegulatoryOwners(value, people){
       ${input('wizard_regulatory_role','REGULATORY','hidden','data-obl-field="owner_role"')}
       ${input('wizard_regulatory_unit',unit,'hidden','data-obl-field="org_unit_id"')}
       <input type="checkbox" data-obl-field="primary_owner_flag" checked hidden>
-      ${guidedField('Named Regulatory owner',select('wizard_regulatory_owner',savedChoices(people,primary?.user_id),primary?.user_id,'full_name',
-        'data-obl-field="user_id"'+(unit?'':' disabled'),'Not assigned yet'),
-        'Choose the eligible person in the regulatory department who keeps the obligation and its citations up to date.',
-        'Assign the Author who tracks changes to the applicable lending direction and prepares revisions.')}
+      ${compact?`<div class="obligation-regulatory-owner-summary">
+        <p data-regulatory-owner-name aria-live="polite">${esc(owner?.full_name||unassignedRegulatoryOwner)}</p>
+        <button type="button" class="btn small" data-obl-regulatory-owner-toggle aria-controls="wizard-regulatory-owner-edit" aria-expanded="false" ${unit?'':'disabled'}>${primary?'Change':'Choose owner'}</button>
+      </div>
+      <div id="wizard-regulatory-owner-edit" hidden>${picker}</div>`:picker}
     </div>
     ${earlier.length?`<details class="obligation-extra-details"><summary>Earlier Regulatory assignments</summary>
       ${earlier.map(owner=>`<div class="obligation-department-owner-row" data-obl-row="owners" data-retained-regulatory-owner>
@@ -338,6 +364,7 @@ function sourceContext(clause,unit){
   const path='clauses?'+new URLSearchParams({instrument:clause.instrument_id,edition:clause.instrument_version_id,clause:clause.id});
   return `<div class="obligation-rule-summary"><strong>${esc(clause.instrument_title)}</strong><p>${esc(clause.heading||clause.name)}</p><small>Approved edition ${esc(clause.version_number)} · ${esc(clause.source_clause_reference||'')}</small></div>
     <p class="field-hint">Lead regulatory department · <strong data-obl-regulatory-label>${esc(unit?ref('organisational_unit',unit):'Select a regulatory domain')}</strong></p>
+    ${unit&&!covered(unit,['AUTHOR'])?note('<strong>Author access is required for the lead department</strong><p>In Requirement, choose another regulatory domain covered by this source if you have Author access to its lead department. Otherwise, ask an Author in the lead department to prepare the obligation.</p>','warn'):''}
     ${clause.interpretation_status!=='APPROVED'?note('<strong>Bank interpretation pending</strong><p>You can save a Draft. The bank interpretation on this clause must be approved before sending the obligation for review.</p>','warn'):''}
     <details class="obligation-extra-details"><summary>Read the original clause</summary><div>${clause.clause_text?'<div class="source-wording">'+esc(clause.clause_text)+'</div>':''}${link(path,'Open approved clause','btn small')}</div></details>
     <details class="obligation-extra-details"><summary>Document reference</summary><div>${detailFields([['Source edition','Version '+esc(clause.version_number)+' · '+badge(clause.version_current_flag?'CURRENT_APPROVED':'APPROVED')],['Permanent clause reference',esc(clause.code)]])}</div></details>`;
@@ -346,7 +373,7 @@ function sourceContext(clause,unit){
 async function editor(identifier,query){
   const request=state.routeNumber,isCurrent=()=>request===state.routeNumber&&Boolean(state.identity);
   if(!has('AUTHOR'))throw new Error('Author access is required to capture obligations.');
-  const clauses=(await api('/clauses')).filter(c=>!c.heading_only_flag&&c.approval_status==='APPROVED'&&c.version_approval_status==='APPROVED')
+  const clauses=(await api('/clauses')).filter(c=>!c.heading_only_flag&&c.clause_status!=='DELETED'&&c.approval_status==='APPROVED'&&c.version_approval_status==='APPROVED')
     .map(c=>({...c,name:(c.source_clause_reference||c.code)+' · '+(c.heading||'Untitled clause')+' · edition '+c.version_number+' · '+c.code,
       option_status:c.interpretation_status==='APPROVED'?'':'Interpretation pending'}));
   if(!isCurrent())return "";
@@ -374,19 +401,21 @@ async function editor(identifier,query){
   }
   const instruments=[...new Map(clauses.map(c=>[c.instrument_id,{id:c.instrument_id,name:c.instrument_title}])).values()];
   const [authors]=await Promise.all([people('AUTHOR',value.regulatory_owner_unit_id),hydrateOwnerChoices(value.owners)]);
-  if(!editing&&value.regulatory_owner_unit_id){
-    if(authors.some(person=>person.id===state.identity?.user.id))value.owners.push({owner_role:'REGULATORY',org_unit_id:value.regulatory_owner_unit_id,user_id:state.identity.user.id,primary_owner_flag:true,people:authors});
-  }
+  const suggestedOwner=editing?'':defaultRegulatoryOwner(authors);
+  if(suggestedOwner)value.owners.push({owner_role:'REGULATORY',org_unit_id:value.regulatory_owner_unit_id,user_id:suggestedOwner,primary_owner_flag:true,people:authors});
   if(!isCurrent())return '';
+  const lostSource=!editing&&clauses.length&&((query.get('clause')&&!chosen)||(instrumentId&&editionId&&!chosen&&!librarySource));
+  const sourceWarning=lostSource?note('The linked clause or edition is no longer available for obligation capture. Choose an approved source below, or check the source in the '+
+    link('repository','Regulatory Library','text-link')+'.','warn'):'';
   const sourceMarkup=librarySource
     ? `<p class="muted" data-obl-regulatory-label>Choose a primary clause from approved edition ${esc(versionLabel(librarySource.version_number))}.</p>`
     : clauses.length?sourceContext(chosen,value.regulatory_owner_unit_id):note(
     `<strong>No eligible source clauses</strong><p>No approved edition with approved clauses is available in your scope.</p>
       <p>Open the record’s workflow in the Regulatory Library to check its source approval status.</p>
       ${link('repository','Open Regulatory Library','text-link')}`, 'warn');
-  const fields=renderSetupQuestions(value,{row:rowControls,regulatoryOwners:renderRegulatoryOwners(value,authors),clauses,instruments,
+  const fields=renderSetupQuestions(value,{row:rowControls,regulatoryOwners:renderRegulatoryOwners(value,authors,true),clauses,instruments,
     selectedInstrument:chosen?.instrument_id||librarySource?.instrument_id||'',selectedEdition:librarySource?.instrument_version_id,
-    reviewers,sourceMarkup,editing});
+    reviewers,sourceMarkup:sourceWarning+sourceMarkup,editing});
   fields[1]+=customFieldGroup('obligation', editing ? state.view.obligation.obligation.custom_answers : {});
   const cancel=editing?'obligations/'+identifier:librarySource
     ? instrumentWorkspacePath(librarySource.instrument_id,librarySource.instrument_version_id) : 'obligations';
@@ -483,25 +512,67 @@ function invalidateSetupReview(form:HTMLFormElement){
   const control=form.elements.namedItem('wizard_final_approver') as HTMLSelectElement;
   if(control)control.innerHTML=options([],'','full_name','Choose an independent Approver');
 }
+function updateRegulatoryOwnerSummary(row: HTMLElement) {
+  const toggle=row.querySelector<HTMLButtonElement>('[data-obl-regulatory-owner-toggle]');
+  if(!toggle)return;
+  const owner=row.querySelector<HTMLSelectElement>('[data-obl-field=user_id]');
+  const department=row.querySelector<HTMLInputElement>('[data-obl-field=org_unit_id]');
+  const name=row.querySelector<HTMLElement>('[data-regulatory-owner-name]');
+  const caption=owner.value?owner.selectedOptions[0]?.label.trim():unassignedRegulatoryOwner;
+  if(name.textContent!==caption)name.textContent=caption;
+  toggle.disabled=!department.value;
+  toggle.textContent=toggle.hasAttribute('data-obl-regulatory-owner-done')?'Done':owner.value?'Change':'Choose owner';
+  const author=ownAuthorId();
+  owner.options[0].hidden=Boolean(owner.form?.dataset.setupNew==='1'&&author&&
+    [...owner.options].some(option=>option.value===author&&!option.disabled));
+}
+
+function setRegulatoryOwnerEditing(row: HTMLElement, editing: boolean) {
+  const toggle=row.querySelector<HTMLButtonElement>('[data-obl-regulatory-owner-toggle]');
+  row.querySelector<HTMLElement>('#wizard-regulatory-owner-edit').hidden=!editing;
+  toggle.setAttribute('aria-expanded',String(editing));
+  toggle.toggleAttribute('data-obl-regulatory-owner-done',editing);
+  updateRegulatoryOwnerSummary(row);
+}
+
 function refreshSetupRegulatoryOwner(form:HTMLFormElement,unit,choices){
   const row=form.querySelector<HTMLElement>('[data-regulatory-owner-row]');
   const department=row.querySelector<HTMLInputElement>('[data-obl-field=org_unit_id]');
   const owner=row.querySelector<HTMLSelectElement>('[data-obl-field=user_id]');
-  const changed=department.value!==unit;
-  const user=state.identity?.user.id;
-  const selected=owner.value;
-  const preferred=choices.some(person=>person.id===selected)?selected:
-    changed&&form.dataset.setupNew==='1'&&choices.some(person=>person.id===user)?user:'';
+  const setup=form.id==='obligation-editor';
+  const previousUnit=department.value||row.dataset.previousRegulatoryUnit;
+  const selected=owner.value||row.dataset.preferredRegulatoryOwner;
+  const eligible=choices.some(person=>person.id===selected);
   department.value=unit||'';
-  owner.innerHTML=options(choices,preferred,'full_name','Not assigned yet');
+  if(setup&&!unit&&selected){
+    // Changing the document clears the resolved department until a clause is selected.
+    row.dataset.preferredRegulatoryOwner=selected;
+    row.dataset.previousRegulatoryUnit=previousUnit;
+  }else{
+    delete row.dataset.preferredRegulatoryOwner;
+    delete row.dataset.previousRegulatoryUnit;
+  }
+  if(setup&&unit&&unit===previousUnit&&selected&&!eligible){
+    // Surface a changed eligibility check without silently replacing the chosen owner.
+    if(owner.value!==selected)owner.add(new Option(ref('user',selected),selected,true,true));
+    refreshSelectOptions(owner,choices,'full_name',unassignedRegulatoryOwner);
+  }else{
+    const preferred=eligible?selected:form.dataset.setupNew==='1'?defaultRegulatoryOwner(choices):'';
+    owner.innerHTML=options(choices,preferred,'full_name',unassignedRegulatoryOwner);
+  }
   owner.disabled=!unit;
   form.querySelector('[data-regulatory-owner-department]').textContent=ref('organisational_unit',unit);
+  if(setup){
+    if(!unit)setRegulatoryOwnerEditing(row,false);
+    else updateRegulatoryOwnerSummary(row);
+  }
 }
 function setupMounted(){
   const form=document.querySelector<HTMLFormElement>('#obligation-editor');if(!form)return;
   syncTaskTiming(form);
   syncRequirementDetails(form,(state.view.obligationClauses||[]).find(clause=>clause.id===form.elements['primary_clause_id'].value));
   syncWizardDepartments(form);refreshDepartmentFields(form);
+  updateRegulatoryOwnerSummary(form.querySelector('[data-regulatory-owner-row]'));
   if(Number(form.dataset.wizard)===setupSteps.length-1){form.querySelector('[data-obl-review]').innerHTML=renderSetupReview(readInput(form),state.view.obligationClauses);void refreshSetupApprovers(form);}
 }
 async function openObligationSubmission(d=current()){
@@ -591,9 +662,7 @@ async function refreshSetupOptions(form: HTMLFormElement) {
           setDepartmentOwnerOptions(row,choices);
           return;
         }
-        const user = field('user_id') as HTMLSelectElement;
-        refreshSelectOptions(user, choices, 'full_name', 'Not assigned yet');
-        user.disabled = !expectedUnit;
+        refreshSetupRegulatoryOwner(form,expectedUnit,choices);
       };
     });
     const [masters, applyOwners] = await Promise.all([
@@ -643,6 +712,20 @@ function readInput(form){
 
 export function installObligationEditorEvents(){
   document.addEventListener('portal:obligation-setup-mounted',setupMounted);
+  document.addEventListener('click',event=>{
+    const toggle=(event.target as Element).closest<HTMLButtonElement>('[data-obl-regulatory-owner-toggle]');
+    if(!toggle||toggle.disabled)return;
+    const row=toggle.closest<HTMLElement>('[data-regulatory-owner-row]');
+    const editing=toggle.getAttribute('aria-expanded')==='false';
+    setRegulatoryOwnerEditing(row,editing);
+    if(editing)row.querySelector<HTMLSelectElement>('[data-obl-field=user_id]').focus();
+    else toggle.focus();
+  });
+  document.addEventListener('invalid',event=>{
+    const owner=event.target as HTMLElement;
+    if(owner.matches('#obligation-editor [name=wizard_regulatory_owner]'))
+      setRegulatoryOwnerEditing(owner.closest('[data-regulatory-owner-row]'),true);
+  },true);
   document.addEventListener('change',async event=>{
     const target=event.target as HTMLInputElement,form=target.closest<HTMLFormElement>('#obligation-editor, #obl-owner-form');if(!form)return;
     if(target instanceof HTMLSelectElement)clearUnavailableChoiceError(target);
@@ -670,7 +753,7 @@ export function installObligationEditorEvents(){
         const primary=target as unknown as HTMLSelectElement,reviewer=form.elements['compliance_reviewer_user_id'] as HTMLSelectElement;
         reviewer.innerHTML=options([],'','full_name');form.elements['regulatory_owner_unit_id'].value='';
         form.querySelector('[data-obl-source-context]').innerHTML=sourceContext(null,null);
-        primary.setCustomValidity('');if(!clause)return;
+        primary.setCustomValidity('');if(!clause){refreshSetupRegulatoryOwner(form,'',[]);return;}
         primary.setCustomValidity('Wait for the approved source details to finish loading.');reviewer.disabled=true;
         try{
           const data=await api('/instruments/'+clause.instrument_id);if(!form.isConnected||form.dataset.sourceRevision!==revision)return;
@@ -692,6 +775,7 @@ export function installObligationEditorEvents(){
         loadDepartmentOwner(target.closest<HTMLElement>('[data-department-owner-row]'),lookupOwner,true);
       }
       if(form.id==='obligation-editor'){
+        if(target.name==='wizard_regulatory_owner')updateRegulatoryOwnerSummary(target.closest('[data-regulatory-owner-row]'));
         if(target.hasAttribute('data-clause-requirement'))target.dataset.requirementEdited='1';
         if(target.dataset.oblField==='next_review_date')target.dataset.setupReviewAuto='0';
         if(target.name==='next_review_date')form.querySelectorAll<HTMLInputElement>('[data-setup-review-auto="1"]').forEach(control=>control.value=target.value);
@@ -758,6 +842,27 @@ export function obligationHandlers(context){
         field('Decision basis',area('comments','','required minlength="5" maxlength="10000"')),'obl-ownership-decision-form',workflowSubmit(label,decision),'',trigger);
     },
     'obl-submit':()=>openObligationSubmission(),
+    'obl-reassign-correction':async(_data,trigger)=>{
+      const {obligation,correction}=current();
+      if(!correction?.can_reassign)throw new Error('The correction assignment changed. Refresh the Draft.');
+      const candidates=await api('/obligations/'+obligation.id+'/correction-assignees');
+      if(!trigger.isConnected)return;
+      current(obligation.id);
+      const label=correction.assignee_user_id?'Reassign correction':'Assign correction';
+      const choices=candidates.filter(person=>person.id!==correction.assignee_user_id).map(person=>({...person,
+        option_label:person.full_name+(person.username?' · '+person.username:''),
+      }));
+      const assignment=detailFields([['Current assignment',esc(correction.assignee_name||'Unassigned')]]);
+      if(!choices.length){
+        modal(label,assignment+note('No other eligible Author has access to this Draft and its cited sources.','warn'),undefined,undefined,'',trigger);
+        return;
+      }
+      modal(label,recordContext()+input('workflow_id',correction.workflow_id,'hidden')+
+        input('expected_assignment_id',correction.assignment_id||'','hidden')+assignment+
+        field('Assign correction to',select('assignee_user_id',choices,'','option_label','required'))+
+        field('Reason for handover',area('reason','','required minlength="10" maxlength="2000"'),'The reason is recorded in the obligation history.','full'),
+        'obl-reassign-correction-form',label,'',trigger);
+    },
     'obl-wizard-next':(_data,trigger)=>{const form=trigger.closest('form');moveObligationStep(form,Number(form.dataset.wizard)+1);},
     'obl-wizard-back':(_data,trigger)=>{const form=trigger.closest('form');moveObligationStep(form,Math.max(0,Number(form.dataset.wizard)-1));},
     'obl-wizard-go':({stepTarget})=>{const form=document.querySelector<HTMLFormElement>('#obligation-editor');if(form)moveObligationStep(form,Number(stepTarget));},
@@ -864,6 +969,14 @@ export function obligationHandlers(context){
         comments:form.elements.comments.value,expected_revision:Number(form.elements.edit_revision.value),
       });
       close();await context.render();
+    },
+    'obl-reassign-correction-form':async form=>{
+      const {obligation_id,workflow_id,expected_assignment_id,assignee_user_id,reason}=Object.fromEntries(new FormData(form));
+      current(String(obligation_id));
+      await api('/obligations/'+obligation_id+'/correction-assignee','PUT',{
+        workflow_id,expected_assignment_id:expected_assignment_id||null,assignee_user_id,reason,
+      });
+      close();await context.render();message('Correction assignment saved.');
     },
     'obl-decision-form':async form=>{const value:any=Object.fromEntries(new FormData(form)),o=current(value.obligation_id).obligation;delete value.obligation_id;if(!value.task_id)delete value.task_id;await api('/obligations/'+o.id+'/decision','POST',value);close();await context.render();},
     'obl-revision-form':async form=>{const result=await api('/obligations/'+current(form.elements.obligation_id.value).obligation.id+'/revisions','POST',{reason:form.elements.reason.value});close();const section=form.elements.edit_section.value;location.hash='obligations/'+result.id+'?edit=1'+(Object.hasOwn(sectionSteps,section)?'&section='+section:'');},

@@ -39,7 +39,7 @@
     "src/components/obligation-workspace.tsx"
   ],
   "assignee_user_id": [
-    "features/delivery.ts"
+    "features/obligations.ts"
   ],
   "assignment_approval": [
     "features/regulation-registers.ts",
@@ -259,6 +259,9 @@
   ],
   "obligation-workbook-edition": [
     "features/obligation-workbook.ts"
+  ],
+  "obligation_id": [
+    "features/historical-compliance.ts"
   ],
   "obligation_nature": [
     "features/obligation-summary.ts"

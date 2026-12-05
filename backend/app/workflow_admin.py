@@ -99,7 +99,8 @@ def review_participants(db, actor, action, *, exclude_admin=True):
         .join(m.action_control_link, mapping.id == check.link_id)
         .where(mapping.action_id == action['id'], check.decision == 'PENDING')).scalars()
     active_early = early.pending(db, action['id'])
-    excluded = {action['created_by'], action['owner_user_id'], *uploads, *recorders, *performers}
+    contributors = {request['assignee_user_id'] for request in proof.pending(db, action['id'])}
+    excluded = {action['created_by'], action['owner_user_id'], *contributors, *uploads, *recorders, *performers}
     if active_early:
         excluded.update([active_early['started_by'], active_early['requester_id']])
     return excluded | (actor.parties if exclude_admin else set())
@@ -383,9 +384,19 @@ def work_summary(db, actor, identifier):
     elif active_early and current == 'IN_PROGRESS':
         stage, next_step, waiting = 'Early review', 'The reviewer checks the proof to date. Final review follows period end.', reviewer
     elif waiting_for_proof and current == 'IN_PROGRESS':
-        waiting = user_status(db, waiting_for_proof['assignee_user_id'],
-            lambda: proof.contributor_context(db, actor_for(db, waiting_for_proof['assignee_user_id']), waiting_for_proof['id']))
-        stage, next_step = 'Waiting for proof', 'The assigned contributor provides the proof. The work owner submits it for review.'
+        contributors = []
+        for request in waiting_for_proof:
+            user_id = request['assignee_user_id']
+            contributors.append(user_status(db, user_id,
+                lambda user_id=user_id, request_id=request['id']:
+                    proof.contributor_context(db, actor_for(db, user_id), request_id)))
+        waiting = contributors[0] if len(contributors)==1 else {'name': ', '.join(person['name'] for person in contributors)}
+        problems = [f"{person['name']}. {person['problem']}" for person in contributors if person.get('problem')]
+        if len(contributors)>1 and problems:
+            waiting['problem'] = ' '.join(problems)
+        stage = 'Waiting for proof'
+        next_step = ('The assigned contributor provides the proof. The work owner submits it for review.' if len(contributors)==1
+                     else 'Each pending Evidence Owner sends proof. The work owner then submits it for review.')
 
     blockers = []
     if current in d.OPEN:
@@ -401,6 +412,8 @@ def work_summary(db, actor, identifier):
                     raise
                 blockers.append(error.detail)
         if current == 'IN_PROGRESS' and not cancellation:
+            if waiting_for_proof:
+                blockers.append(proof.waiting_message(waiting_for_proof))
             if not action['result_notes'] or len(action['result_notes'].strip()) < 10:
                 blockers.append('The work owner needs to record an outcome before final submission.')
             try:

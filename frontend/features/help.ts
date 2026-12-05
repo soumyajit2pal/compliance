@@ -1,12 +1,13 @@
 import { root } from '../core/dom.ts';
+import { hasOwnGlobalRole } from '../core/access.ts';
 import { state } from '../core/state.ts';
 import { empty, esc, link } from '../ui/components.ts';
 import { icon } from '../ui/icons.ts';
 import { canNavigate, heading } from '../ui/layout.ts';
 import { searchForm, tabs } from '../ui/widgets.ts';
-import { helpQuestions, helpTopics, roleHelp, type HelpLink, type HelpTopic } from './help-content.ts';
+import { excelHelpTopics, helpQuestions, helpTopics, roleHelp, type HelpLink, type HelpTopic } from './help-content.ts';
 
-type HelpTab = 'guide' | 'roles' | 'troubleshooting';
+type HelpTab = 'guide' | 'excel' | 'roles' | 'troubleshooting';
 type IndexItem = { id: string; title: string; icon: string; detail?: string };
 
 function guideText(value: string) {
@@ -27,8 +28,11 @@ const shortcuts = [
 ];
 
 function available(destination: HelpLink) {
+  if (destination.path.startsWith('help?') && !destination.permissions.length &&
+      !destination.role && !destination.bankWideRoles) return true;
   return Boolean(state.ready && state.identity && destination.permissions.every(canNavigate) &&
-    (!destination.role || state.identity.roles.includes(destination.role)));
+    (!destination.role || state.identity.roles.includes(destination.role)) &&
+    (!destination.bankWideRoles || hasOwnGlobalRole(...destination.bankWideRoles)));
 }
 
 function helpPath(tab: HelpTab, topic?: string) {
@@ -66,6 +70,9 @@ function topicArticle(topic: HelpTopic, showLinks = true) {
       `<dt>${esc(term)}</dt><dd>${guideText(definition)}</dd>`).join('')}</dl></section>` : ''}
     <ol class="help-instructions" role="list">${topic.steps.map(([label, description], index) =>
       `<li><span aria-hidden="true">${index + 1}</span><div><h3>${esc(label)}</h3><p>${guideText(description)}</p></div></li>`).join('')}</ol>
+    ${topic.fieldGroups?.map(group => `<section class="help-field-group" aria-label="${esc(group.heading)}">
+      <h3>${esc(group.heading)}</h3><dl>${group.entries.map(([term, definition]) =>
+        `<div><dt>${esc(term)}</dt><dd>${guideText(definition)}</dd></div>`).join('')}</dl></section>`).join('') ?? ''}
     <div class="help-outcome"><h3>What happens next</h3><p>${guideText(topic.outcome)}</p></div>
     ${topic.example ? helpExample(topic.example) : ''}
     ${destinations.length ? `<div class="help-article-links" aria-label="Related screens">${destinations.map(item => link(item.path, item.label, 'btn')).join('')}</div>` : ''}
@@ -92,36 +99,53 @@ function troubleshooting(selected?: string, print = false) {
   </section>`;
 }
 
+function topicSearchEntry(topic: HelpTopic, tab: 'guide' | 'excel') {
+  const fields = topic.fieldGroups?.flatMap(group => group.entries) ?? [];
+  return {tab, id: topic.id, title: topic.title, summary: topic.summary, icon: topic.icon,
+    fields,
+    text: [topic.audience, topic.keywords, topic.outcome, topic.example, ...topic.steps.flat(),
+      ...(topic.definitions?.entries.flat() ?? []),
+      ...(topic.fieldGroups?.flatMap(group => [group.heading, ...group.entries.flat()]) ?? [])].join(' ')};
+}
+
 const searchEntries = [
-  ...helpTopics.map(topic => ({tab: 'guide' as const, id: topic.id, title: topic.title, summary: topic.summary, icon: topic.icon,
-    text: [topic.audience, topic.keywords, topic.outcome, topic.example, ...topic.steps.flat(), ...(topic.definitions?.entries.flat() ?? [])].join(' ')})),
+  ...helpTopics.map(topic => topicSearchEntry(topic, 'guide')),
+  ...excelHelpTopics.map(topic => topicSearchEntry(topic, 'excel')),
   ...roleHelp.map(role => ({tab: 'roles' as const, id: role.code, title: role.title, summary: role.duty, icon: 'users', text: `${role.code} ${role.limit} ${role.example}`})),
   ...helpQuestions.map(item => ({tab: 'troubleshooting' as const, id: item.id, title: item.title, summary: item.answer, icon: 'info', text: item.keywords})),
 ];
-const searchLabels: Record<HelpTab, string> = {guide: 'Workflow', roles: 'Role', troubleshooting: 'Troubleshooting'};
+const searchLabels: Record<HelpTab, string> = {guide: 'Workflow', excel: 'Excel & imports', roles: 'Role', troubleshooting: 'Troubleshooting'};
 const searchWords = (value: string) => value.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
 
 function searchResults(query: string, tab: HelpTab) {
   const terms = searchWords(query);
+  const phrase = terms.join(' ');
   const results = terms.length ? searchEntries.filter(item => {
     const text = searchWords(`${item.title} ${item.summary} ${item.text}`).join(' ');
     return terms.every(word => text.includes(word));
-  }) : [];
-  // Give direct topic names priority while retaining matches in the instructions.
+  }).map(item => ({
+    ...item,
+    field: 'fields' in item ? item.fields.find(([name]) => searchWords(name).join(' ') === phrase) : undefined,
+  })) : [];
   const titleMatches = (title: string) => terms.filter(word => searchWords(title).join(' ').includes(word)).length;
-  results.sort((a, b) => titleMatches(b.title) - titleMatches(a.title));
+  results.sort((a, b) => Number(Boolean(b.field)) - Number(Boolean(a.field)) ||
+    titleMatches(b.title) - titleMatches(a.title));
   return `<section class="help-article help-search-results" aria-label="Search results">
     <div class="help-results-header"><h2>${results.length} ${results.length === 1 ? 'result' : 'results'} for “${esc(query)}”</h2>
       ${link(helpPath(tab), 'Clear search', 'btn small')}</div>
     ${results.length ? `<ul>${results.map(item => `<li><a href="#${esc(helpPath(item.tab, item.id))}">
-      <span class="help-topic-icon">${icon(item.icon)}</span><span><strong>${esc(item.title)}</strong><small>${esc(searchLabels[item.tab])}</small><p>${guideText(item.summary)}</p></span>${icon('arrow')}</a></li>`).join('')}</ul>`
-    : empty('No help topics match', 'Try a page name, a role or an error code such as 403.')}
+      <span class="help-topic-icon">${icon(item.icon)}</span><div><strong>${esc(item.title)}</strong><small>${esc(searchLabels[item.tab])}</small>
+      <p>${item.field ? `<strong>${esc(item.field[0])}</strong> ${guideText(item.field[1])}` : guideText(item.summary)}</p></div>${icon('arrow')}</a></li>`).join('')}</ul>`
+    : empty('No help topics match', 'Try a screen label, an Excel column heading, a role or an error code such as 403.')}
   </section>`;
 }
 
 export function renderHelp(_id, query = new URLSearchParams()) {
-  const tab = query.get('tab') === 'roles' ? 'roles' : query.get('tab') === 'troubleshooting' ? 'troubleshooting' : 'guide';
+  const requestedTab = query.get('tab');
   const selected = query.get('topic');
+  const selectedExcelTopic = excelHelpTopics.find(topic => topic.id === selected);
+  const tab: HelpTab = requestedTab === 'roles' || requestedTab === 'troubleshooting' ? requestedTab
+    : requestedTab === 'excel' || selectedExcelTopic ? 'excel' : 'guide';
   const search = (query.get('q') || '').trim();
   const assigned = new Set(state.identity?.roles || []);
   let body: string;
@@ -132,7 +156,10 @@ export function renderHelp(_id, query = new URLSearchParams()) {
     const index = roles.map(role => ({id: role.code, title: role.title, icon: 'users', detail: assigned.has(role.code) ? 'Assigned to you' : undefined}));
     body = `<div class="help-layout">${contents(index, current.code, tab, 'Roles')}${roleArticle(current)}</div>`;
   } else if (tab === 'troubleshooting') body = troubleshooting(selected);
-  else {
+  else if (tab === 'excel') {
+    const current = selectedExcelTopic || excelHelpTopics[0];
+    body = `<div class="help-layout">${contents(excelHelpTopics, current.id, tab, 'Excel guides')}${topicArticle(current)}</div>`;
+  } else {
     const topicId = selected === 'process-mapping' ? 'department-activity-scope' : selected;
     const current = helpTopics.find(topic => topic.id === topicId) || helpTopics[0];
     body = `${current === helpTopics[0] ? quickLinks() : ''}<div class="help-layout">${contents(helpTopics, current.id, tab, 'Guide contents')}${topicArticle(current)}</div>`;
@@ -145,12 +172,13 @@ export function renderHelp(_id, query = new URLSearchParams()) {
       <div class="help-search-box">
         <h2>Find help</h2>
         ${searchForm('view-filter', 'Search the guide', search, '<input type="hidden" name="topic" value="">')}
-        <p>Search a label you see on screen, such as “Lead regulatory department”, “Start work” or “Request proof”.</p>
+        <p>Search a label from a screen or workbook, such as “Legacy reference”, “Next review” or “Request proof”.</p>
       </div>
-      ${tabs([['guide', 'Step-by-step help'], ['roles', 'Roles & responsibilities'], ['troubleshooting', 'Troubleshooting']], tab, 'help')}
+      ${tabs([['guide', 'Step-by-step help'], ['excel', 'Excel & imports'], ['roles', 'Roles & responsibilities'], ['troubleshooting', 'Troubleshooting']], tab, 'help')}
       ${body}
     </div>
     <div class="help-print">${helpTopics.map(topic => topicArticle(topic, false)).join('')}
+      <h2>Excel &amp; imports</h2>${excelHelpTopics.map(topic => topicArticle(topic, false)).join('')}
       <h2>Roles &amp; responsibilities</h2>${roleHelp.map(role => roleArticle(role, false)).join('')}${troubleshooting(undefined, true)}</div>
   </div>`;
 }

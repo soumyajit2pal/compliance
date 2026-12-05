@@ -46,8 +46,9 @@ def readiness(db,actor,action,obligation,active):
     blockers=[]
     if active:
         blockers.append((409,'The reviewer is already reviewing an early submission.'))
-    if delivery_proof_requests.pending(db,action['id']):
-        blockers.append((409,delivery_proof_requests.WAITING))
+    proof_requests=delivery_proof_requests.pending(db,action['id'])
+    if proof_requests:
+        blockers.append((409,delivery_proof_requests.waiting_message(proof_requests)))
     proof=[]
     try:
         d.current_obligation(db,actor,obligation,action['owner_unit_id'],action=action)

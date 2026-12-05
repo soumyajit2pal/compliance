@@ -1,3 +1,5 @@
+import { esc } from '../ui/components.ts';
+
 const widthPreference = 'cbd.clause-explorer-width';
 let preferredWidth = readWidth();
 
@@ -14,18 +16,24 @@ function saveWidth() {
   } catch { /* Keep the current width in this tab. */ }
 }
 
+export function clauseExplorerDivider(paneId: string) {
+  return `<div class="clause-explorer-divider" role="separator" tabindex="0" aria-orientation="vertical"
+    aria-label="Resize clause explorer" aria-controls="${esc(paneId)}" title="Drag to resize the clause explorer"></div>`;
+}
+
 export function clauseExplorerLayout(hierarchy: string, content: string, recordView = false) {
   return `<div class="clause-working-layout${recordView ? '' : ' clause-reader-layout'}" data-clause-explorer-layout${recordView ? ' id="clause-working-view"' : ''}>
     <aside class="panel clause-hierarchy-panel" id="clause-explorer">${hierarchy}</aside>
-    <div class="clause-explorer-divider" role="separator" tabindex="0" aria-orientation="vertical"
-      aria-label="Resize clause explorer" aria-controls="clause-explorer" title="Drag to resize the clause explorer"></div>
+    ${clauseExplorerDivider('clause-explorer')}
     ${content}
   </div>`;
 }
 
 export function mountClauseExplorer(layout: HTMLElement) {
-  const explorer = layout.querySelector<HTMLElement>('#clause-explorer');
-  const divider = layout.querySelector<HTMLElement>('.clause-explorer-divider');
+  const divider = layout.querySelector<HTMLElement>(':scope > .clause-explorer-divider');
+  const paneId = divider?.getAttribute('aria-controls');
+  const explorer = paneId ? layout.querySelector<HTMLElement>(`:scope > #${CSS.escape(paneId)}`) : null;
+  if (!divider || !explorer) return () => {};
   const events = new AbortController();
   const options = { signal: events.signal };
   let drag: { pointerId: number; startX: number; startWidth: number; changed: boolean } | undefined;

@@ -61,12 +61,51 @@
 .supporting-clause-preview h3 { margin:0 0 6px; }
 .supporting-clause-preview h4 { margin:14px 0 6px; }
 .supporting-clause-preview .tag+.source-wording { margin-top:6px; }
-.obligation-workbook-fields { min-width:0; margin:0; padding:0; border:0; }
+.obligation-workbook-fields { min-width:0; margin:0; padding:0; border:0; container-type:inline-size; }
+.obligation-workbook-fields [data-workbook-split] {
+  --clause-explorer-divider-width:14px;
+  grid-template-columns:var(--clause-explorer-width, calc(40% - var(--clause-explorer-divider-width) * .4)) var(--clause-explorer-divider-width) minmax(0,1fr);
+  gap:0;
+}
+.obligation-workbook-fields [data-workbook-split] > .clause-explorer-divider { display:block; }
+@container (max-width:580px) {
+  .obligation-workbook-fields [data-workbook-split] { grid-template-columns:minmax(0,1fr); gap:14px; }
+  .obligation-workbook-fields [data-workbook-split] > .clause-explorer-divider { display:none; }
+}
 .obligation-workbook-fields [hidden] { display:none!important; }
+.obligation-workbook-history { margin:12px 0 16px; }
+.obligation-workbook-history .check-label { display:inline-flex; align-items:center; gap:8px; min-height:24px; margin:0; }
+.obligation-workbook-history .check-label input { flex:none; margin:0; }
+.obligation-workbook-history .field-hint { margin:3px 0 0 25px; }
+.obligation-workbook-history-selection { display:grid; gap:6px; margin:0 0 14px; padding:12px 14px; border:1px solid var(--line); border-radius:9px; background:var(--soft); }
+.obligation-workbook-history-selection :is(h4,p) { margin:0; }
+.obligation-workbook-history-selection [data-workbook-history-count] { color:var(--primary-dark); font-weight:650; }
+.obligation-workbook-history-tools { display:grid; gap:10px; margin:8px 0 0; }
+.obligation-workbook-history-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.obligation-workbook-history-selection summary { width:fit-content; cursor:pointer; color:var(--primary-dark); font-weight:650; }
+.obligation-workbook-history-selection .field { margin:10px 0; }
+.obligation-workbook-history-selection [data-workbook-history-paste-result]:not(:empty) { margin-top:8px; }
+.obligation-workbook-history-selection [data-workbook-history-unmatched] { margin-top:10px; padding-top:8px; border-top:1px solid var(--line); }
+.obligation-workbook-history-selection [data-workbook-history-unmatched-list] { max-height:12rem; overflow:auto; padding-inline-start:20px; margin:4px 0 0; overflow-wrap:anywhere; }
+.obligation-workbook-history-choice { display:inline-flex; align-items:center; gap:6px; min-height:32px; color:var(--primary-dark); }
+.obligation-workbook-history-choice input { flex:none; margin:0; }
+.obligation-workbook-clause-code { overflow-wrap:anywhere; }
 .obligation-workbook-filters { margin-bottom:8px; }
 .obligation-workbook-selection { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:0 0 12px; }
 .obligation-workbook-selection p,.obligation-workbook-filters [data-workbook-supporting-count] { margin:0 0 0 auto; color:var(--primary-dark); font-weight:650; }
-.obligation-workbook-fields .supporting-clause-results li:is(:has(input:checked),[data-workbook-primary-selected]) { background:var(--soft); }
+.obligation-workbook-fields .supporting-clause-results>li { display:block; padding:0; }
+.obligation-workbook-fields .supporting-clause-results>.obligation-workbook-clause-empty { padding:10px 12px; }
+.obligation-workbook-clause-context { padding:8px 12px; background:var(--surface); color:var(--primary-dark); font-weight:650; overflow-wrap:anywhere; }
+.obligation-workbook-branch-heading { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; }
+.obligation-workbook-branch-heading > .clause-branch-toggle { display:grid; place-items:center; min-width:36px; min-height:36px; padding:0; margin:2px 5px; }
+.obligation-workbook-clause-children { list-style:none; margin:0; margin-inline-start:12px; padding:0; border-inline-start:1px solid var(--line); }
+.obligation-workbook-clause-children[data-workbook-clause-deep] { margin-inline-start:0; border-inline-start:0; }
+.obligation-workbook-clause-children>li+li { border-block-start:1px solid var(--line); }
+.obligation-workbook-clause-row { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:8px; padding:8px; }
+.obligation-workbook-clause-row:is(:has(>input:checked),[data-workbook-primary-selected]) { background:var(--soft); }
+.obligation-workbook-clause-path { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px; margin:0; padding:0; list-style:none; color:var(--muted); font-size:0.875em; }
+.obligation-workbook-clause-path li { min-width:0; overflow-wrap:anywhere; }
+.obligation-workbook-clause-path li+li::before { content:'›'; margin-inline-end:6px; }
 .obligation-workbook-fields [data-workbook-linked-clause] { grid-template-columns:minmax(0,1fr); }
 .obligation-workbook-row-actions { grid-column:2; display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
 .obligation-workbook-fields [data-workbook-linked-clause] .obligation-workbook-row-actions { grid-column:1; }
@@ -84,8 +123,6 @@
 .obligation-workbook-acknowledgement { display:flex; align-items:center; gap:8px; font-weight:650; }
 .obligation-workbook-acknowledgement input { flex:none; width:18px; height:18px; margin:0; accent-color:var(--primary); }
 .obligation-workbook-overlaps [data-workbook-overlap-required] { font-weight:650; }
-.obligation-workbook-view-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
-.portal-mode .runtime-dialog.obligation-workbook-fullscreen { inset:0; margin:0; width:100%; height:100dvh; max-width:none; max-height:none; border:0; border-radius:0; }
 .app-shell:has(.obligation-workbook-page) :is(#portal-sidebar,.portal-nav-toggle,.page-footer) { display:none; }
 .app-shell:has(.obligation-workbook-page) .main-shell { margin-inline-start:0; }
 .obligation-workbook-page { min-width:0; }
@@ -96,8 +133,7 @@
 .obligation-workbook-page-body { padding:clamp(16px,2.5vw,32px); border:1px solid var(--line); border-radius:12px 12px 0 0; background:var(--surface); }
 .obligation-workbook-page-actions { position:sticky; bottom:0; z-index:15; display:flex; justify-content:flex-end; padding:14px clamp(16px,2.5vw,32px); border:1px solid var(--line); border-top:0; border-radius:0 0 12px 12px; background:var(--surface); }
 @media (min-width:681px) {
-  :is(.obligation-workbook-fullscreen,.obligation-workbook-page) .supporting-clause-explorer { grid-template-columns:minmax(0,2fr) minmax(0,3fr); }
-  :is(.obligation-workbook-fullscreen,.obligation-workbook-page) :is(.supporting-clause-results,.supporting-clause-preview) { max-height:max(50vh,calc(100dvh - 320px)); }
+  :is(.runtime-dialog-fullscreen,.obligation-workbook-page) .obligation-workbook-fields :is(.supporting-clause-results,.supporting-clause-preview) { max-height:max(50vh,calc(100dvh - 320px)); }
 }
 .obligation-import-citations { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:16px 0; }
 .obligation-import-citations section { min-width:0; padding:14px 16px; border:1px solid var(--line); border-radius:8px; background:var(--soft); overflow-wrap:anywhere; }
@@ -106,12 +142,58 @@
 .obligation-import-citations ul { padding-inline-start:20px; }
 .obligation-import-citations li+li { margin-top:8px; }
 .obligation-import-citations small { display:block; margin-top:4px; color:var(--muted); }
+.obligation-import-corrections { margin:0 0 20px; border:1px solid #e7c98c; border-radius:12px; background:var(--white); }
+.obligation-import-corrections-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px 20px; padding:16px 20px; border-radius:11px 11px 0 0; background:#fff8e9; }
+.obligation-import-corrections-intro { display:flex; align-items:flex-start; gap:10px; flex:1 1 300px; min-width:0; }
+.obligation-import-corrections-intro svg { flex:none; margin-top:3px; color:var(--amber); }
+.obligation-import-corrections-intro h2 { margin:0; color:var(--amber); font-size:20px; }
+.obligation-import-corrections-intro p { margin:4px 0 0; }
+.obligation-import-corrections-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.obligation-import-correction-group { border-top:1px solid var(--line); padding:14px 20px 16px; overflow-wrap:anywhere; scroll-margin-block-start:96px; }
+.obligation-import-correction-group:focus { outline:2px solid var(--primary); outline-offset:-2px; }
+.obligation-import-correction-group h3 { margin:0; font-size:16px; }
+.obligation-import-correction-reference { display:flex; flex-wrap:wrap; gap:4px 8px; margin:4px 0 0; color:var(--muted); font-size:13px; }
+.obligation-import-correction-group ul { display:grid; gap:8px; margin:10px 0 0; padding:0; list-style:none; }
+.obligation-import-finding { display:grid; grid-template-columns:minmax(130px, 1fr) minmax(0, 3fr); gap:6px 16px; padding:10px 12px; border-inline-start:3px solid #e7c98c; border-radius:6px; background:var(--soft); }
+.obligation-import-finding-location { display:grid; align-content:start; justify-items:start; gap:3px; font-weight:650; }
+.obligation-import-finding-location code { color:var(--amber); }
+.obligation-import-finding-explanation p { margin:0; }
+.obligation-import-finding-explanation :is(.obligation-import-finding-action,.obligation-import-finding-responsible,.obligation-import-affected-rows) { margin-top:6px; }
+:is(.obligation-import-finding-action,.obligation-import-finding-responsible,.obligation-import-affected-rows) strong { margin-inline-end:4px; }
+.obligation-import-finding-explanation .obligation-import-entered-value { display:flex; flex-wrap:wrap; gap:4px 8px; margin-top:4px; color:var(--muted); font-size:13px; }
+.obligation-import-finding-explanation code { white-space:pre-wrap; }
+.obligation-import-current-check { display:block; margin-top:4px; color:var(--muted); }
+.obligation-workbook-error { margin:8px 0 16px; padding:12px 14px; border:1px solid #e7c98c; border-inline-start:4px solid var(--amber); border-radius:8px; background:#fff8e9; overflow-wrap:anywhere; }
+.obligation-workbook-error:empty { display:none; }
+.obligation-workbook-error p { margin:0; }
+.obligation-workbook-error p+p { margin-top:6px; }
+.obligation-import-preview-list { display:grid; gap:10px; }
+.obligation-import-preview-group > summary strong { font-size:16px; }
+.obligation-import-preview-group > summary code { color:inherit; font-size:inherit; }
+.obligation-import-preview-state { flex:none; text-align:end; }
+.obligation-import-preview-body { border-top:1px solid var(--line); padding-block-start:12px; }
+.obligation-import-preview-body h3 { margin:16px 0 8px; font-size:16px; }
+.obligation-import-original-rows { padding:10px 12px; margin-top:12px; border:1px solid var(--line); border-radius:8px; }
+.obligation-import-original-rows summary { cursor:pointer; color:var(--primary); font-weight:650; }
+.obligation-import-original-rows > div { margin-top:8px; }
+.obligation-import-original-rows > div > details { padding:8px 0; border-top:1px solid var(--line); }
+.obligation-import-original-rows .badge { margin-inline-start:8px; }
+.obligation-import-original-rows .detail-grid { margin-top:8px; overflow-wrap:anywhere; }
+@media (max-width:600px) {
+  .obligation-import-corrections-header,.obligation-import-correction-group { padding:12px; }
+  .obligation-import-finding { grid-template-columns:minmax(0,1fr); }
+  .obligation-import-preview-group > summary > span:first-of-type { flex-basis:calc(100% - 30px); }
+  .obligation-import-preview-state { text-align:start; padding-inline-start:22px; }
+}
 @media (max-width:680px) {
   .supporting-clause-explorer,.obligation-import-citations { grid-template-columns:minmax(0,1fr); }
   .supporting-clause-results { max-height:32vh; }
 }
 .obligation-editor-group { margin:24px 0 0; }
 .obligation-editor-group:first-child { margin-top:0; }
+.obligation-regulatory-owner-summary { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:12px 16px; border:1px solid var(--plum-line); border-radius:12px; }
+.obligation-regulatory-owner-summary p { font-weight:600; margin:0; }
+#wizard-regulatory-owner-edit { margin-top:12px; }
 .obligation-department-owner-card { padding:20px; border:1px solid var(--plum-line); border-radius:12px; margin:16px 0; }
 .obligation-department-owner-card h4 { margin:0; }
 .obligation-department-owner-row { border-top:1px solid var(--line); padding-top:16px; margin-top:16px; }

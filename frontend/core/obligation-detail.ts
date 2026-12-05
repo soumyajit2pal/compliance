@@ -3,7 +3,7 @@ import { setupSectionSteps } from './obligation-setup.ts';
 export const ownerRoles = {REGULATORY:'Regulatory owner',BUSINESS:'Business owner',CONTROL:'Check owner',EVIDENCE:'Evidence owner',DATA:'Data owner',COMPLIANCE_REVIEWER:'Compliance reviewer'};
 const grants = {REGULATORY:'AUTHOR',BUSINESS:'BUSINESS_OWNER',CONTROL:'CONTROL_OWNER',EVIDENCE:'EVIDENCE_OWNER',DATA:'BUSINESS_OWNER',COMPLIANCE_REVIEWER:'REVIEWER'};
 export const sectionSteps = setupSectionSteps;
-export const detailTabs = ['overview','owners','applicability','sources','history'];
+export const detailTabs = ['overview','owners','applicability','sources','historical-compliance','history'];
 export function detailTab(value) { return value==='workflow'?'history':detailTabs.includes(value)?value:'overview'; }
 export function detailPolicy(d, userId, covers, today) {
   const o=d.obligation;

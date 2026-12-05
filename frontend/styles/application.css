@@ -194,19 +194,20 @@ html:has(> body.portal-mode) { scroll-padding-block-end: calc(5rem + env(safe-ar
   z-index: 20;
   flex: none;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
-  gap: 12px 24px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content) minmax(0, 1fr);
+  grid-template-areas: "brand credit copyright";
+  gap: 5px 14px;
   align-items: center;
   min-height: 44px;
   margin-top: 0;
-  padding: 8px var(--workspace-gutter) calc(8px + env(safe-area-inset-bottom, 0px));
-  background: linear-gradient(110deg, #3e304b, #4d3a5a 58%, #392b46);
-  border-top: 1px solid #846d92;
-  box-shadow: 0 -4px 16px #2e223512;
-  color: #f7f0fa;
+  padding: 7px var(--workspace-gutter) calc(7px + env(safe-area-inset-bottom, 0px));
+  background: #faf7fc;
+  border-top: 1px solid var(--plum-line);
+  color: var(--primary-dark);
 }
 .portal-mode .footer-brand {
-  display: flex;
+  grid-area: brand;
+  display: none;
   align-items: center;
   gap: 9px;
   min-width: 0;
@@ -216,19 +217,45 @@ html:has(> body.portal-mode) { scroll-padding-block-end: calc(5rem + env(safe-ar
   letter-spacing: .01em;
   line-height: 1.25;
 }
-.portal-mode .footer-brand img { flex: none; border: 1px solid #ad93bc; border-radius: 7px; }
+.portal-mode .footer-brand img { flex: none; border-radius: 6px; }
+.portal-mode .navigation-collapsed .footer-brand { display: flex; }
+.portal-mode .footer-credit {
+  grid-area: credit;
+  justify-self: center;
+  min-width: 0;
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid var(--primary-accent);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.portal-mode .footer-credit strong { color: var(--primary-dark); font-weight: 650; }
+.portal-mode .footer-credit-team { white-space: nowrap; }
 .portal-mode .footer-copyright {
+  grid-area: copyright;
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 0 .4em;
   min-width: 0;
-  color: #e4d9e9;
+  color: var(--text);
   font-size: 12px;
   line-height: 1.35;
   text-align: end;
 }
-.portal-mode .footer-copyright strong { color: #f7f0fa; font-weight: 600; }
+.portal-mode .footer-copyright strong { color: var(--ink); font-weight: 600; }
+@media (max-width: 900px) {
+  .portal-mode .app-shell:not(:has(> .sidebar.open)) .footer-brand { display: flex; }
+}
+@media (max-width: 640px) {
+  .portal-mode .page-footer {
+    grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr);
+    grid-template-areas: "brand copyright" "credit credit";
+    column-gap: 10px;
+  }
+  .portal-mode :is(.footer-credit, .footer-copyright) { font-size: 11px; }
+}
 .portal-mode .scope-banner { background: #ece4f3; border-color: #e2d6eb; border-left: 3px solid #b798cd; color: #5f456e; margin-bottom: 16px; padding: 10px 13px; }
 .portal-mode .admin-access-notice { background: #fffaf1; border-color: #eeddba; border-radius: 10px; }
 
@@ -538,8 +565,6 @@ html:has(> body.portal-mode) { scroll-padding-block-end: calc(5rem + env(safe-ar
 }
 @media (max-width: 640px) {
   .portal-mode .main-shell { --workspace-gutter: 14px; --heading-padding-block: 14px; }
-  .portal-mode .page-footer { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 10px; }
-  .portal-mode .footer-copyright { font-size: 11px; }
   .portal-mode .topbar { height: 62px; min-height: 62px; }
   .workspace-page-header { padding-inline: 16px; border-radius: 11px 30px 11px 11px; }
   .workspace-page-header h1 { font-size: 25px; }
@@ -554,19 +579,27 @@ html:has(> body.portal-mode) { scroll-padding-block-end: calc(5rem + env(safe-ar
   .portal-mode .runtime-dialog .modal-header, .portal-mode .runtime-dialog .modal-body, .portal-mode .runtime-dialog .modal-footer { padding: 20px; }
   .portal-mode .obligation-workspace-heading { padding-inline: 16px; }
   /* Native roles/headers are retained when the shared table is displayed as cards. */
-  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings) .record-table { display: block; min-width: 0; width: 100%; }
-  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings) .record-table thead { display: block; }
-  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings) .record-table thead tr { display: flex; flex-wrap: wrap; padding: 8px 12px; background: var(--soft); }
-  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings) .record-table thead th { padding: 0; border: 0; background: transparent; }
-  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings) .record-table tbody { display: grid; gap: 12px; padding: 12px; }
-  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings) .record-table tbody tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); min-width: 0; gap: 16px 12px; padding: 16px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
-  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings) .record-table td { display: block; min-width: 0; width: auto; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings, .historical-compliance-table) .record-table { display: block; min-width: 0; width: 100%; }
+  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings, .historical-compliance-table) .record-table thead { display: block; }
+  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings, .historical-compliance-table) .record-table thead tr { display: flex; flex-wrap: wrap; padding: 8px 12px; background: var(--soft); }
+  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings, .historical-compliance-table) .record-table thead th { padding: 0; border: 0; background: transparent; }
+  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings, .historical-compliance-table) .record-table tbody { display: grid; gap: 12px; padding: 12px; }
+  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings, .historical-compliance-table) .record-table tbody tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); min-width: 0; gap: 16px 12px; padding: 16px; border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings, .historical-compliance-table) .record-table td { display: block; min-width: 0; width: auto; padding: 0; border: 0; white-space: normal; overflow-wrap: anywhere; }
   .app-shell:not([data-workspace=obligations]) .content .record-table td:first-child, .app-shell:not([data-workspace=obligations]) .content .record-table td:last-child { grid-column: 1 / -1; }
   .access-account-table .record-table td:last-child { grid-column: 1 / -1; }
-  .organisation-import-findings .record-table td:last-child { grid-column: 1 / -1; }
-  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings) .record-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 6px; color: var(--muted); font-size: 10px; font-weight: 600; }
+  :is(.organisation-import-findings, .historical-compliance-table) .record-table td:last-child { grid-column: 1 / -1; }
+  .historical-compliance-table .record-table td[data-label="Proof and decision"] { grid-column: 1 / -1; }
+  .historical-compliance-table .record-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings, .historical-compliance-table) .record-table td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 6px; color: var(--muted); font-size: 10px; font-weight: 600; }
   .app-shell:not([data-workspace=obligations]) .content .record-table .record-title { min-width: 0; font-size: 13px; }
-  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings) .record-table tr[data-empty-row] { display: block; padding: 0; border: 0; }
+  :is(.app-shell:not([data-workspace=obligations]) .content, .organisation-import-findings, .historical-compliance-table) .record-table tr[data-empty-row] { display: block; padding: 0; border: 0; }
   .portal-mode .family-register .record-table td:first-child[data-label]::before,
   .portal-mode .family-register .record-table td:last-child[data-label]::before { display: none; }
   .family-filters-register .family-filter-controls { grid-template-columns: minmax(0,1fr); }

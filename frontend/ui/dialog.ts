@@ -13,18 +13,30 @@ function restoreFocus() {
 }
 dialog.addEventListener('close', restoreFocus);
 type SubmitAppearance = {label: string; className: string; icon: string};
+type DialogAppearance = {className?: string; fullscreen?: boolean; headerActions?: string};
 
-export function modal(name, contents, form = '', save: string | SubmitAppearance = 'Save', sub = '', trigger?: HTMLElement) {
+dialog.addEventListener('click', event => {
+  const toggle = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-dialog-fullscreen]');
+  if (!toggle) return;
+  const expanded = dialog.classList.toggle('runtime-dialog-fullscreen');
+  toggle.setAttribute('aria-pressed', String(expanded));
+  toggle.textContent = expanded ? 'Exit full screen' : 'Full screen';
+});
+
+export function modal(name, contents, form = '', save: string | SubmitAppearance = 'Save', sub = '', trigger?: HTMLElement,
+                      appearance: DialogAppearance = {}) {
   clearMessage();
   if (!dialog.open) lastFocus = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-  dialog.className = 'modal wide runtime-dialog';
+  dialog.className = 'modal wide runtime-dialog' + (appearance.className ? ' ' + appearance.className : '');
   const submit = typeof save === 'string' ? `<button class="btn primary" type="submit">${esc(save)}</button>`
     : `<button class="btn ${esc(save.className)}" type="submit">${icon(save.icon)}<span>${esc(save.label)}</span></button>`;
   const footer = `<div class="modal-footer"><span class="keyboard-hint">Esc to close</span><div class="row">${button('close', 'Cancel')}${submit}</div></div>`;
   const body = form
     ? `<form id="${esc(form)}" class="dialog-form"><div class="modal-body"><p class="inline-error dialog-feedback" id="form-error" role="alert" aria-atomic="true" tabindex="-1"></p>${contents}</div>${footer}</form>`
     : `<div class="modal-body">${contents}</div>`;
-  setDialogMarkup(`<div class="modal-header"><div><h2 id="dialog-title">${esc(name)}</h2>${sub ? `<p>${esc(sub)}</p>` : ''}</div><button type="button" class="icon-button" data-action="close" aria-label="Close">${icon('x')}</button></div>${body}`);
+  const viewActions = appearance.fullscreen || appearance.headerActions ? `<div class="dialog-view-actions">${appearance.fullscreen
+    ? '<button type="button" class="btn small" data-dialog-fullscreen aria-pressed="false">Full screen</button>' : ''}${appearance.headerActions ?? ''}</div>` : '';
+  setDialogMarkup(`<div class="modal-header"><div><h2 id="dialog-title">${esc(name)}</h2>${sub ? `<p>${esc(sub)}</p>` : ''}${viewActions}</div><button type="button" class="icon-button" data-action="close" aria-label="Close">${icon('x')}</button></div>${body}`);
   dialog.showModal();
   dialog.querySelector<HTMLElement>('input:not([type=hidden]),select,textarea,button')?.focus();
 }

@@ -2,9 +2,13 @@ import { clauseRelationshipTypes } from '../core/clause-relationships.ts';
 import { notificationRelationshipTypes } from '../core/notification-relationships.ts';
 import { obligationGroupingGuide, assessmentActivitiesLabel, assessmentActivitiesExample } from '../core/obligation-setup.ts';
 import { periodSplitTitle, periodSplitHelpPath, periodSplitMeaning, periodSplitScenario, periodSplitExample } from '../core/period-split-guidance.ts';
+import { regulatoryExcelHelp } from './help-regulatory-excel.ts';
+import { obligationExcelHelp } from './help-obligation-excel.ts';
+import { historicalExcelHelp } from './help-historical-excel.ts';
 
-export type HelpLink = { label: string; path: string; permissions: string[]; role?: string };
+export type HelpLink = { label: string; path: string; permissions: string[]; role?: string; bankWideRoles?: string[] };
 type Step = [title: string, description: string];
+type DefinitionGroup = { heading: string; entries: [term: string, definition: string][] };
 
 export interface HelpTopic {
   id: string;
@@ -13,7 +17,8 @@ export interface HelpTopic {
   summary: string;
   audience: string;
   steps: Step[];
-  definitions?: { heading: string; entries: [term: string, definition: string][] };
+  definitions?: DefinitionGroup;
+  fieldGroups?: DefinitionGroup[];
   outcome: string;
   example?: string;
   keywords?: string;
@@ -30,10 +35,12 @@ export const helpTopics: HelpTopic[] = [
       ['Open your personal queue', 'Use My tasks to find work and owner responses assigned to you. Use My decisions for review and approval assignments. Open the specific record and read its next step.'],
       ['Find and narrow records', 'Search by notification or task reference. In a table, open the filter icon beside a column, search the available values and select those you need. Remove individual values above the table or use Clear all to reset column filters.'],
       ['Read guidance beside a field', 'Open the **info icon** beside a work or approval label to see when to use it and an example. Hover or move keyboard focus to read it, or click or tap to keep it open. Press **Escape** to close it.'],
+      ['Look up an Excel heading', 'Open **Excel & imports** or search for the heading as it appears in the workbook, such as **Source clause / para number** or **Legacy reference**. Each field guide explains what to enter and when to leave it blank.'],
     ],
     outcome: 'You know which work needs your action and which records you can browse within your scope.',
     keywords: 'first login password ldap pending access department navigation filters chips pagination 25',
-    links: [{label: 'My tasks', path: 'tasks', permissions: ['tasks']}, {label: 'My decisions', path: 'approvals', permissions: ['approvals']}],
+    links: [{label: 'My tasks', path: 'tasks', permissions: ['tasks']}, {label: 'My decisions', path: 'approvals', permissions: ['approvals']},
+      {label: 'Excel & imports', path: 'help?tab=excel', permissions: []}],
   },
   {
     id: 'regulatory-domains', title: 'Regulatory domains and department ownership', icon: 'org',
@@ -88,6 +95,7 @@ export const helpTopics: HelpTopic[] = [
       {label: 'Notification families', path: 'notification-families', permissions: ['notification-families']},
       {label: 'RBI notification workflow', path: 'tasks?queue=rbi', permissions: ['tasks', 'repository']},
       {label: 'Regulatory domain and department guide', path: 'help?topic=regulatory-domains', permissions: []},
+      {label: 'Regulatory records and clauses Excel fields', path: 'help?tab=excel&topic=regulatory-excel-fields', permissions: []},
     ],
   },
   {
@@ -121,7 +129,7 @@ export const helpTopics: HelpTopic[] = [
     },
     steps: [
       ['Start from the newer clause', 'Choose Link earlier clause in Clauses / Para or in the Clause / Para relationships register. In **Related approved clause**, search for the clause number, heading, document or edition. Check the document and edition shown below your selection. To add a child within your Draft edition, select its parent in the tree and choose Add child clause.'],
-      ['Record the basis and date', 'Select the relationship type, enter Effective from, and use Regulatory relationship basis to explain how the clauses are connected.'],
+      ['Record the basis and date', 'Select the relationship type and enter **Effective from**. In **Regulatory relationship basis**, cite the newer provision, identify the affected earlier clause, and explain the change. Open the info icon for an example that matches the selected relationship. For **Repeals**, identify the wording that withdraws the earlier provision and the effective date.'],
       ['Send for independent review', 'Choose different people for Compliance review and final approval. The named Reviewer checks both clauses in My decisions. The named Approver acts after the review is recorded.'],
     ],
     outcome: 'After approval, the Clause / Para relationships register shows both clauses, the relationship type, its basis and its effective period. An approved **Supersedes** link flags affected active obligations and notifies the Regulatory Author with the effective date. Each clause keeps its original wording and place in its edition.',
@@ -130,6 +138,7 @@ export const helpTopics: HelpTopic[] = [
     links: [
       {label: 'Clause / Para relationships', path: 'clause-relationships', permissions: ['clause-relationships']},
       {label: 'My decisions', path: 'approvals', permissions: ['approvals']},
+      {label: 'Review and revise obligations', path: 'help?topic=obligation-review', permissions: []},
     ],
   },
   {
@@ -137,11 +146,11 @@ export const helpTopics: HelpTopic[] = [
     summary: 'Turn one or more source clauses into a requirement and record where it applies and who owns it.', audience: 'Regulatory Author · Compliance Reviewer · Named owners · Final Approver',
     definitions: obligationGroupingGuide,
     steps: [
-      ['Capture the requirement', 'In **Obligations**, choose **Add obligation**. On **Rule**, select the **Approved document** and **Primary clause**. In **Requirement**, fill in **What needs to be done?**, select **Category** and check the prefilled **Regulatory domain** beside it. Open **Review details** to check the suggested title and bank approach. Fill in any title or bank approach shown on the main form.'],
+      ['Capture the requirement', 'In **Obligations**, choose **Add obligation**, or start from an eligible clause in the Library or Clause register. On **Rule**, confirm the **Approved document**, edition and **Primary clause**. If a saved link is unavailable, choose an available approved source. If the lead department is outside your Author scope, ask an Author in that department to prepare it or choose an affected domain you cover. In **Requirement**, describe one action in **What needs to be done?**, select **Category**, and check the suggested title and bank approach.'],
       ['Decide where the requirement applies', 'On **Departments**, choose **Add department** for each team you assess. For **Applies**, use **Add reason (optional)** if extra context is useful. Explain partial applicability and proposed exclusions. For **Applies to some activities**, also describe which activities are included and excluded. **People** lists each department or sub-department recorded as **Applies** or **Applies to some activities**.'],
-      ['Name the people responsible', 'On **People**, select **Assigned role** and **Named owner** for each covered department. Name one Business owner for every covered department before sending for review. Choose **Add assignment** for an Evidence, Data or Check owner where needed. Name the Regulatory owner once for the obligation. You can save a Draft before finishing the assignments.'],
+      ['Name the people responsible', 'On **People**, select **Assigned role** and **Named owner** for each covered department. Name one Business owner for every covered department before sending for review. Choose **Add assignment** for an Evidence, Data or Check owner where needed. The portal assigns you as Regulatory owner on a new obligation if you are eligible for the lead regulatory department. Use **Change** to name another eligible Author, or **Choose owner** if the assignment is empty. Other Authors with scope for the obligation can edit the Draft.'],
       ['Describe the proof and timing', 'On **Evidence & dates**, fill in **What records will prove the task was done?** and **When must the task be carried out?**. **Effective from** is when the duty begins. **Next obligation review** is when to reassess the obligation itself. Set the target for completing a particular period in **Assign work**.'],
-      ['Send for review and follow the decision', 'In **Check & send**, answer **What happens if this is missed?** and confirm **Obligation criticality**. Choose the **Compliance reviewer** and **Independent final approver**. Select **Send for review** once the bank interpretation of each cited clause is approved. After Compliance review, the named owners confirm their responsibilities. When a proposal contains only exclusions, it proceeds to final approval after Compliance review.'],
+      ['Send for review and follow the decision', 'In **Check & send**, answer **What happens if this is missed?** and confirm **Obligation criticality**. Choose the independent **Compliance reviewer**. Choose an **Independent final approver** when the form asks for one, or check the final role shown by the published approval template. Select **Send for review** once each cited clause has an approved bank interpretation. After Compliance review, every required named owner responds. A proposal with no required acceptance proceeds to final approval.'],
     ],
     outcome: 'An approved, effective obligation can be used to assign work in an approved applicability scope.',
     example: 'Suppose the same requirement applies to IRM and Retail Banking. On **Departments**, mark both **Applies**. On **People**, choose Meera as IRM’s Business owner and Rahul as Retail Banking’s Business owner. Each named Business owner accepts their assignment after Compliance review.',
@@ -152,6 +161,33 @@ export const helpTopics: HelpTopic[] = [
       {label: 'Accountability', path: 'obligations?view=accountability', permissions: ['obligations', 'accountability']},
       {label: 'Regulatory domain and department guide', path: 'help?topic=regulatory-domains', permissions: []},
       {label: 'Record which department activities are covered', path: 'help?topic=department-activity-scope', permissions: []},
+      {label: 'Review and revise obligations', path: 'help?topic=obligation-review', permissions: []},
+      {label: 'Obligation workbook fields', path: 'help?tab=excel&topic=obligation-excel-fields', permissions: []},
+    ],
+  },
+  {
+    id: 'obligation-review', title: 'Review and revise obligations', icon: 'calendar',
+    summary: 'Find upcoming, pending and overdue reviews, and update obligations when a source changes.',
+    audience: 'Regulatory Authors and Compliance Reviewers',
+    definitions: {heading: 'Review badges beside Active', entries: [
+      ['Upcoming review', 'The obligation’s **Next review** date is today or within the next seven calendar days in India Standard Time.'],
+      ['Pending review', 'A revision is with Compliance. Select the badge to open that exact revision when you have access. During this stage, Pending review takes the place of Upcoming review.'],
+      ['Review overdue', 'The obligation’s own **Next review** date has passed. This badge stays visible while a revision is with Compliance.'],
+      ['Source change — reassessment required', 'An approved **Supersedes** relationship affects an active obligation that cites the earlier clause as primary or supporting. The alert names the effective date. An unresolved finding becomes overdue when that date arrives.'],
+    ]},
+    steps: [
+      ['Find the obligation', 'In the **Obligations** register, choose a **Review status** to find active obligations needing attention. Read the badges in the register, **Quick view**, or obligation details. Open **More filters → Finding → Source change — reassessment required** to find obligations affected by a clause replacement.'],
+      ['Review the effective dates and source', 'After final approval of a **Supersedes** link, the eligible Regulatory Author receives a notice with the effective date. Open **Open affected obligations** from the notice or check the two exact clauses in the obligation. Use **Create revision** to update the citation, requirement and dates.'],
+      ['Follow the revision through approval', 'Submit the revision through the normal approval stages. If it is returned, open **My tasks → Returned actions** and check **Responsible for correction** and **Reason for return**. The submitter normally coordinates the correction. Authors with the required scope can edit the same Draft, and the submitter and Regulatory owner receive decision updates.'],
+      ['Check effective replacement and existing work', 'The source finding clears when the approved replacement is active and the earlier clause is removed from the citations. Use the work cutover flags to review earlier work, record a split or arrange the replacement assignment.'],
+    ],
+    outcome: 'Review badges show the review timing alongside the active obligation. The revision and any cutover decisions stay linked to the source and work history.',
+    example: 'If the Next review date was 30 November and a revision is with Compliance on 1 December, the obligation shows **Active**, **Pending review** and **Review overdue**. Select **Pending review** to open the revision.',
+    keywords: 'upcoming pending overdue next review date within 7 days status badge revision reassessment cleared supersedes source change notification returned drafting',
+    links: [
+      {label: 'Obligations', path: 'obligations', permissions: ['obligations']},
+      {label: 'My decisions', path: 'approvals', permissions: ['approvals']},
+      {label: 'Work and proof steps', path: 'help?topic=work-evidence', permissions: []},
     ],
   },
   {
@@ -177,8 +213,9 @@ export const helpTopics: HelpTopic[] = [
     summary: 'Choose who will do the work, the dates it covers and whether to include a reusable check.',
     audience: 'Staff who can assign work for an approved obligation',
     steps: [
-      ['Open Assign work', 'Open an approved, active obligation and choose **Assign work** under **Work linked to this requirement**. You can also start from the **Compliance work tracker**. When more than one department is eligible, tick the departments in **Choose departments** and select **Continue**. Each selected department gets its own work item.'],
-      ['Check each department’s people and dates', 'Check **Named owner**, **Independent Compliance reviewer** and **Escalate to**. **What needs to be done** and **Proof needed** come from the obligation. Confirm **Period starts**, **Period ends** and **Internal target date**. Monthly, Quarterly and Annual obligations suggest reporting dates you can edit. For **Ongoing**, enter the dates for this assignment.'],
+      ['Open Assign work', 'An eligible Regulatory Author or a Business Owner with scope for the covered department can open an approved, active obligation and choose **Assign work**. You can also start from the **Compliance work tracker**. Select the eligible departments under **Choose departments**. Each selected department gets its own work item.'],
+      ['Check each department’s people and dates', 'Check **Named owner**, **Independent Compliance reviewer** and **Escalate to**. **What needs to be done** and **Proof needed** come from the obligation. **Period starts** and **Period ends** define the dates covered by the work. **Internal target date** is the target for finishing that assignment. **Effective from** and **Next review** belong to the obligation itself.'],
+      ['Assign a week or use a suggested period', 'Task timing describes how often the work is required. For **Weekly**, an authorised assigner enters each weekly period when assigning work. The portal suggests reporting dates for Monthly, Quarterly and Annual obligations. Confirm the period and internal target before sending.'],
       ['Include a reusable check when its saved steps are needed', 'For routine work, continue with the obligation’s instructions and proof. If the assignment needs a separate, repeatable procedure, open **Add a reusable check (optional)** when it is available and select the approved check. Its result will be reviewed as part of the work. A separate notice appears when the obligation requires formal testing or certification.'],
       ['Reuse common details across departments', 'On the tab you have filled in, choose **Copy to other departments**. Select the fields and destinations, choose **Preview copy**, then **Apply copy**. Open each destination tab to check its dates and choose its own people and checks.'],
       ['Review and send the assignments', 'Choose **Review assignments**. Check who will receive the work and which dates it covers. Follow any links to assignments that already exist for the same scope, period and work type. Choose **Assign and notify owner** for one new assignment or **Assign work to … departments** for several.'],
@@ -198,15 +235,15 @@ export const helpTopics: HelpTopic[] = [
     summary: 'Start an assignment, record what was done, add or request proof and send it for review.', audience: 'Named work owners, Evidence Owners and Compliance Reviewers',
     steps: [
       ['Work owner | Start and record the result', 'Open the assignment in **My tasks**. Check **Current stage**, **Waiting on** and **Next step**. Choose **Start work** when it is available. In **What was done?**, describe the result and any exceptions, then choose **Save progress** if you need to come back.'],
-      ['Work owner | Add proof or ask for help', 'Use **Add proof** to upload a file or **Reuse existing proof** to select an eligible record. To ask someone to supply it, open **Providing proof → Request proof**, select an **Evidence Owner**, and choose **Send proof request**. You can keep recording your outcome while they gather the proof.'],
+      ['Work owner | Add proof or ask for help', 'Use **Add proof** to upload a file or **Reuse existing proof** to select an eligible record. To ask others to supply proof, open **Providing proof → Request proof**, select one or more **Evidence Owners**, then choose **Send proof request**. Each person gets a task. Check their status under **Providing proof**. Use **Change evidence owners** to update who is collecting proof, or **Withdraw proof request** beside a pending contributor and record the reason.'],
       ['Evidence Owner | Send the requested proof', 'Open **Provide proof** from **My tasks**. Read **Proof needed** and any **Request instructions**. Choose **Add proof**, then **Send proof to work owner**. The work owner checks the proof and sends the assignment to the reviewer.'],
-      ['Work owner | Choose early or final review', 'Before the end of the period, use **Send for early review** when available to share proof for the work done so far. The tracker shows the **Reviewed through** date after the reviewer selects **Mark early review complete**. At period end, add any remaining proof and results. Follow the message under **Submit for independent review** to see what is still needed.'],
-      ['Compliance Reviewer | Review and record a decision', 'Open the assignment from **My decisions** and follow **Next step**. Check the submitted outcome, proof and any required results. If early review took place, compare what changed. Choose **Complete this period** when ready, or **Return for correction** and tell the owner what to fix.'],
-      ['Compliance Reviewer | Resolve work affected by a clause change', 'Once the replacement obligation is Active, check the effective date on the original assignment. For **Pre-cutover work**, confirm that the earlier period is still required and record why when completing it. If the period was waived, use **Request cancellation** and cite the waiver for the independent approver. Use **Record split review** when the period spans the change. Explain the requirements for each date range and choose whether to assign post-cutover work. An authorised assigner can then use **Assign post-cutover work**. The earlier proof stays with the original assignment.'],
+      ['Work owner | Choose early or final review', 'Receive the proof from each requested contributor or withdraw any request you no longer need. Before the end of the period, use **Send for early review** when available to share proof for the work done so far. The tracker shows the **Reviewed through** date after the reviewer selects **Mark early review complete**. At period end, add any remaining proof and results. Follow the message under **Submit for independent review** to see what is still needed.'],
+      ['Compliance Reviewer | Review and record a decision', 'Open the assignment from **My decisions** and follow **Next step**. If early review took place, compare what changed. Under **Review and decide**, the portal lists what still needs attention. **Complete this period** becomes available after you accept all proof on the current submission and the required checks pass. If you reject proof, use **Return for correction** and tell the Work owner what to fix. You can also return an outcome that needs correction while proof is awaiting review.'],
+      ['Compliance Reviewer | Resolve work affected by a clause change', 'Once the replacement obligation is Active, compare the original reporting dates with the effective date of the **Supersedes** or **Repeals** link. For **Pre-cutover work**, confirm that the earlier period is still required and record why when completing it. If the period was waived, use **Request cancellation** and cite the waiver for the independent approver. For **Replacement needed**, use **Create replacement assignment** or open the linked replacement. If the period spans the change, use **Record split review** and explain each range. An authorised assigner can then use **Assign post-cutover work** when required. The original dates, proof and decisions remain in the work history.'],
       ['Work owner | Request a later internal target', 'Choose **Request deadline extension** on the assignment, enter a later internal target and select the independent final approver. Keep following the current target until the request is reviewed and approved. The reporting period and the approved regulatory deadline stay the same.'],
     ],
     outcome: 'Independent review closes that period’s work. The outcome, proof and review decision stay on the assignment. The obligation remains available for future periods.',
-    example: 'Rahul completes the monthly credit file review. He selects **Request proof** and asks Priya for the review sheet. Priya uploads it and selects **Send proof to work owner**. Rahul checks the sheet and selects **Submit for independent review** once the remaining items are ready.',
+    example: 'Rahul requests proof of the monthly credit file review from Priya and Meera. Priya uploads the review sheet and selects **Send proof to work owner**. Rahul sees **Proof sent** for Priya and **Awaiting proof** for Meera. Once Meera sends the exception log and the other submission checks pass, Rahul selects **Submit for independent review**.',
     keywords: 'upload evidence document proof submit control result pending validation procedure frequency work item action deadline internal target extension cutover repeal supersession replacement period split waived cancellation',
     links: [
       {label: 'My tasks', path: 'tasks', permissions: ['tasks']},
@@ -251,26 +288,6 @@ export const helpTopics: HelpTopic[] = [
     links: [{label: 'My decisions', path: 'approvals', permissions: ['approvals']}, {label: 'Approval Workflow Log', path: 'approval-workflow-log', permissions: ['approval-workflow-log']}],
   },
   {
-    id: 'imports', title: 'Import records from Excel', icon: 'upload',
-    summary: 'Download current templates, check the preview and correct rows before importing.', audience: 'Regulatory Author · Compliance Reviewer · Admin for organisation units',
-    steps: [
-      ['Download the latest template before each upload', 'Use Import existing regulatory records for source registers, Import obligations in Obligations, or Upload Excel in Organisation hierarchy. The upload dialog links to the latest template. Check its dropdown choices and reference values, then confirm you used it before uploading. Confirm again when you upload a corrected workbook.'],
-      ['Generate an obligation workbook from clauses', 'In **Import obligations**, choose **Download blank Excel template** for manual entry or **Generate Excel from approved document** to start from an approved edition. Use **Full screen** to enlarge the chooser or **Open in new tab** to copy your edition and clause selections to a full page. Select one primary clause per obligation row and add supporting clauses as needed. Use **Show linked supporting clauses → Add as separate obligation** when a supporting clause has a requirement of its own. Review any overlaps before generating. Complete the highlighted fields and match the **Import reference** across **Obligations**, **Owners** and **Applicability**. Use **Upload obligations** to preview the citations. An independent Reviewer validates the import before the Author loads ready Drafts.'],
-      ['Prepare linked records', 'For a source import, fill **Regulatory records** and **Clauses** and match their **Import reference**. To place a clause such as 14.2 under Chapter II, choose **Enter manually** in **Clause placement** (T), fill **Chapter** (B), **Source page reference** (H) and **Clause import reference** (K), then put **14.2** in **Source clause / para number** (N). Use **Parent clause reference** (M) to nest a row under a clause in that chapter. Supply the matching source files. For organisation units, use the parent unit’s code and verify each unit type.'],
-      ['Check the preview', 'For a source import, choose **Upload and profile** to check which rows are ready to save. For a combined workbook, fix the flagged values in Excel and choose **Upload corrected workbook** in **Validation preview**. The corrected file opens as a new batch. Use **Refresh validation preview** to recheck the original upload after a change to the Draft or master data. In the organisation preview, check the parent and child positions before adding the units.'],
-      ['Discard or replace a staged source import', 'The uploading Author can use **Discard upload** for an abandoned combined workbook, or **Discard selected groups** to remove only groups that are still unloaded. If the earlier upload should be replaced, choose **Replace this upload**, use the same **Import references** in the corrected workbook, and confirm after checking the replacement preview. Drafts already loaded remain in Regulatory Library.'],
-      ['Save the ready records as Drafts', 'The uploading Regulatory Author chooses **Save as Draft**. In a combined source workbook, choose which complete groups to save and confirm **Save Drafts**. The saved records open in Regulatory Library for editing.'],
-      ['Send each Draft for review when ready', 'Use **Send for review** on the saved row to open that Draft’s **Workflow** tab. Confirm the details and submit the edition from there for independent Compliance review and final approval. Use **Link notification** separately for an imported notification relationship when that action is available.'],
-    ],
-    outcome: 'The preview identifies records ready to import and rows that need correction. Open the target register to check what was created.',
-    keywords: 'spreadsheet xlsx csv bulk upload import template dropdown parent hierarchy failed rows invalid duplicate',
-    links: [
-      {label: 'Import existing regulatory records', path: 'migration', permissions: ['migration']},
-      {label: 'Obligations', path: 'obligations', permissions: ['obligations']},
-      {label: 'Organisation hierarchy', path: 'masters?tab=organisation', permissions: ['masters']},
-    ],
-  },
-  {
     id: 'reports-history', title: 'Track progress and find decisions', icon: 'chart',
     summary: 'Find the records behind dashboard counts and choose the right history view.', audience: 'Department leads · CCO · Other scoped users · Admin for full audit',
     steps: [
@@ -308,6 +325,11 @@ export const helpTopics: HelpTopic[] = [
   {
     id: 'administration', title: 'Manage access and portal settings', icon: 'settings',
     summary: 'Set up people, departments, domain ownership and integrations.', audience: 'Admin',
+    definitions: {heading: 'Instrument type settings', entries: [
+      ['Authority level', 'An optional number used to classify the type under the bank’s own authority ranking. Enter the value used by your approved classification scheme, or leave it blank if you have no ranking. It is a reference field.'],
+      ['Creates obligations', 'Indicates that documents of this type normally contain requirements the bank tracks as obligations. For example, apply it to a type used for mandatory directions. Authors still capture or import the individual obligations.'],
+      ['Impact assessment required', 'Indicates that the bank expects someone to assess which departments, activities or existing obligations are affected when a document of this type is received. It records that expectation on the type. Use the obligation’s **Departments** step to record each team’s actual applicability.'],
+    ]},
     steps: [
       ['Review a profile or assign access', 'Use Users & access to review pending employee details and manage accounts. Record Home organisation and assign each approved role with its global or organisation scope. Staff sign in again after profile approval or access changes.'],
       ['Maintain departments and reference data', 'Use **Organisation hierarchy** for departments and sub-departments. In **Master data → Regulatory domains**, use **Set owner** to choose the **Bank-approved owning department**. The regulatory domain and department guide explains who uses that setting.'],
@@ -321,6 +343,100 @@ export const helpTopics: HelpTopic[] = [
       {label: 'Upload settings', path: 'upload-settings', permissions: ['upload-settings']},
       {label: 'Connected applications', path: 'applications', permissions: ['applications'], role: 'ADMIN'},
       {label: 'Regulatory domain and department guide', path: 'help?topic=regulatory-domains', permissions: []},
+      {label: 'Organisation and master data workbook fields', path: 'help?tab=excel&topic=administration-excel-fields', permissions: []},
+      {label: 'Configure approval templates', path: 'help?topic=manage-approval-templates', permissions: []},
+    ],
+  },
+  {
+    id: 'manage-approval-templates', title: 'Configure approval templates', icon: 'shield',
+    summary: 'Choose the final approval role and see which stages each supported workflow requires.',
+    audience: 'Bank-wide Workflow Administrators, Authors and decision makers',
+    definitions: {heading: 'Supported approval routes', entries: [
+      ['Regulatory source edition', 'Author submits → named Compliance Reviewer → final approval. Compliance review is required.'],
+      ['Obligation', 'Author submits → named Compliance Reviewer → any required named owners accept → final approval. The portal waits for each required acceptance.'],
+      ['Work cancellation', 'Request → optional Compliance review → final approval. Clear **Include Compliance review before final approval** for a direct request-to-approval route.'],
+    ]},
+    steps: [
+      ['Open the template editor', 'In **Administration → Workflow Administration**, open **Approval templates**. The tab is available to users with the bank-wide **Workflow Administrator** grant.'],
+      ['Choose the workflow and final role', 'Choose the workflow. For obligations, choose **All criticalities** or a specific criticality. A specific template takes priority over the default for that criticality. Set **Final approval role** to **Approver** or **CCO**, and check **Approval route**. An eligible independent person holding the selected role in the record’s scope can complete its final decision.'],
+      ['Publish and check the version', 'Enter **Reason for publication** and choose **Publish template**. The template version is recorded on each new submission. Use **Publication history** to see earlier routes. Existing submissions continue on the version recorded when they were sent. Where no template applies, the normal named-assignment route is used.'],
+    ],
+    outcome: 'New submissions use the applicable published route. Eligible reviewers and approvers find their decisions in **My decisions**.',
+    example: 'Publish a **Critical** obligation template that ends with **CCO**. A new Critical obligation goes to the CCO role after review and required owner acceptance. Publish a new version ending with **Approver** to change the final role for later submissions.',
+    keywords: 'approval template workflow administration missing tab CCO Approver remove stage optional review direct approval named reviewer owner acceptance version criticality publication',
+    links: [
+      {label: 'Workflow Administration', path: 'workflow-administration', permissions: ['workflow-administration'], role: 'WORKFLOW_ADMIN'},
+      {label: 'My decisions', path: 'approvals', permissions: ['approvals']},
+    ],
+  },
+];
+
+export const excelHelpTopics: HelpTopic[] = [
+  {
+    id: 'imports', title: 'Choose an Excel import', icon: 'upload',
+    summary: 'Start with the workbook for the records you want to create or bring across.',
+    audience: 'Regulatory Authors, Compliance Reviewers and authorised Admins',
+    definitions: {
+      heading: 'Which workbook should I use?',
+      entries: [
+        ['Regulatory records and clauses', 'Use **Import existing regulatory records** to bring in a notification, its exact source edition and the clauses printed in it. Save ready groups as Drafts and submit the edition for approval.'],
+        ['Blank obligation template', 'Use **Obligations → Import obligations → Download blank Excel template** to enter obligations manually or cite approved clauses from several editions.'],
+        ['Generated obligation workbook', 'Use **Generate Excel from approved document** to prefill clauses and their approved source information from one edition. Include historical starter rows for selected obligations with completed work and proof.'],
+        ['Standalone historical compliance', 'Use **Import historical compliance** for completed work with proof when the obligation revision is already approved in the portal. Use **Download for an approved obligation** to start with its exact revision.'],
+        ['Organisation and master data', 'Use **Organisation hierarchy** to add new department and unit codes. Designated Admins can use **Master data** to bulk add supported reference lists, such as Evidence types.'],
+      ],
+    },
+    steps: [
+      ['Start with a current download', 'The workbook includes the current headings and, where available, **Choices**, **References** and **How to fill**. Use the current choices for codes and names. Keep printed numbers and codes such as **4.10** or **0012** as text. Fill the data sheets and keep the headings intact.'],
+      ['Read the preview before proceeding', 'Workbook-level errors appear beside the upload field. For row-level errors, open the affected record and read **What to change**, the cell or affected rows, and who should fix it. For example, **Owners!D3** means column D, row 3 on **Owners**.'],
+      ['Use the correction action on the current batch', 'When a correction option is available, correct the complete affected group, keeping its import reference and linked rows together. Follow the link to the latest correction if the original batch already has one. Verify any rows already saved in their target register.'],
+    ],
+    outcome: 'The field guide for each workbook explains what the preview accepts and who performs the next review, load or approval step.',
+    example: 'To migrate a notification plus its obligations, first approve the uploaded source edition. Generate the obligation workbook from that edition and include historical rows for the periods already completed with proof. Use Assign work for periods still due after obligation approval.',
+    keywords: 'spreadsheet xlsx csv choose wizard upload template migration field meaning imports where to use blank generated proof historical validation preview',
+    links: [
+      {label: 'Regulatory records and clauses fields', path: 'help?tab=excel&topic=regulatory-excel-fields', permissions: []},
+      {label: 'Obligation workbook fields', path: 'help?tab=excel&topic=obligation-excel-fields', permissions: []},
+      {label: 'Historical compliance workbook fields', path: 'help?tab=excel&topic=historical-excel-fields', permissions: []},
+      {label: 'Organisation and master data fields', path: 'help?tab=excel&topic=administration-excel-fields', permissions: []},
+    ],
+  },
+  regulatoryExcelHelp,
+  obligationExcelHelp,
+  historicalExcelHelp,
+  {
+    id: 'administration-excel-fields', title: 'Organisation and master data workbook fields', icon: 'org',
+    summary: 'Choose the right columns when adding departments, sub-departments or permitted reference lists.',
+    audience: 'Admin for Organisation hierarchy · Designated Admin for supported master data',
+    steps: [
+      ['Choose the list you are adding to', 'In **Administration → Organisation hierarchy**, download the organisation template. For **Obligation categories**, **Evidence types**, **Channels** or **Customer segments**, use the Excel template for that list in **Master data** when available to your account.'],
+      ['Preview the records and resolve findings', 'Select **Upload Excel** and **Preview import**. Check the Excel row numbers and resolve duplicate codes, invalid values or missing fields. For organisation uploads, also verify the parent and child positions.'],
+      ['Confirm the new entries', 'After all rows pass, check the proposed records, enter the reason and confirm. To update an existing code, open the record and use **Edit**.'],
+    ],
+    fieldGroups: [
+      {heading: 'Organisation units sheet', entries: [
+        ['Code', 'Enter the unique permanent unit code as text. For example, enter **RET-OPS** for Retail Operations.'],
+        ['Name', 'Enter the display name staff recognise. It appears in the hierarchy and department choices.'],
+        ['Unit type', 'Choose the unit’s actual type. For instance, choose **Department** for a department and **Sub-department** for its sub-department.'],
+        ['Parent code', 'Enter the exact code of the existing or proposed parent. Use **BANK** for a direct child of the bank. A parent can appear anywhere in the workbook.'],
+        ['Effective from', 'Required. Enter the first date the new unit is effective as an Excel date or YYYY-MM-DD.'],
+        ['Effective to', 'Optional. Enter the first date the unit is outside its effective period. It must be later than **Effective from**.'],
+        ['Status', 'Choose **Active** or **Inactive**. Blank defaults to **Active**.'],
+      ]},
+      {heading: 'Supported master data sheets', entries: [
+        ['Code', 'Enter the unique permanent reference as text. Use a code specific to the list, such as **SIGNED-LOG** in **Evidence types**.'],
+        ['Name', 'Enter the readable value users should see in the dropdown, such as **Signed review log**.'],
+        ['Status', 'Choose **Active** for a value available for use or **Inactive** for a value to retain without making it selectable. Blank defaults to **Active**.'],
+        ['Configured dropdown fields', 'When a published custom field appears as an extra column, fill it with a current option from **Choices**. Follow the template prompts for required fields. This also applies to configured fields in **Organisation units**.'],
+      ]},
+    ],
+    outcome: 'Confirmed records are created together and the reason is retained in audit history.',
+    example: 'Add **RET** as a department under **BANK** and **RET-OPS** as a sub-department whose **Parent code** is **RET**. Check that Preview indents Retail Operations under Retail Banking.',
+    keywords: 'org administration master code name unit type parent BANK hierarchy new departments dropdown options evidence type channel customer segment excel workbook',
+    links: [
+      {label: 'Organisation hierarchy', path: 'masters?tab=organisation', permissions: ['masters'], role: 'ADMIN'},
+      {label: 'Master data', path: 'masters', permissions: ['masters'], role: 'ADMIN'},
+      {label: 'Choose an Excel import', path: 'help?tab=excel&topic=imports', permissions: []},
     ],
   },
 ];
@@ -397,9 +513,13 @@ export const helpQuestions = [
   {id: 'submit-work', title: 'Why is Submit for independent review disabled?', answer: 'Read the message under **Submit for independent review**. Check that you have started the work, entered **What was done?**, and added or received proof. Record any selected check results and confirm full-period coverage if prompted. If the reporting period is still open, use **Send for early review** when it is available.', keywords: 'submit work disabled empty proof missing evidence save progress early review end date'},
   {id: 'fix-assignment', title: 'How do I correct an assignment or change its owner?', answer: 'Use **Edit assignment** to correct details such as reporting dates before work starts or proof is attached. Use **Reassign work** to choose a new owner for eligible open or in-progress work and carry forward the progress and proof. For a replacement, use **Copy as new assignment**, then **Request cancellation** for the original. Work on the original pauses while the independent approver decides.', keywords: 'change owner reassign period wrong dates copy replace cancel cancellation pending leave handover'},
   {id: 'empty-queue', title: 'Why can I see a record but not find it in My tasks?', answer: 'A register shows the records available to your role and organisation scope. My tasks shows work assigned to you. Check the named owner and current stage, or open My decisions if you are assigned a review or approval.', keywords: 'missing assignment task no results search filter department'},
-  {id: 'returned-record', title: 'What do I do when a record is returned?', answer: 'Open the returned assignment or Draft and read the reason in its workflow or history. Address the requested changes and resubmit when ready. Keep the original reference and use the existing record for the correction.', keywords: 'send back rework reopen correction returned proof'},
+  {id: 'returned-record', title: 'What do I do when a record is returned?', answer: 'For an obligation, open **My tasks → Returned actions** or follow the return notification. The Draft shows **Responsible for correction** and **Reason for return**. The submitting Author normally coordinates the correction, and other Authors in scope can edit the same Draft. Use **Reassign correction** to hand it over if you have permission. Submit the existing Draft again when it is ready. The submitter and Regulatory owner receive return, approval and rejection updates. For a returned work item, open its assignment and read the reason before correcting and resubmitting it.', keywords: 'send back rework reopen correction returned proof'},
   {id: 'validation-error', title: 'What do 400, 403 or 422 errors mean?', answer: 'For 400 or 422, read the specific message and complete the missing field or prerequisite. For 403, check your role, department scope, assignment and independent decision rules. Ask an Admin to review access if the assignment looks correct.', keywords: 'HTTP status popup error forbidden invalid form unauthorized bad request'},
   {id: 'missing-record', title: 'What if a linked record cannot be opened?', answer: 'Check the full notification, obligation or work reference and clear any filters in the register. Ask the record owner or Admin to confirm that the record is still available and your account can see it.', keywords: '404 not found empty register hidden search record'},
   {id: 'employee-profile', title: 'Why is my employee profile waiting for review?', answer: 'A new or changed employee snapshot needs an independent Admin review. Check the status on your profile screen. If the lookup is unavailable, the portal can use approved details when the access checks allow it. Sign in again after approval when prompted.', keywords: 'LDAP login pending user access email designation department TLS employee API unavailable'},
+  {id: 'workbook-correction', title: 'What does an Excel correction like Owners!D3 mean?', answer: 'Open column D, row 3 of the Owners sheet. Read **What to change** and who should fix it. If the named owner has the wrong role for that department, choose an eligible person from the current Choices or ask the access administrator to review their grant. Use **Upload corrected workbook** from the latest batch with the same import reference and all the affected group’s rows.', keywords: 'excel upload workbook exact cell error corrections owners eligibility named owner D3 import reference'},
+  {id: 'history-placeholders', title: 'Which of my obligations need historical rows?', answer: 'Use **Add earlier work** for an obligation with a completed period and existing proof. In the Excel generator, turn on **Include historical compliance** to see this checkbox beside selected clauses. If 700 of 1,000 obligations have proof of completed work, mark those 700. Use **Assign work** for the 300 with work still due after approval.', keywords: 'history historical compliance earlier work 700 1000 excel import generated outstanding select bulk paste clause codes unmatched codes'},
+  {id: 'proof-not-accepted', title: 'Why is Complete this period unavailable?', answer: 'In **Review and decide**, check the items still pending. Accept each proof item in the current submission and make sure the required checks pass. If proof is rejected, use **Return for correction** and tell the Work owner what needs to change. You can return a submission with a reason while proof is awaiting review.', keywords: 'complete period disabled pending proof evidence accepted rejected pass checks return for correction independent'},
+  {id: 'weekly-work', title: 'Does Weekly task timing create work automatically?', answer: 'Weekly describes how often the requirement must be met. An authorised Regulatory Author or scoped Business Owner uses **Assign work** to enter the reporting dates for the week and choose the internal target. For example, enter 7–13 December for one weekly period and assign the next week separately when needed.', keywords: 'weekly frequency recurring schedule automatic work create assignment reporting period target Business Owner'},
   {id: 'due-date', title: 'Which date changes when I request a deadline extension?', answer: 'Use **Request deadline extension** on the work item to propose a new **Internal target date**. If approved, the new target appears on the work item and the original stays in its history. The regulatory deadline is recorded separately against the approved source.', keywords: 'date extension overdue notification family internal target regulatory deadline'},
 ];

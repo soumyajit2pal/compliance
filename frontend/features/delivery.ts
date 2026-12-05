@@ -18,9 +18,10 @@ import { actionTrackerPage,trackerMonthChange,trackerBack } from './action-track
 import { dashboardTiles } from '../ui/dashboard.ts';
 import { activeObligationOptions } from './action-assignment-options.ts';
 import { bankDateAfter } from '../core/bank-time.ts';
-import { deliveryPhase } from '../core/delivery-progress.ts';
+import { deliveryPhase,workProofRequests } from '../core/delivery-progress.ts';
 import { workProgress } from './delivery-progress.ts';
 import { workCutoverLabel } from './work-cutover.ts';
+import { proofOwnersDialog,proofRequestPanel } from './delivery-proof-owners.ts';
 import { periodSplitHelpPath, periodSplitInfo, periodSplitTitle } from '../core/period-split-guidance.ts';
 import { dashboardInfo } from '../ui/dashboard-info.ts';
 import { guidedField } from '../ui/field-guidance.ts';
@@ -86,21 +87,6 @@ function outcomeEditor(action,readiness,notes){
     </form>
     <div class="actions mt24">${button('delivery-proof','Add proof','','small')}${button('delivery-reuse','Reuse existing proof','','small')}</div>`);
 }
-function proofRequestPanel(d){
-  const request=d.proof_request;
-  const canManage=d.permissions.can_request_proof;
-  if(!request&&!canManage)return '';
-  const waiting=request?.record_status==='OPEN';
-  const status=waiting?'Waiting for proof from '+request.assignee_name:request?.record_status==='READY'?'Proof ready':
-    request?'Proof request withdrawn':'Choose who provides the proof';
-  const instructions=waiting&&request.instructions?'<p>'+esc(request.instructions)+'</p>':'';
-  const feedback=canManage&&request?.record_status==='READY'?'Check the uploaded proof, then submit your outcome for independent review.':
-    !waiting&&canManage?'You can upload proof yourself or request it from an Evidence Owner.':'';
-  const buttons=canManage?`<div class="actions">${button('delivery-manage-proof',waiting?'Change evidence owner':'Request proof','','btn')}
-    ${waiting?button('delivery-withdraw-proof','Withdraw proof request','','small'):''}</div>`:'';
-  return panel('Providing proof',`<p><strong>${esc(status)}</strong></p>${instructions}${feedback?'<p>'+esc(feedback)+'</p>':''}${buttons}`);
-}
-
 async function contributorPage(actionId,requestId){
   const request=await api('/work-proof-requests/'+encodeURIComponent(requestId));
   if(request.action.id!==actionId)throw new Error('This proof request belongs to a different work item.');
@@ -176,7 +162,7 @@ const details=(d)=>detailFields([
 ])+`</details>`;
 
 export async function actionsPage(id,query=new URLSearchParams()){
-  if(id==='new'&&query.get('obligation')&&!query.get('copy'))return assignmentWorkspace(query);
+  if(id==='new'&&query.get('obligation')&&!query.get('copy')&&!query.get('historical'))return assignmentWorkspace(query);
   if(id==='new')return assignmentPage(query);
   if(id&&query.get('proof_request'))return contributorPage(id,query.get('proof_request'));
   if(id)return actionDetail(id,query);
@@ -184,19 +170,28 @@ export async function actionsPage(id,query=new URLSearchParams()){
 }
 
 async function assignmentPage(query){
-  const identifier=query.get('obligation'),unit=query.get('department'),copyId=query.get('copy');
+  const historicalId=query.get('historical');
+  const historical=historicalId?await api('/historical-compliance/records/'+encodeURIComponent(historicalId)+'/assignment'):null;
+  const identifier=historical?.obligation_id||query.get('obligation');
+  const unit=historical?.org_unit_id||query.get('department');
+  const copyId=historical?null:query.get('copy');
   const copy=copyId?await api('/actions/'+copyId):null;
   if(copy&&!copy.permissions.can_copy_assignment)throw new Error('Your role cannot copy this work assignment.');
   const original=copy?.action;
-  const cancel=original?'actions/'+original.id:'actions';
+  const cancel=historical?'obligations/'+identifier+'?tab=historical-compliance':original?'actions/'+original.id:'actions';
   const sameObligation=Boolean(identifier&&original?.obligation_id===identifier);
   const canReplace=original&&cancellableWork(original.record_status);
   const isSuccessor=Boolean(canReplace&&identifier&&original.cutover?.replacement_obligation_id===identifier);
   const split=isSuccessor&&original.cutover.status==='PERIOD_SPLIT'?copy.cutover_split:null;
   const splitReplacement=Boolean(split?.can_assign_replacement);
   const cutoverReplacement=isSuccessor&&(original.cutover.status==='REPLACEMENT_NEEDED'||splitReplacement);
-  const pageTitle=splitReplacement?'Assign post-cutover work':cutoverReplacement?'Create replacement assignment':original?'Copy as new assignment':'Assign work';
-  const lineage=original?note('Original work '+esc(original.code)+'. Review the new scope and dates before assigning.'):'';
+  const pageTitle=historical?'Assign outstanding work':splitReplacement?'Assign post-cutover work':cutoverReplacement?'Create replacement assignment':original?'Copy as new assignment':'Assign work';
+  const lineage=historical?note('This work covers the department and reporting period recorded as outstanding in the historical import.'):
+    original?note('Original work '+esc(original.code)+'. Review the new scope and dates before assigning.'):'';
+  if(historical?.work_id)return heading(pageTitle,'Work already exists for this department and period.')+
+    link('actions/'+historical.work_id,'Open existing work','btn');
+  if(historical&&!historical.can_assign)return heading(pageTitle,historical.assignment_blocker||'There is no current approved assignment scope for this record.')+
+    link(historical.obligation_id?cancel:'obligations/imports?history=1','Back to historical compliance','btn');
   if(isSuccessor&&copy.cutover_replacement)return heading(pageTitle,'A linked replacement already exists.')+
     link('actions/'+copy.cutover_replacement.id,'Open replacement work','btn');
   if(isSuccessor&&copy.cutover_replacement_blocker)return heading(pageTitle,copy.cutover_replacement_blocker)+
@@ -232,13 +227,16 @@ async function assignmentPage(query){
         ${link(cancel,'Back to work','text-link')}</div></form>`);
   }
   const copied=sameObligation?original:null;
-  const reportingPeriod=splitReplacement?{period_from:split.later_period.from,period_to:split.later_period.to}:cutoverReplacement?original:copied;
+  const reportingPeriod=historical|| (splitReplacement?{period_from:split.later_period.from,period_to:split.later_period.to}:cutoverReplacement?original:copied);
+  const fixedPeriod=Boolean(historical||cutoverReplacement);
   const [defaults,[owners,reviewers,escalations],mappings]=await Promise.all([
     api('/actions/assignment-defaults?'+new URLSearchParams({obligation_id:identifier,unit_id:unit,
       ...(reportingPeriod?.period_from?{period_from:inputDate(reportingPeriod.period_from)}:{})})),
     assignmentRoles(identifier,unit,['OWNER','REVIEWER','ESCALATION']),
     api('/action-control-options?'+new URLSearchParams({obligation_id:identifier,department:unit})),
   ]);
+  if(defaults.historical_one_time_complete)return heading(pageTitle,'Verified historical compliance covers this one-time requirement.')+
+    link('obligations/'+identifier+'?tab=historical-compliance','View historical compliance','btn');
   const sameScope=sameObligation&&original.owner_unit_id===unit;
   const periodStart=inputDate(reportingPeriod?reportingPeriod.period_from:defaults.period_from);
   const periodEnd=inputDate(reportingPeriod?reportingPeriod.period_to:defaults.period_to);
@@ -251,7 +249,7 @@ async function assignmentPage(query){
   const hasCustomInstructions=description!==defaults.description||proof!==defaults.evidence_requirement;
   const selectedChecks=sameScope?copy.controls.map(item=>item.mapping.id):[];
   const legacyScopeNote=sameScope?original.control_scope_reason:'';
-  state.view.deliveryAssignment={id:identifier,unit,originalId:canReplace?original.id:null,defaults};
+  state.view.deliveryAssignment={id:identifier,unit,originalId:canReplace?original.id:null,defaults,historicalId};
   const actions=link('obligations/'+identifier,'View approved requirement','btn')+
     (original&&!cutoverReplacement?link('actions/new?'+new URLSearchParams({copy:copyId}),'Change obligation or department','btn'):'');
   return heading(pageTitle,defaults.title+' · '+organisationScopeLabel(unit),actions)+lineage+
@@ -287,11 +285,12 @@ async function assignmentPage(query){
         data-task-due="${esc(inputDate(defaults.task_due_date))}" data-copied-target="${esc(inputDate(copied?.current_due_date))}">
         <legend>Reporting period and target</legend>
         <div class="form-grid">
-          ${assignmentField('Period starts',input('period_from',periodStart,'date',cutoverReplacement?'readonly':required))}
-          ${assignmentDateField('Period ends','period_to',periodEnd,periodStart,regulatoryDue,periodError,'delivery',false,cutoverReplacement)}
+          ${assignmentField('Period starts',input('period_from',periodStart,'date',fixedPeriod?'readonly':required))}
+          ${assignmentDateField('Period ends','period_to',periodEnd,periodStart,regulatoryDue,periodError,'delivery',false,fixedPeriod)}
           ${assignmentDateField('Internal target date','due_date',due,periodEnd,regulatoryDue,targetError)}
         </div>
-        ${!reportingPeriod&&periodStart&&periodEnd?'<p class="muted">The obligation’s frequency suggests this period. You can edit either date.</p>':''}
+        ${!reportingPeriod&&defaults.historical_period_suggestion?'<p class="muted">Suggested from the first uncovered period in this department’s compliance history. You can edit either date.</p>':
+          !reportingPeriod&&periodStart&&periodEnd?'<p class="muted">The obligation’s frequency suggests this period. You can edit either date.</p>':''}
         <p class="muted">The internal target can be the same day as the period end or later.</p>
         ${defaults.task_due_date?`<p class="muted">Obligation due date <strong>${date(defaults.task_due_date)}</strong></p>`:''}
         <p class="muted" data-assignment-deadline ${regulatoryDue?'':'hidden'}>Approved regulatory deadline <strong>${date(sourceRegulatoryDue)}</strong></p>
@@ -404,6 +403,21 @@ function finalReviewChanges(changes){
     ${proofList('Added proof',changes.added_proof)}${proofList('Removed or replaced proof',changes.removed_proof)}${proofList('Unchanged proof',changes.unchanged_proof)}`);
 }
 
+function periodReviewActions(detail) {
+  const readiness = detail.completion_readiness;
+  const canComplete = detail.permissions.can_complete !== false && readiness?.ready === true;
+  const rejectedProof = readiness?.proof_rejected === true;
+  const blockers = readiness?.blockers?.length ? readiness.blockers.map(blocker => blocker.message)
+    : ['Completion readiness is unavailable. Refresh the review before completing this period.'];
+  const complete = workflowButton('delivery-decide','Complete this period','COMPLETE',
+    'data-choice="COMPLETE"' + (canComplete ? '' : ' disabled aria-describedby="delivery-completion-blockers"'));
+  const returnWork = workflowButton('delivery-decide','Return for correction',rejectedProof ? 'RETURN_PRIMARY' : 'RETURN','data-choice="RETURN"');
+  return (canComplete ? '' : `<div id="delivery-completion-blockers" class="delivery-completion-blockers">
+    <p><strong>Before you can complete this period</strong></p>
+    <ul>${blockers.map(message => `<li>${esc(message)}</li>`).join('')}</ul>
+  </div>`) + workflowActionGroup(rejectedProof ? returnWork + complete : complete + returnWork);
+}
+
 async function actionDetail(identifier,query=new URLSearchParams()){
   const back=trackerBack(query);
   const d=await api('/actions/'+identifier);state.view.delivery=d;
@@ -414,9 +428,10 @@ async function actionDetail(identifier,query=new URLSearchParams()){
   const editable=a.record_status==='IN_PROGRESS'&&phase.key!=='CANCELLATION_PENDING'&&!requiresCutoverDecision;
   const latest=d.submissions.at(-1),proof=latest?JSON.parse(latest.evidence_snapshot):[];
   const evidence=d.evidence.map(e=>{
-    const item=proof.find(x=>x.evidence_id===e.id),decision=item&&d.evidence_decisions.find(x=>x.submission_id===latest.id&&x.evidence_link_id===item.link_id);
+    const item=proof.find(x=>x.link_id===e.link_id),decision=item&&d.evidence_decisions.find(x=>x.submission_id===latest.id&&x.evidence_link_id===item.link_id);
+    const decisionLabel=decision?.decision==='ACCEPT'?'Accepted':decision?.decision==='REJECT'?'Rejected':'Awaiting review';
     const access=e.document_id?`<a href="/api/evidence/${esc(e.id)}/file" class="text-link">Download original</a>`:e.repository_uri?`<a href="${esc(e.repository_uri)}" target="_blank" rel="noopener noreferrer" class="text-link">Open repository reference</a>`:'';
-    return [link('evidence/'+e.id,e.code)+`<strong>${esc(e.title)}</strong><small>${esc(e.source_system)} · ${esc(e.source_record)}</small>`,badge(e.evidence_status)+(decision?`<small>This submission: ${esc(title(decision.decision))}</small>`:''),date(e.period_from)+' – '+date(e.period_to)+`<small>Retain to ${date(e.retention_end_date)}</small>`,`<code class="delivery-hash">${esc(e.file_hash)}</code>`,access+(p.can_review&&pending&&item&&!decision?workflowButton('delivery-evidence-review','Review proof','OPEN',`data-id="${esc(item.link_id)}"`):'')];
+    return [link('evidence/'+e.id,e.code)+`<strong>${esc(e.title)}</strong><small>${esc(e.source_system)} · ${esc(e.source_record)}</small>`,badge(e.evidence_status)+(item?`<small>This submission · ${decisionLabel}</small>`:''),date(e.period_from)+' – '+date(e.period_to)+`<small>Retain to ${date(e.retention_end_date)}</small>`,`<code class="delivery-hash">${esc(e.file_hash)}</code>`,access+(p.can_review&&pending&&item&&!decision?workflowButton('delivery-evidence-review','Review proof','OPEN',`data-id="${esc(item.link_id)}"`):'')];
   });
   // The server rechecks the named stage and current role on every decision.
   const assignedExtensions = new Set(state.work.filter(task=>task.workflow_kind==='ACTION_EXTENSION').map(task=>task.extension_id));
@@ -435,8 +450,7 @@ async function actionDetail(identifier,query=new URLSearchParams()){
   const needsWorkReview=p.can_review&&pending&&!requiresCutoverDecision;
   const workReview=needsWorkReview?panel('Review and decide',
     `<p>Check the submitted outcome and every proof item, then record a decision with reasons.</p><div class="delivery-outcome">${esc(latest?.result_notes)}</div>`+
-    workflowActionGroup((p.can_complete===false?'':workflowButton('delivery-decide','Complete this period','COMPLETE','data-choice="COMPLETE"'))+
-      workflowButton('delivery-decide','Return for correction','RETURN','data-choice="RETURN"')),{cls:'delivery-work-review'}):'';
+    periodReviewActions(d),{cls:'delivery-work-review'}):'';
   const assignmentActions=(p.can_reassign_work?button('delivery-reassign-work','Reassign work','','primary'):'')+
     (p.can_edit_assignment?button('delivery-edit-assignment','Edit assignment','',p.can_reassign_work?'btn':'primary','edit'):'')+
     (p.can_copy_assignment?link('actions/new?'+new URLSearchParams({copy:a.id}),'Copy as new assignment','btn'):'')+
@@ -529,6 +543,12 @@ export function deliveryHandlers({render}){
       if(draft&&state.view.deliveryOutcomeDraft===draft)delete state.view.deliveryOutcomeDraft;
     }
     close();message('Saved. The record and history have been updated.');
+  };
+  const mutateContributorProof=async(step,body)=>{
+    const path='/work-proof-requests/'+encodeURIComponent(state.view.deliveryProof.id);
+    const current=await api(path);
+    if(!current.can_upload)throw new Error('This request no longer accepts proof. Open the request again to see its current status.');
+    await mutate(path+'/'+step,body(current.action));
   };
   return {actions:{
     ...workspace.actions,
@@ -682,35 +702,22 @@ export function deliveryHandlers({render}){
       const request=state.view.deliveryProof;
       proofUploadDialog(request.action,request.uploads,'delivery-requested-proof-form');
     },
-    'delivery-proof-ready':async()=>{
-      const request=state.view.deliveryProof;
-      await mutate('/work-proof-requests/'+request.id+'/ready',{expected_revision:request.action.edit_revision});
+    'delivery-proof-ready':()=>mutateContributorProof('ready',action=>({expected_revision:action.edit_revision})),
+    'delivery-manage-proof':async(_data,trigger:HTMLElement)=>{
+      const detail=d();
+      const people=await api('/actions/'+detail.action.id+'/proof-options');
+      if(!trigger.isConnected)return;
+      const pending=workProofRequests(detail).filter(request=>request.record_status==='OPEN');
+      proofOwnersDialog(detail.action,pending,people,trigger);
     },
-    'delivery-manage-proof':async()=>{
-      const {action,proof_request:request}=d();
-      const people=await api('/actions/'+action.id+'/proof-options');
-      const suggested=people.filter(person=>person.suggested);
-      const existing=request?.record_status==='OPEN'?request.assignee_user_id:'';
-      const selected=people.some(person=>person.id===existing)?existing:suggested.length===1?suggested[0].id:'';
-      const options=people.map(person=>({id:person.id,name:person.full_name+(person.suggested?' · Suggested on the obligation':'')}));
-      modal(existing?'Change evidence owner':'Request proof',people.length?
-        guidedField('Evidence Owner',select('assignee_user_id',options,selected,'name',required),
-          'Choose an eligible person who can supply the specific proof. The work owner reviews what they upload and submits the outcome.',
-          'Ask the Deposit Operations Evidence Owner to upload the January reconciliation report.')+
-        guidedField('Instructions for this request',area('instructions',existing?request.instructions||'':'','maxlength="1000"'),
-          'Name the expected evidence, the reporting dates and any particular record the Evidence Owner needs to include.',
-          'Upload the 1–31 January reconciliation report and the signed exception sheet for outstanding items.')+
-        note('The Evidence Owner can upload proof for this work. You will review it and submit the outcome.')+
-        input('expected_revision',action.edit_revision,'hidden'):
-        note('No eligible Evidence Owner is available in this department. You can upload the proof yourself.'),
-        people.length?'delivery-manage-proof-form':undefined,people.length?'Send proof request':undefined);
-    },
-    'delivery-withdraw-proof':()=>{
-      const {action,proof_request:request}=d();
+    'delivery-withdraw-proof':({request:identifier},trigger:HTMLElement)=>{
+      const {action}=d();
+      const request=workProofRequests(d()).find(item=>item.id===identifier&&item.record_status==='OPEN');
+      if(!request)return;
       modal('Withdraw proof request',note('Withdraw the request from '+esc(request.assignee_name)+'. Any uploaded proof stays on this work item.')+
         input('proof_id',request.id,'hidden')+input('expected_revision',action.edit_revision,'hidden')+
         field('Reason for withdrawing',area('reason','','required maxlength="10000"')),
-        'delivery-withdraw-proof-form','Withdraw proof request');
+        'delivery-withdraw-proof-form','Withdraw proof request','',trigger);
     },
     'delivery-reuse':async()=>{const a=d().action;const rows=(await api('/evidence')).filter(e=>e.evidence_type_id===a.evidence_type_id&&e.period_from===a.period_from&&e.period_to===a.period_to&&!['REJECTED','EXPIRED','SUPERSEDED'].includes(e.evidence_status));modal('Reuse proof',field('Existing proof',select('evidence_id',rows.map(e=>({id:e.id,name:e.code+' · '+e.title})),'','name',required))+`<p>The server checks department, classification, reporting period and retention. Reuse creates a retained link and requires a fresh decision for this submission.</p>`,'delivery-reuse-form','Link proof');},
     'delivery-evidence-review':({id},trigger)=>{
@@ -726,9 +733,13 @@ export function deliveryHandlers({render}){
       const cancelled=choice==='CANCEL';
       const earlierPeriod=choice==='COMPLETE'&&d().action.cutover?.status==='PRE_CUTOVER';
       const description=cancelled?`<p>Work reference ${esc(d().action.code)}</p>`+note('The owner will be notified. Proof, history and the cancellation reason are retained.'):
-        note(choice==='COMPLETE'?'Every proof item in the latest submission must be accepted. Required testing or certification results must also pass independent review.':'The decision and reason will remain in history.');
+        note(choice==='COMPLETE'?'Complete this reporting period and retain the independent review decision.':'The Work owner will receive your reason and can correct the submission.');
       const confirmation=earlierPeriod?`<p><label class="check-label"><input type="checkbox" name="cutover_requirement_confirmed" required> I confirmed that the repeal or transition terms still require this reporting period.</label></p>`:'';
-      modal(title(choice)+' this assignment',description+confirmation+reason(earlierPeriod?'Review notes and basis for completing the earlier period':undefined),'delivery-decision-form',workflowSubmit(cancelled?'Cancel assignment':'Record decision',choice),'',trigger);
+      const reviewReason=choice==='RETURN'
+        ? reason('Reason for return','Tell the Work owner what needs to change in the outcome or supporting evidence.',
+          'Replace the reconciliation report with the version that covers the full reporting period.')
+        : reason(earlierPeriod?'Review notes and basis for completing the earlier period':undefined);
+      modal(title(choice)+' this assignment',description+confirmation+reviewReason,'delivery-decision-form',workflowSubmit(cancelled?'Cancel assignment':'Record decision',choice),'',trigger);
     },
     'delivery-extension':async(_data,trigger)=>{
       const {action:a,regulatory_deadline:deadline}=d();
@@ -790,6 +801,7 @@ export function deliveryHandlers({render}){
       if(!checkAssignmentDates(form)){form.reportValidity();return;}
       const {copy_purpose,...v}=values(form),s=state.view.deliveryAssignment;
       if(copy_purpose==='replace'&&s.originalId)v.replaces_assignment_id=s.originalId;
+      if(s.historicalId)v.historical_record_id=s.historicalId;
       v.custom_fields=captureCustom(form,v);v.obligation_id=s.id;v.owner_unit_id=s.unit;
       v.control_mapping_ids=new FormData(form).getAll('control_mapping_ids');
       if(!v.control_scope_reason)v.control_scope_reason=null;
@@ -810,11 +822,15 @@ export function deliveryHandlers({render}){
         {...body,expected_revision:d().action.edit_revision},submit?'POST':'PUT');
     },
     'delivery-proof-form':async(form)=>mutate('/actions/'+d().action.id+'/evidence',proofFormData(form,d().action)),
-    'delivery-requested-proof-form':async(form)=>{
-      const request=state.view.deliveryProof;
-      await mutate('/work-proof-requests/'+request.id+'/evidence',proofFormData(form,request.action));
+    'delivery-requested-proof-form':form=>mutateContributorProof('evidence',action=>proofFormData(form,action)),
+    'delivery-manage-proof-form':async(form)=>{
+      const data=new FormData(form);
+      const assignee_user_ids=data.getAll('assignee_user_ids');
+      if(!assignee_user_ids.length)throw new Error('Select at least one Evidence Owner.');
+      await mutate('/actions/'+d().action.id+'/proof-requests',{
+        assignee_user_ids,instructions:data.get('instructions')||'',expected_revision:Number(data.get('expected_revision')),
+      });
     },
-    'delivery-manage-proof-form':async(form)=>mutate('/actions/'+d().action.id+'/proof-requests',values(form)),
     'delivery-withdraw-proof-form':async(form)=>{
       const {proof_id,...withdrawal}=values(form);
       await mutate('/actions/'+d().action.id+'/proof-requests/'+proof_id+'/withdraw',withdrawal);

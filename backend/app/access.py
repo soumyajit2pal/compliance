@@ -11,6 +11,13 @@ DISCUSS_ROLES = READ_ROLES - {'ZONE_VIEWER'}
 WORKFLOW_ADMIN_ROLES = {'WORKFLOW_ADMIN'}
 
 
+class RoleScopeDenied(HTTPException):
+    message = 'Your role and department scope do not permit this action.'
+
+    def __init__(self):
+        super().__init__(403, self.message)
+
+
 def workflow_admin_covers(actor, *units):
     if actor.delegation:
         return False
@@ -60,7 +67,7 @@ class Actor:
         from .employee_identity import blocked
         if blocked(self.user):raise HTTPException(403,'Your employee profile requires independent approval before workspace access.')
         if not (self.covers(unit, roles) if unit else self.roles.intersection(roles)):
-            raise HTTPException(403,'Your role and department scope do not permit this action.')
+            raise RoleScopeDenied()
 
 
 def actor_for(db, user_id, delegation_context=None):

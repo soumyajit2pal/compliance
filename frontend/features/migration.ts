@@ -126,7 +126,7 @@ export async function migrationPage(id, query = new URLSearchParams()) {
         {pageKey: 'batches', pagination: result.pagination, columnOptionsUrl},
       ),
       'Source batches',
-      `<div><div class="actions"><a class="btn small" href="${excelTemplate}" download>${icon('download')}Download Excel template</a><a class="btn small quiet" href="${csvTemplate}" download>CSV template</a></div><p>Excel choices refresh on every download.</p></div>`,
+      `<div><div class="actions"><a class="btn small" href="${excelTemplate}" download>${icon('download')}Download Excel template</a><a class="btn small quiet" href="${csvTemplate}" download>CSV template</a></div><p>Excel choices refresh on every download. ${link('help?tab=excel&topic=regulatory-excel-fields', 'Regulatory records and clauses Excel fields', 'text-link')}</p></div>`,
     ) +
     `<div class="mt16">${note(esc(importGuidance) + ' After saving, open the Draft in Regulatory Library when it is ready to send for review.')}</div>`
   );

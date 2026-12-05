@@ -12,7 +12,13 @@ WAITING = 'Wait for the requested proof or withdraw the request before submittin
 
 def pending(db, action_id):
     return db.execute(sa.select(REQUEST).where(REQUEST.c.action_id == action_id,
-        REQUEST.c.record_status == 'OPEN')).mappings().one_or_none()
+        REQUEST.c.record_status == 'OPEN').order_by(REQUEST.c.requested_revision, REQUEST.c.id)).mappings().all()
+
+
+def waiting_message(requests):
+    if len(requests)==1:
+        return WAITING
+    return 'Wait for all requested proof or withdraw the requests still pending before submitting.'
 
 
 def can_request(actor, action):
@@ -57,7 +63,10 @@ def options(db, actor, action_id):
             if exc.status_code not in {403, 404, 422}:
                 raise
             continue
-        people.append({'id': user_id, 'full_name': person['full_name'], 'suggested': user_id in suggested})
+        option = {'id': user_id, 'full_name': person['full_name'], 'suggested': user_id in suggested}
+        if person.get('username'):
+            option['username'] = person['username']
+        people.append(option)
     return sorted(people, key=lambda person: (not person['suggested'], person['full_name'].casefold(), person['id']))
 
 
@@ -74,28 +83,50 @@ def close_request(db, actor, request, status, reason):
 def request_proof(db, actor, action_id, p):
     action, obligation = d.read(db, actor, action_id, True)
     require_requester(db, actor, action)
+    legacy = p.assignee_user_ids is None
+    selected = [p.assignee_user_id] if legacy else p.assignee_user_ids
+    existing = pending(db, action_id)
+    active = {row['assignee_user_id']: row['id'] for row in existing}
+    if not legacy and active.keys()==set(selected):
+        requested = [active[user_id] for user_id in selected]
+        return {'id': requested[0], 'ids': requested}
+
     d.revision(action, p)
-    person = eligible(db, p.assignee_user_id, action, obligation)
-    current = pending(db, action_id)
-    if current:
-        close_request(db, actor, current, 'WITHDRAWN', 'Replaced by a new proof request.')
-    identifier = new_id()
-    values = {'id': identifier, 'action_id': action_id, 'requested_by': actor.actual_id,
-              'assignee_user_id': person.id, 'instructions': p.instructions or None,
-              'requested_revision': action['edit_revision'] + 1, 'record_status': 'OPEN'}
-    db.execute(REQUEST.insert().values(**values))
-    audit(db, actor, 'action_proof_request', identifier, 'REQUESTED', new=values)
-    d.update(db, actor, action, {}, 'PROOF_REQUESTED', 'Requested proof from ' + person.user['full_name'] + '.')
-    notify(db, 'action_proof_request', identifier, person.id, 'ACTION_PROOF_REQUESTED', identifier + ':requested')
-    return {'id': identifier}
+    people = {user_id: eligible(db, user_id, action, obligation) for user_id in selected}
+    kept = {} if legacy else {user_id: active[user_id] for user_id in selected if user_id in active}
+    removed = [row for row in existing if row['assignee_user_id'] not in kept]
+    additions = [people[user_id] for user_id in selected if user_id not in kept]
+    removal_reason = p.reason.strip() or ('Replaced by a new proof request.' if legacy
+                                          else 'The work owner changed the selected Evidence Owners.')
+    for row in removed:
+        close_request(db, actor, row, 'WITHDRAWN', removal_reason)
+
+    ids = dict(kept)
+    for person in additions:
+        identifier = new_id()
+        values = {'id': identifier, 'action_id': action_id, 'requested_by': actor.actual_id,
+                  'assignee_user_id': person.id, 'instructions': p.instructions or None,
+                  'requested_revision': action['edit_revision'] + 1, 'record_status': 'OPEN'}
+        db.execute(REQUEST.insert().values(**values))
+        audit(db, actor, 'action_proof_request', identifier, 'REQUESTED', new=values)
+        notify(db, 'action_proof_request', identifier, person.id, 'ACTION_PROOF_REQUESTED', identifier + ':requested')
+        ids[person.id] = identifier
+    if additions:
+        names = ', '.join(person.user['full_name'] for person in additions)
+        d.update(db, actor, action, {}, 'PROOF_REQUESTED', f'Requested proof from {names}.')
+    elif removed:
+        d.update(db, actor, action, {}, 'PROOF_REQUEST_WITHDRAWN', removal_reason)
+    requested = [ids[user_id] for user_id in selected]
+    return {'id': requested[0], 'ids': requested}
 
 
 def withdraw(db, actor, action_id, identifier, p):
     action, _ = d.read(db, actor, action_id, True)
     require_requester(db, actor, action)
     d.revision(action, p)
-    request = pending(db, action_id)
-    d.fail(request and request['id'] == identifier, 'The proof request is no longer open.', 409)
+    request = next((row for row in pending(db, action_id) if row['id'] == identifier), None)
+    d.fail(request, 'The proof request is no longer open.', 409)
+    d.fail(p.reason.strip(), 'Enter a reason to withdraw this proof request.')
     close_request(db, actor, request, 'WITHDRAWN', p.reason)
     d.update(db, actor, action, {}, 'PROOF_REQUEST_WITHDRAWN', p.reason)
     return {'ok': True}
@@ -152,12 +183,15 @@ def ready(db, actor, identifier, p):
     return {'ok': True}
 
 
-def summary(db, action_id):
-    request = db.execute(sa.select(REQUEST, m.user.c.full_name.label('assignee_name'))
+def summaries(db, action_id):
+    requests = db.execute(sa.select(REQUEST, m.user.c.full_name.label('assignee_name'))
         .join(m.user, m.user.c.id == REQUEST.c.assignee_user_id)
         .where(REQUEST.c.action_id == action_id)
-        .order_by(REQUEST.c.requested_revision.desc()).limit(1)).mappings().first()
-    return dict(request) if request else None
+        .order_by(REQUEST.c.requested_revision.desc(), REQUEST.c.id)).mappings()
+    latest_by_owner = {}
+    for request in requests:
+        latest_by_owner.setdefault(request['assignee_user_id'], dict(request))
+    return list(latest_by_owner.values())
 
 
 def tasks(db, actor):

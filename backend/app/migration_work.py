@@ -18,4 +18,5 @@ def has_global_role(actor, role):
 
 
 def regulatory_batch():
-    return ~m.migration_batch.c.record_status.startswith('OBL_', autoescape=True)
+    status = m.migration_batch.c.record_status
+    return ~status.startswith('OBL_', autoescape=True) & ~status.startswith('HIST_', autoescape=True)

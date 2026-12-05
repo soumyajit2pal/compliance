@@ -1,6 +1,6 @@
 """Week 5 contracts; actors, hashes, stages and decisions are server-owned."""
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import Field,ValidationInfo,field_validator,model_validator
 from pydantic_core import PydanticCustomError
 from .obligation_schemas import OBLIGATION_STATEMENT_MAX_LENGTH
@@ -20,6 +20,7 @@ class ActionInput(AssignmentDetails):
         description='Defaults to the approved obligation evidence requirement.')
     custom_fields:dict[str,str|None]=Field(default_factory=dict,max_length=120)
     replaces_assignment_id:str|None=Field(default=None,max_length=36)
+    historical_record_id:str|None=Field(default=None,min_length=1,max_length=36)
     obligation_id:str=Field(max_length=36)
     owner_unit_id:str=Field(max_length=36)
     escalation_user_id:str=Field(max_length=36)
@@ -82,8 +83,17 @@ class WorkReassignment(Mutation):
     reason:str=Field(min_length=10,max_length=10000)
 
 class ProofRequestInput(Mutation):
-    assignee_user_id:str=Field(min_length=1,max_length=36)
+    assignee_user_id:Annotated[str,Field(min_length=1,max_length=36)]|None=None
+    assignee_user_ids:list[Annotated[str,Field(min_length=1,max_length=36)]]|None=Field(default=None,min_length=1)
     instructions:str=Field(default='',max_length=1000)
+
+    @model_validator(mode='after')
+    def distinct_evidence_owners(self):
+        if (self.assignee_user_id is None)==(self.assignee_user_ids is None):
+            raise ValueError('Provide either one Evidence Owner or a list of Evidence Owners.')
+        if self.assignee_user_ids and len(set(self.assignee_user_ids))!=len(self.assignee_user_ids):
+            raise ValueError('Select each Evidence Owner only once.')
+        return self
 
 OUTCOME_MIN_LENGTH=10
 OUTCOME_MAX_LENGTH=10000

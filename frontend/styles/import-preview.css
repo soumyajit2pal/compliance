@@ -58,6 +58,13 @@
 .import-wording { margin-top: 8px; font-size: 13px; }
 .import-wording > div { padding: 10px; margin-top: 6px; background: var(--soft); border-radius: 6px; }
 .import-wording p { white-space: pre-wrap; margin: 6px 0 12px; }
+.historical-compliance-table .record-table td { vertical-align: top; overflow-wrap: anywhere; }
+.historical-compliance-table .record-table .tag { max-inline-size: 100%; white-space: normal; }
+.historical-compliance-table .record-table .detail-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.historical-compliance-table .record-table .detail-grid label { white-space: normal; }
+.historical-compliance-table .record-table .detail-grid code { overflow-wrap: anywhere; }
+.historical-review-tools { display: grid; gap: 10px; margin-bottom: 14px; }
+.historical-review-tools p { margin: 0; }
 @media (max-width: 600px) {
   .import-handoff-details { grid-template-columns: minmax(0, 1fr); }
   .import-handoff-header :is(h2, h3) { font-size: 15px; }

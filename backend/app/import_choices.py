@@ -1,12 +1,12 @@
 """Current database values for an authorised import download; no seed fallback."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import get_args
 import sqlalchemy as sa
 from .bank_time import today as bank_today
 from . import models as m
 from .access import Actor
 from .schemas import InstrumentInput
-from .organisation_labels import unit_label
+from .organisation_labels import unit_label, units_with_labels
 
 MATERIALITY_CODES = get_args(InstrumentInput.model_fields['materiality'].annotation)
 
@@ -16,6 +16,40 @@ def current_master(row):
     return (row.get('active_flag', 1) and
             (not row.get('effective_from') or row['effective_from'] <= today) and
             (not row.get('effective_to') or row['effective_to'] > today))
+
+
+def department_choices(db, *, include_inactive=False):
+    """The workbook department catalogue shared by Owners and Historical compliance."""
+    rows = [dict(row) for row in db.execute(units_with_labels(m.organisational_unit)).mappings()]
+    names = Counter(row['display_name'].strip().casefold() for row in rows)
+    codes = {row['code'].strip().casefold(): row['id'] for row in rows}
+    choices = []
+    for row in rows:
+        if row['unit_type'] == 'BANK' or (not include_inactive and not current_master(row)):
+            continue
+        name = row['display_name'].strip()
+        key = name.casefold()
+        if names[key] > 1 or codes.get(key, row['id']) != row['id']:
+            name = f"{name} ({row['code']})"
+        choices.append({**row, 'choice_label': name})
+    return sorted(choices, key=lambda row: row['choice_label'].casefold())
+
+
+def resolve_department(db, value, *, choices=None):
+    """Resolve workbook names, qualified labels and exact references, including retired units."""
+    key = str(value or '').strip().casefold()
+    if not key:
+        return None
+    if choices is None:
+        choices = department_choices(db, include_inactive=True)
+    references = [row for row in choices if key in {row['id'].casefold(), row['code'].casefold()}]
+    if references:
+        return references[0] if len(references) == 1 else None
+    labels = [row for row in choices if row['choice_label'].casefold() == key]
+    if labels:
+        return labels[0] if len(labels) == 1 else None
+    names = [row for row in choices if key in {row['name'].strip().casefold(), row['display_name'].strip().casefold()}]
+    return names[0] if len(names) == 1 else None
 
 
 def materiality_code(db, value):

@@ -3,7 +3,7 @@
 import sqlalchemy as sa
 from fastapi import HTTPException
 
-from . import delivery as d, models as m
+from . import delivery as d, historical_coverage, models as m
 
 WORK_TYPES = {'IMPLEMENTATION', 'PERIODIC_REVIEW', 'CORRECTIVE', 'FOLLOW_UP'}
 
@@ -17,10 +17,24 @@ def existing(db, actor, obligation_id, start, end, action_type):
     action = m.action.c
     scope_filter = sa.or_(*(action.owner_unit_id.in_(scopes[index:index + 900])
                           for index in range(0, len(scopes), 900)))
-    return [dict(record) for record in db.execute(sa.select(action.id, action.code, action.owner_unit_id)
+    assigned = [dict(record) for record in db.execute(sa.select(action.id, action.code, action.owner_unit_id)
         .where(action.obligation_id == obligation_id, scope_filter, action.period_from == start,
                action.period_to == end, action.action_type == action_type,
                action.record_status != 'CANCELLED')).mappings()]
+    obligation = d.obl.read(db, actor, obligation_id)
+    one_time = historical_coverage.one_time(obligation)
+    retained = [row for row in historical_coverage.history_rows(db, obligation) if row['org_unit_id'] in scopes]
+    covered = [{'historical_record_id': row['id'], 'owner_unit_id': row['org_unit_id']}
+        for row in retained if row['disposition'] == 'VERIFIED'
+        and (one_time or historical_coverage.overlaps(row, start, end))]
+    outstanding_units = {row['org_unit_id'] for row in retained if row['disposition'] == 'OUTSTANDING'
+        and (one_time or historical_coverage.overlaps(row, start, end))}
+    assigned_ids = {row['id'] for row in assigned}
+    for unit in sorted(outstanding_units):
+        for row in historical_coverage.existing_work(db, obligation, unit, start, end):
+            if row['id'] not in assigned_ids:
+                assigned.append({key: row[key] for key in ('id', 'code', 'owner_unit_id')})
+    return [*assigned, *covered]
 
 
 def assign(db, actor, payload):
